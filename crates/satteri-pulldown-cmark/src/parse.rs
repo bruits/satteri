@@ -34,6 +34,7 @@ use core::ops::{Index, Range};
 use rustc_hash::FxHashMap;
 use unicase::UniCase;
 
+use crate::block_attributes::is_attribute_block_text;
 use crate::firstpass::{
     delim_run_is_valid, parse_inside_attribute_block, run_first_pass, run_first_pass_mode,
     scan_inline_attribute_block,
@@ -594,12 +595,7 @@ impl<'input> ParserInner<'input> {
         let mut next = self.tree[ix].next;
         while let Some(n) = next
             && self.tree[n].item.start == text_end
-            && matches!(
-                self.tree[n].item.body,
-                ItemBody::Text {
-                    backslash_escaped: false
-                } | ItemBody::MaybeEmphasis(..)
-            )
+            && is_attribute_block_text(self.tree[n].item.body, true)
         {
             text_end = self.tree[n].item.end;
             next = self.tree[n].next;
@@ -615,6 +611,18 @@ impl<'input> ParserInner<'input> {
             block_end += len;
         }
         let attributes = attributes?;
+        // Only text can be split where the blocks end; anything else must lie within them.
+        let mut n = self.tree[ix].next;
+        while let Some(c) = n
+            && self.tree[c].item.start < block_end
+        {
+            if self.tree[c].item.end > block_end
+                && !matches!(self.tree[c].item.body, ItemBody::Text { .. })
+            {
+                return None;
+            }
+            n = self.tree[c].next;
+        }
 
         while let Some(n) = self.tree[ix].next
             && self.tree[n].item.start < block_end

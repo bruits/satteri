@@ -276,9 +276,9 @@ impl<'input> ParserInner<'input> {
     }
 
     /// The attribute block ending the inline content of `ix`, its opening
-    /// offset, where the run of blocks it ends starts, and what precedes it. Only plain text may make up the block
-    /// (an emphasis marker inside is text, as the block takes it first), and a
-    /// block right after other markup is left to that markup's inline rule.
+    /// offset, where the run of blocks it ends starts, and what precedes it. Only
+    /// text may make up the block (see [`is_attribute_block_text`]), and a block
+    /// right after other markup is left to that markup's inline rule.
     fn trailing_attribute_block(
         &self,
         ix: TreeIndex,
@@ -305,12 +305,7 @@ impl<'input> ParserInner<'input> {
             .iter()
             .position(|&c| self.tree[c].item.end > open)?;
         for &c in &children[first_in_block..] {
-            if !matches!(
-                self.tree[c].item.body,
-                ItemBody::Text {
-                    backslash_escaped: false
-                } | ItemBody::MaybeEmphasis(..)
-            ) {
+            if !is_attribute_block_text(self.tree[c].item.body, self.tree[c].item.start >= open) {
                 return None;
             }
         }
@@ -388,6 +383,24 @@ impl<'input> ParserInner<'input> {
                 self.block_attributes.insert(target, attributes);
             }
         }
+    }
+}
+
+/// Whether an item can be part of an attribute block, which is read from the
+/// source: an emphasis marker, and the smart punctuation and text directives
+/// matched inside the block (`{style="a:b"}`), are its text. `inside` is whether
+/// the item starts within the block, as a directive before the `{` owns it
+/// (`:abbr[x]{title=y}`).
+pub(crate) fn is_attribute_block_text(body: ItemBody, inside: bool) -> bool {
+    match body {
+        ItemBody::Text {
+            backslash_escaped: false,
+        }
+        | ItemBody::MaybeEmphasis(..) => true,
+        ItemBody::MaybeSmartQuote(..)
+        | ItemBody::SynthesizeChar(_)
+        | ItemBody::TextDirective(_) => inside,
+        _ => false,
     }
 }
 
