@@ -205,7 +205,6 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         }
     }
 
-    /// The first line after this one and before `end` that does not continue the first `depth` containers.
     fn mdx_lazy_line(&self, depth: usize, end: usize) -> Option<usize> {
         let mut line = next_line(self.src, self.line_end);
         while line < end {
