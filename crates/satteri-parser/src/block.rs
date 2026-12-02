@@ -1711,6 +1711,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         Some(level as u8)
     }
 
+    #[inline(never)]
     fn add_heading(&mut self, depth: &mut usize, level: u8, start: usize) {
         let bytes = self.src;
         let mut i = start + level as usize;
@@ -2066,6 +2067,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         html_block_start(rest, allow_type7)
     }
 
+    #[inline(always)]
     fn html_ends(&self, t: u8) -> bool {
         let content = self
             .out
@@ -2144,6 +2146,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         true
     }
 
+    #[inline(always)]
     fn add_table_row(&mut self) {
         let start = self.first_nonspace;
         let end = self.line_end;
@@ -2178,6 +2181,7 @@ fn contains_ci(hay: &[u8], needle: &[u8]) -> bool {
         .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
+#[inline(always)]
 fn parse_delimiter_row(row: &[u8]) -> Option<Vec<u8>> {
     let mut aligns = Vec::new();
     let mut i = 0;
@@ -2364,6 +2368,7 @@ const BLOCK_TAGS: &[&[u8]] = &[
     b"ul",
 ];
 
+#[inline(always)]
 fn html_block_start(s: &[u8], allow_type7: bool) -> Option<u8> {
     if s.len() < 2 || s[0] != b'<' {
         return None;

@@ -38,6 +38,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     }
 }
 
+#[inline(always)]
 fn is_alert_tag(rest: &[u8]) -> bool {
     let Some(name) = rest.strip_prefix(b"[!") else {
         return false;
