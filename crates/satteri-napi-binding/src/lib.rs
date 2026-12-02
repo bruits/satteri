@@ -249,7 +249,7 @@ pub fn parse_to_html(
 ) -> Result<String> {
     let opts = parser_options(parse_options, false);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
-    let (arena, _) = satteri_pulldown_cmark::parse(&source, opts);
+    let (arena, _) = parse_owned(&source, opts, true, None);
     Ok(satteri_ast::mdast_to_html_with_options(
         &arena,
         &convert_opts,
@@ -279,13 +279,45 @@ type MdastHandle = External<Mutex<Arena<Mdast>>>;
 type HastHandle = External<Mutex<Arena<Hast>>>;
 type AnyHandle<'a> = Either<&'a MdastHandle, &'a HastHandle>;
 
+#[cfg(feature = "parser-v2")]
+fn parsed_by_v2(options: Options) -> bool {
+    const SUPPORTED: u32 =
+        (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8) | (1 << 11);
+    options.bits() & !SUPPORTED == 0
+}
+
+fn parse_source<'a>(
+    source: &'a str,
+    options: Options,
+    track_positions: bool,
+    storage: Option<SourceDocument<'static>>,
+) -> (SourceDocument<'a>, Vec<(usize, String)>) {
+    #[cfg(feature = "parser-v2")]
+    if parsed_by_v2(options) {
+        let document =
+            satteri_parser::parse_with_positions(source, options.bits(), track_positions, storage);
+        return (document, Vec::new());
+    }
+    parse_reusing(source, options, track_positions, storage)
+}
+
+fn parse_owned(
+    source: &str,
+    options: Options,
+    track_positions: bool,
+    reuse: Option<Arena<Mdast>>,
+) -> (Arena<Mdast>, Vec<(usize, String)>) {
+    let (document, errors) = parse_source(source, options, track_positions, reuse);
+    (document.into_owned(), errors)
+}
+
 fn with_source_document<R, E>(
     source: &str,
     options: Options,
     run: impl FnOnce(&SourceDocument<'_>, &[(usize, String)]) -> StdResult<R, E>,
 ) -> StdResult<R, E> {
     let storage = MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().pop());
-    let (document, errors) = parse_reusing(source, options, false, storage);
+    let (document, errors) = parse_source(source, options, false, storage);
     let result = run(&document, &errors);
     if result.is_ok() {
         release_mdast_arena(document.into_reusable());
@@ -366,7 +398,7 @@ fn mdast_to_html_pooled(
 fn make_parse_fn(mdx: bool, parse_options: u32) -> impl Fn(&str) -> Arena<Mdast> {
     move |source: &str| -> Arena<Mdast> {
         let opts = Options::from_bits_truncate(parse_options);
-        let (mut parsed, _errors) = satteri_pulldown_cmark::parse(source, opts);
+        let (mut parsed, _errors) = parse_owned(source, opts, true, None);
         parsed.mdx = mdx;
         parsed.parse_options = parse_options;
         parsed
@@ -395,11 +427,7 @@ fn parse_mdast_pooled(
     track_positions: bool,
 ) -> Result<Arena<Mdast>> {
     let reuse = acquire_mdast_arena();
-    let (mut mdast, mdx_errors) = if track_positions {
-        satteri_pulldown_cmark::parse_into(source, opts, reuse)
-    } else {
-        satteri_pulldown_cmark::parse_no_positions_into(source, opts, reuse)
-    };
+    let (mut mdast, mdx_errors) = parse_owned(source, opts, track_positions, Some(reuse));
     #[cfg(feature = "mdx")]
     if mdx && let Some((offset, msg)) = mdx_errors.first() {
         return Err(napi::Error::from_reason(
