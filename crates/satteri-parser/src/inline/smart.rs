@@ -24,6 +24,56 @@ pub(super) fn is_quote(c: u8) -> bool {
     matches!(c, b'"' | b'\'')
 }
 
+/// The next quote or hyphen and the next full stop, each searched for again only once passed.
+struct Candidates<'t> {
+    bytes: &'t [u8],
+    options: u32,
+    quotes_dashes: usize,
+    dots: usize,
+}
+
+impl<'t> Candidates<'t> {
+    fn new(bytes: &'t [u8], options: u32) -> Self {
+        let mut next = Self {
+            bytes,
+            options,
+            quotes_dashes: 0,
+            dots: 0,
+        };
+        next.quotes_dashes = next.find_quotes_dashes(0);
+        next.dots = next.find_dots(0);
+        next
+    }
+
+    fn find_quotes_dashes(&self, from: usize) -> usize {
+        let hay = &self.bytes[from..];
+        let found = match (self.options & QUOTES != 0, self.options & DASHES != 0) {
+            (true, true) => memchr::memchr3(b'-', b'"', b'\'', hay),
+            (true, false) => memchr::memchr2(b'"', b'\'', hay),
+            (false, true) => memchr::memchr(b'-', hay),
+            (false, false) => None,
+        };
+        found.map_or(self.bytes.len(), |p| from + p)
+    }
+
+    fn find_dots(&self, from: usize) -> usize {
+        if self.options & ELLIPSES == 0 {
+            return self.bytes.len();
+        }
+        memchr::memchr(b'.', &self.bytes[from..]).map_or(self.bytes.len(), |p| from + p)
+    }
+
+    fn at_or_after(&mut self, from: usize) -> usize {
+        if self.quotes_dashes < from {
+            self.quotes_dashes = self.find_quotes_dashes(from);
+        }
+        if self.dots < from {
+            self.dots = self.find_dots(from);
+        }
+        self.quotes_dashes.min(self.dots)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Slot {
     Head,
@@ -35,12 +85,14 @@ impl Inlines {
     /// Runs after the scan so the scan loop pays nothing for these bytes when the options are off.
     #[inline(never)]
     pub(super) fn smart_marks(&mut self, text: &str, options: u32) {
-        let mut frames = Vec::new();
+        let mut frames = std::mem::take(&mut self.smart_frames);
+        frames.clear();
         let mut cur = self.head;
         let mut slot = Slot::Head;
         let mut from = 0usize;
         let mut end = text.len();
         let mut label = 0;
+        let mut candidates = Candidates::new(text.as_bytes(), options);
         loop {
             let gap_end = if cur == NONE {
                 end
@@ -48,20 +100,25 @@ impl Inlines {
                 (self.marks[cur as usize].pos as usize).min(end)
             };
             while from < gap_end {
+                from = candidates.at_or_after(from);
+                if from >= gap_end {
+                    break;
+                }
                 match self.smart_mark(text, from, options, label) {
-                    Some((mut m, next)) => {
+                    Some((mut m, after)) => {
                         m.next = cur;
                         let ix = self.marks.len() as u32;
                         self.marks.push(m);
                         self.link(slot, ix);
                         slot = Slot::Next(ix);
-                        from = next;
+                        from = after;
                     }
                     None => from += 1,
                 }
             }
             if cur == NONE {
                 let Some((next, after, outer_end, outer_label, container)) = frames.pop() else {
+                    self.smart_frames = frames;
                     break;
                 };
                 cur = next;
@@ -126,7 +183,9 @@ impl Inlines {
         let bytes = text.as_bytes();
         match bytes[pos] {
             b'.' if options & ELLIPSES != 0 && bytes.get(pos + 1..pos + 3) == Some(b"..") => {
-                Some((self.replacement(pos, pos + 3, "\u{2026}"), pos + 3))
+                let off = self.synth.len();
+                self.synth.push('\u{2026}');
+                Some((self.replacement(pos, pos + 3, off), pos + 3))
             }
             b'-' if options & DASHES != 0 => {
                 let mut end = pos + 1;
@@ -143,8 +202,13 @@ impl Inlines {
                     1 => (count / 3 - 1, 2),
                     _ => (count / 3, 1),
                 };
-                let value = EM_DASH.repeat(ems) + &EN_DASH.repeat(ens);
-                Some((self.replacement(pos, end, &value), end))
+                let off = self.synth.len();
+                for dash in
+                    std::iter::repeat_n(EM_DASH, ems).chain(std::iter::repeat_n(EN_DASH, ens))
+                {
+                    self.synth.push_str(dash);
+                }
+                Some((self.replacement(pos, end, off), end))
             }
             b'"' | b'\'' if options & QUOTES != 0 => {
                 self.delim_marks += 1;
@@ -154,12 +218,11 @@ impl Inlines {
         }
     }
 
-    fn replacement(&mut self, pos: usize, end: usize, value: &str) -> Mark {
-        let off = self.synth.len();
-        self.synth.push_str(value);
+    /// An entity mark for the text pushed to `synth` since `off`.
+    fn replacement(&self, pos: usize, end: usize, off: usize) -> Mark {
         let mut m = Mark::new(K::Entity, pos, end);
         m.data = off as u32;
-        m.child = value.len() as u32;
+        m.child = (self.synth.len() - off) as u32;
         m
     }
 

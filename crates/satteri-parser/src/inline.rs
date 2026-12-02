@@ -198,6 +198,7 @@ pub(crate) struct Inlines {
     work: Vec<u32>,
     frames: Vec<(u32, u32, u32, bool)>,
     alt_frames: Vec<(u32, u32, u32)>,
+    smart_frames: Vec<(u32, usize, usize, usize, u32)>,
     head: u32,
     tail: u32,
     delim_marks: u32,
