@@ -167,7 +167,6 @@ impl DelimStack {
 pub(crate) struct Inlines {
     buf: String,
     segs: Vec<Seg>,
-    line_ends: Vec<(u32, u32)>,
     marks: Vec<Mark>,
     brackets: Vec<Bracket>,
     delims: DelimStack,
@@ -185,6 +184,8 @@ pub(crate) struct Inlines {
     tilde_marks: u32,
     code_failed: u64,
     floor: u32,
+    first_marker: u32,
+    first_marker_wrapped: bool,
     source_continues: bool,
     fnr: bool,
     guard: HtmlGuard,
@@ -218,7 +219,6 @@ impl Inlines {
         if start >= end && lines.len() == 1 {
             return;
         }
-        self.line_ends.clear();
         let mut contiguous = true;
         for i in 0..lines.len() - 1 {
             let le = lines[i].end as usize;
@@ -226,12 +226,6 @@ impl Inlines {
         }
         let mut buf = std::mem::take(&mut self.buf);
         let ctx = if contiguous {
-            for line in &lines[..lines.len() - 1] {
-                let le = line.end as usize;
-                let next = le + eol_len(bytes, le);
-                self.line_ends
-                    .push(((le - start) as u32, (next - start) as u32));
-            }
             Ctx {
                 text: &source[start..end],
                 base: start as u32,
@@ -254,9 +248,7 @@ impl Inlines {
                 });
                 buf.push_str(&source[ls..le]);
                 if !is_last {
-                    let logical_end = buf.len() as u32;
                     buf.push_str(&source[le..le + eol_len(bytes, le)]);
-                    self.line_ends.push((logical_end, buf.len() as u32));
                 }
             }
             Ctx {
@@ -289,6 +281,8 @@ impl Inlines {
         self.tilde_marks = 0;
         self.code_failed = 0;
         self.floor = 0;
+        self.first_marker = NONE;
+        self.first_marker_wrapped = false;
         self.fnr = false;
         self.guard = HtmlGuard::default();
         self.scan(ctx.text, options, definitions);
@@ -324,34 +318,18 @@ impl Inlines {
         } else {
             &SPECIAL_CM
         };
-        let nlines = self.line_ends.len();
-        let mut line = 0;
-        let mut line_end = if nlines > 0 {
-            self.line_ends[0].0 as usize
-        } else {
-            n
-        };
+        let mut finder = Finder::default();
         let mut pos = 0;
         loop {
-            pos = skip_plain(bytes, pos, line_end, special);
-            if pos >= line_end {
-                if line == nlines {
-                    break;
-                }
-                let (le, next) = self.line_ends[line];
-                pos = self.line_break(bytes, le as usize, next as usize);
-                line += 1;
-                line_end = if line < nlines {
-                    self.line_ends[line].0 as usize
-                } else {
-                    n
-                };
-                continue;
+            pos = finder.next(bytes, pos, special);
+            if pos >= n {
+                break;
             }
             pos = match bytes[pos] {
+                b'\n' | b'\r' => self.line_break(bytes, pos),
                 b'\\' => {
-                    if pos + 1 == line_end && line < nlines {
-                        let next = skip_indent(bytes, self.line_ends[line].1 as usize);
+                    if matches!(bytes.get(pos + 1), Some(b'\n' | b'\r')) {
+                        let next = skip_indent(bytes, pos + 1 + eol_len(bytes, pos + 1));
                         let mut m = Mark::new(K::HardBreak, pos, next);
                         m.flags = BACKSLASH;
                         self.push(m);
@@ -438,20 +416,14 @@ impl Inlines {
                         self.delimiter_run(text, pos, b'_', strikethrough)
                     }
                 },
-                c => self.delimiter_run(text, pos, c, strikethrough),
-            };
-            while line < nlines && pos > self.line_ends[line].0 as usize {
-                line += 1;
-            }
-            line_end = if line < nlines {
-                self.line_ends[line].0 as usize
-            } else {
-                n
+                b'*' | b'_' | b'~' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
+                _ => pos + 1,
             };
         }
     }
 
-    fn line_break(&mut self, bytes: &[u8], le: usize, next: usize) -> usize {
+    fn line_break(&mut self, bytes: &[u8], le: usize) -> usize {
+        let next = le + eol_len(bytes, le);
         let resume = skip_indent(bytes, next);
         let mut spaces = 0;
         while spaces < le && bytes[le - spaces - 1] == b' ' {
@@ -600,37 +572,50 @@ impl Inlines {
 
     fn delimiter_run(&mut self, text: &str, pos: usize, c: u8, strikethrough: bool) -> usize {
         let bytes = text.as_bytes();
-        let count = scan::scan_while(&bytes[pos..], |x| x == c);
-        if c == b'~' && count > 2 {
-            return pos + count;
+        let mut end = pos + 1;
+        while end < bytes.len() && bytes[end] == c {
+            end += 1;
         }
-        let prev = match pos.checked_sub(1).map(|i| bytes[i]) {
-            None => None,
-            Some(b) if b < 0x80 => Some(b as char),
-            Some(_) => text[..pos].chars().next_back(),
-        };
-        let next = match bytes.get(pos + count) {
-            None => None,
-            Some(&b) if b < 0x80 => Some(b as char),
-            Some(_) => text[pos + count..].chars().next(),
-        };
+        let count = end - pos;
+        if self.first_marker == NONE {
+            self.first_marker = pos as u32;
+        }
+        if c == b'~' && count > 2 {
+            return end;
+        }
+        let prev = scan::side_before(text, pos, strikethrough);
+        let next = scan::side_at(text, end, strikethrough);
         let (can_open, can_close) = classify_delimiter_run(prev, next, c, count, strikethrough);
         if !can_open && !can_close {
-            return pos + count;
+            return end;
         }
         let flags = (if can_open { OPEN } else { 0 }) | (if can_close { CLOSE } else { 0 });
-        for i in 0..count {
-            let mut m = Mark::new(K::Delim, pos + i, pos + i + 1);
-            m.c = c;
-            m.flags = flags;
-            m.count = (count - i) as u32;
-            self.push(m);
+        let first = self.marks.len() as u32;
+        self.marks.extend((0..count).map(|i| Mark {
+            kind: K::Delim,
+            c,
+            flags,
+            count: (count - i) as u32,
+            pos: (pos + i) as u32,
+            end: (pos + i + 1) as u32,
+            next: first + i as u32 + 1,
+            child: NONE,
+            data: 0,
+        }));
+        let last = self.marks.len() - 1;
+        self.marks[last].next = NONE;
+        if self.tail == NONE {
+            self.head = first;
+        } else {
+            self.marks[self.tail as usize].next = first;
         }
+        self.tail = last as u32;
+        self.floor = end as u32;
         if c == b'~' {
             self.tilde_marks += 1;
         }
         self.delim_marks += 1;
-        pos + count
+        end
     }
 
     fn wrap(&mut self, open: u32) {
@@ -703,6 +688,7 @@ impl Inlines {
         self.collapse(bracket.mark);
         self.brackets.clear();
         self.floor = close as u32 + 1;
+        self.first_marker_wrapped |= self.first_marker != NONE && bracket.pos <= self.first_marker;
     }
 
     fn footnote_label_defined(
@@ -842,6 +828,7 @@ impl Inlines {
         m.data = link;
         self.wrap(bracket.mark);
         self.floor = end as u32;
+        self.first_marker_wrapped |= self.first_marker != NONE && bracket.pos <= self.first_marker;
         if !bracket.image {
             for b in &mut self.brackets {
                 if !b.image {
@@ -891,19 +878,38 @@ impl Inlines {
         let st_first = strikethrough
             && self.tilde_marks > 0
             && self.tilde_marks < self.delim_marks
-            && self.first_marker(text) == Some(b'~');
+            && self.first_marker_char(text) == Some(b'~');
         self.work.clear();
         let mut first = true;
         self.work.push((self.head, text.len() as u32));
         while let Some((start, scope_end)) = self.work.pop() {
-            let st = if first { st_first } else { true };
+            let top = first;
             first = false;
-            if strikethrough && st {
-                self.resolve_tildes(start);
-                self.resolve_emphasis(start, scope_end);
+            let st = !top || st_first;
+            let (mut emphasis, mut tildes) = (false, false);
+            if top {
+                tildes = self.tilde_marks > 0;
+                emphasis = self.delim_marks > self.tilde_marks;
             } else {
+                let mut cur = start;
+                while cur != NONE {
+                    let m = &self.marks[cur as usize];
+                    match m.kind {
+                        K::Delim if m.c == b'~' => tildes = true,
+                        K::Delim | K::HardBreak => emphasis = true,
+                        _ => {}
+                    }
+                    cur = m.next;
+                }
+            }
+            if tildes && (st || !emphasis) {
+                self.resolve_tildes(start);
+                if emphasis {
+                    self.resolve_emphasis(start, scope_end);
+                }
+            } else if emphasis {
                 self.resolve_emphasis(start, scope_end);
-                if strikethrough {
+                if tildes {
                     self.resolve_tildes(start);
                 }
             }
@@ -927,7 +933,14 @@ impl Inlines {
         }
     }
 
-    fn first_marker(&self, text: &str) -> Option<u8> {
+    fn first_marker_char(&self, text: &str) -> Option<u8> {
+        if self.first_marker_wrapped {
+            return self.first_marker_slow(text);
+        }
+        text.as_bytes().get(self.first_marker as usize).copied()
+    }
+
+    fn first_marker_slow(&self, text: &str) -> Option<u8> {
         let bytes = text.as_bytes();
         let mut from = 0usize;
         let mut cur = self.head;
@@ -1752,7 +1765,7 @@ impl Ctx<'_> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn str_ref<'a>(
         &self,
         segs: &[Seg],
@@ -1852,7 +1865,7 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
 
 const fn special_table(extra: &[u8]) -> [bool; 256] {
     let mut table = [false; 256];
-    let base = b"\\`*_[]!<&";
+    let base = b"\\`*_[]!<&\n\r";
     let mut i = 0;
     while i < base.len() {
         table[base[i] as usize] = true;
@@ -1869,22 +1882,64 @@ const fn special_table(extra: &[u8]) -> [bool; 256] {
 static SPECIAL_CM: [bool; 256] = special_table(b"");
 static SPECIAL_STRIKE: [bool; 256] = special_table(b"~");
 static SPECIAL_GFM: [bool; 256] = special_table(b"~.:@");
+#[cfg(not(target_arch = "x86_64"))]
+static SPECIAL_ANY: [bool; 256] = special_table(b"~.:@^");
+
+/// Iterates candidate special bytes, classifying 64 bytes per refill.
+#[derive(Default)]
+struct Finder {
+    start: usize,
+    mask: u64,
+    loaded: bool,
+}
+
+impl Finder {
+    #[inline(always)]
+    fn next(&mut self, bytes: &[u8], mut pos: usize, table: &[bool; 256]) -> usize {
+        loop {
+            if !self.loaded || pos < self.start || pos >= self.start + 64 {
+                if pos >= bytes.len() {
+                    return bytes.len();
+                }
+                self.start = pos;
+                self.mask = candidates64(bytes, pos);
+                self.loaded = true;
+            }
+            let mask = self.mask & (u64::MAX << (pos - self.start));
+            if mask == 0 {
+                let next = self.start + 64;
+                if next >= bytes.len() {
+                    return bytes.len();
+                }
+                self.start = next;
+                self.mask = candidates64(bytes, next);
+                pos = next;
+                continue;
+            }
+            let i = self.start + mask.trailing_zeros() as usize;
+            if table[bytes[i] as usize] {
+                return i;
+            }
+            self.mask &= !(1u64 << (i - self.start));
+        }
+    }
+}
 
 #[inline(always)]
-fn skip_plain(bytes: &[u8], from: usize, end: usize, table: &[bool; 256]) -> usize {
+fn candidates64(bytes: &[u8], start: usize) -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
-        sse2::skip_plain(bytes, from, end, table)
+        sse2::candidates64(bytes, start)
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        if from >= end {
-            return from;
+        let mut mask = 0u64;
+        for (i, &b) in bytes[start..].iter().take(64).enumerate() {
+            if SPECIAL_ANY[b as usize] {
+                mask |= 1 << i;
+            }
         }
-        match bytes[from..end].iter().position(|&b| table[b as usize]) {
-            Some(i) => from + i,
-            None => end,
-        }
+        mask
     }
 }
 
@@ -1895,9 +1950,8 @@ mod sse2 {
         _mm_set1_epi8, _mm_sub_epi8,
     };
 
-    /// Bitmask of bytes that may be special in any mode; the caller's table decides.
     #[inline(always)]
-    fn candidates(chunk: __m128i) -> u32 {
+    fn chunk_mask(chunk: __m128i) -> u64 {
         // SAFETY: SSE2 is part of the x86_64 baseline.
         unsafe {
             let eq = |b: u8| _mm_cmpeq_epi8(chunk, _mm_set1_epi8(b as i8));
@@ -1905,44 +1959,33 @@ mod sse2 {
             let range = _mm_cmpeq_epi8(_mm_max_epu8(shifted, _mm_set1_epi8(5)), _mm_set1_epi8(5));
             let a = _mm_or_si128(_mm_or_si128(eq(b'!'), eq(b'&')), _mm_or_si128(eq(b'*'), eq(b'.')));
             let c = _mm_or_si128(_mm_or_si128(eq(b':'), eq(b'<')), _mm_or_si128(eq(b'@'), eq(b'~')));
-            _mm_movemask_epi8(_mm_or_si128(_mm_or_si128(a, c), range)) as u32
+            let d = _mm_or_si128(eq(b'\n'), eq(b'\r'));
+            let all = _mm_or_si128(_mm_or_si128(a, c), _mm_or_si128(d, range));
+            _mm_movemask_epi8(all) as u32 as u64
         }
     }
 
     #[inline(always)]
-    fn first_special(bytes: &[u8], base: usize, mut mask: u32, table: &[bool; 256]) -> Option<usize> {
-        while mask != 0 {
-            let i = base + mask.trailing_zeros() as usize;
-            if table[bytes[i] as usize] {
-                return Some(i);
-            }
-            mask &= mask - 1;
-        }
-        None
-    }
-
-    #[inline(always)]
-    pub(super) fn skip_plain(bytes: &[u8], from: usize, end: usize, table: &[bool; 256]) -> usize {
-        let end = end.min(bytes.len());
-        let mut i = from;
-        while i + 16 <= end {
-            // SAFETY: `i + 16 <= end <= bytes.len()`.
-            let chunk = unsafe { _mm_loadu_si128(bytes.as_ptr().add(i).cast()) };
-            if let Some(found) = first_special(bytes, i, candidates(chunk), table) {
-                return found;
-            }
-            i += 16;
-        }
-        if i < end {
-            let mut tail = [0u8; 16];
-            tail[..end - i].copy_from_slice(&bytes[i..end]);
-            // SAFETY: `tail` is 16 bytes.
-            let chunk = unsafe { _mm_loadu_si128(tail.as_ptr().cast()) };
-            if let Some(found) = first_special(&tail, 0, candidates(chunk), table) {
-                return i + found;
+    pub(super) fn candidates64(bytes: &[u8], start: usize) -> u64 {
+        let mut mask = 0u64;
+        for k in 0..4 {
+            let off = start + 16 * k;
+            if off + 16 <= bytes.len() {
+                // SAFETY: `off + 16 <= bytes.len()`.
+                let chunk = unsafe { _mm_loadu_si128(bytes.as_ptr().add(off).cast()) };
+                mask |= chunk_mask(chunk) << (16 * k);
+            } else {
+                if off < bytes.len() {
+                    let mut tail = [0u8; 16];
+                    tail[..bytes.len() - off].copy_from_slice(&bytes[off..]);
+                    // SAFETY: `tail` is 16 bytes.
+                    let chunk = unsafe { _mm_loadu_si128(tail.as_ptr().cast()) };
+                    mask |= chunk_mask(chunk) << (16 * k);
+                }
+                break;
             }
         }
-        end.max(from)
+        mask
     }
 }
 

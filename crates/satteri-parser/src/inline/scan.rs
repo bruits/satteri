@@ -619,59 +619,104 @@ pub(crate) fn scan_inline_html(bytes: &[u8], ix: usize, guard: &mut HtmlGuard) -
     }
 }
 
-#[inline]
-fn is_whitespace(c: char) -> bool {
+/// What borders a delimiter run on one side, for the flanking rules.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    Edge,
+    Space,
+    Punct,
+    Marker,
+    Other,
+}
+
+const fn ascii_sides(strikethrough: bool) -> [Side; 128] {
+    let mut table = [Side::Other; 128];
+    let mut b = 0;
+    while b < 128 {
+        let c = b as u8;
+        table[b] = if matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            Side::Space
+        } else if c == b'*' || c == b'_' || (c == b'~' && strikethrough) {
+            Side::Marker
+        } else if c.is_ascii_punctuation() {
+            Side::Punct
+        } else {
+            Side::Other
+        };
+        b += 1;
+    }
+    table
+}
+
+static SIDES: [Side; 128] = ascii_sides(false);
+static SIDES_STRIKE: [Side; 128] = ascii_sides(true);
+
+fn side_of(c: char, strikethrough: bool) -> Side {
     if c.is_ascii() {
-        matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
+        let table = if strikethrough { &SIDES_STRIKE } else { &SIDES };
+        table[c as usize]
+    } else if c.is_whitespace() {
+        Side::Space
+    } else if is_punctuation(c) {
+        Side::Punct
     } else {
-        c.is_whitespace()
+        Side::Other
     }
 }
 
 #[inline]
-fn is_punct(c: char) -> bool {
-    if c.is_ascii() {
-        c.is_ascii_punctuation()
-    } else {
-        is_punctuation(c)
+pub(crate) fn side_before(text: &str, pos: usize, strikethrough: bool) -> Side {
+    let Some(&b) = pos.checked_sub(1).and_then(|i| text.as_bytes().get(i)) else {
+        return Side::Edge;
+    };
+    if b < 0x80 {
+        let table = if strikethrough { &SIDES_STRIKE } else { &SIDES };
+        return table[b as usize];
     }
+    text[..pos]
+        .chars()
+        .next_back()
+        .map_or(Side::Edge, |c| side_of(c, strikethrough))
+}
+
+#[inline]
+pub(crate) fn side_at(text: &str, pos: usize, strikethrough: bool) -> Side {
+    let Some(&b) = text.as_bytes().get(pos) else {
+        return Side::Edge;
+    };
+    if b < 0x80 {
+        let table = if strikethrough { &SIDES_STRIKE } else { &SIDES };
+        return table[b as usize];
+    }
+    text[pos..]
+        .chars()
+        .next()
+        .map_or(Side::Edge, |c| side_of(c, strikethrough))
 }
 
 #[inline]
 pub(crate) fn classify_delimiter_run(
-    prev: Option<char>,
-    next: Option<char>,
+    prev: Side,
+    next: Side,
     delim: u8,
     run_len: usize,
     strikethrough: bool,
 ) -> (bool, bool) {
-    let prev_ws = prev.is_some_and(is_whitespace);
-    let next_ws = next.is_some_and(is_whitespace);
-    let prev_punct = !prev_ws && prev.is_some_and(is_punct);
-    let next_punct = !next_ws && next.is_some_and(is_punct);
-    let is_marker = |c: char| c == '*' || c == '_' || (c == '~' && strikethrough);
     let loose_strike = delim == b'~' && run_len == 1 && strikethrough;
-    let symmetric = delim == b'*' || (delim == b'~' && run_len > 1);
-    let can_open = if next.is_none() || next_ws {
-        false
-    } else if prev.is_none() {
-        true
-    } else if delim == b'*' && next.is_some_and(is_marker)
-        || (symmetric || loose_strike) && !next_punct
-    {
-        true
-    } else {
-        prev_ws || prev_punct
+    let symmetric = delim == b'*' || (delim == b'~' && run_len > 1) || loose_strike;
+    let can_open = match next {
+        Side::Edge | Side::Space => false,
+        _ if prev == Side::Edge => true,
+        Side::Marker if delim == b'*' => true,
+        Side::Other if symmetric => true,
+        _ => matches!(prev, Side::Space | Side::Punct | Side::Marker),
     };
-    let can_close = if prev.is_none() || prev_ws {
-        false
-    } else if next.is_none() {
-        true
-    } else if delim == b'*' && prev.is_some_and(is_marker) || (symmetric || loose_strike) && !prev_punct
-    {
-        true
-    } else {
-        next_ws || next_punct
+    let can_close = match prev {
+        Side::Edge | Side::Space => false,
+        _ if next == Side::Edge => true,
+        Side::Marker if delim == b'*' => true,
+        Side::Other if symmetric => true,
+        _ => matches!(next, Side::Space | Side::Punct | Side::Marker),
     };
     (can_open, can_close)
 }
