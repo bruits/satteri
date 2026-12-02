@@ -11,6 +11,7 @@ const remarkGfm = await load("remark-gfm");
 const remarkMath = await load("remark-math");
 const remarkFrontmatter = await load("remark-frontmatter");
 const remarkDirective = await load("remark-directive");
+const remarkBreaks = await load("remark-breaks");
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -38,7 +39,15 @@ function processor(options) {
   if (options & (1 << 8)) matters.push("toml");
   if (matters.length) p = p.use(remarkFrontmatter, matters);
   if (options & (1 << 16)) p = p.use(remarkDirective);
+  if (options & (1 << 25)) p = p.use(remarkBreaks);
   return p;
+}
+
+// remark-breaks is a transform, so it only runs on a tree that has been through `runSync`.
+function parseTree(options, md) {
+  const p = processor(options);
+  const tree = p.parse(md);
+  return options & (1 << 25) ? p.runSync(tree) : tree;
 }
 
 function byteOffsets(src) {
@@ -116,9 +125,14 @@ function firstDiff(a, b) {
   return -1;
 }
 
+// Smart punctuation, sub/superscript and wikilinks have no remark plugin installed.
+const NO_REFERENCE = (1 << 5) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 18) | (1 << 19) | (1 << 20);
+
 // remark-gfm is all-or-nothing, and remark-math cannot turn off display math.
 const mappable = (o) =>
-  ((o & GFM_BITS) === 0 || (o & GFM_BITS) === GFM_BITS) && !(o & (1 << 22) && !(o & (1 << 10)));
+  ((o & GFM_BITS) === 0 || (o & GFM_BITS) === GFM_BITS) &&
+  !(o & (1 << 22) && !(o & (1 << 10))) &&
+  !(o & NO_REFERENCE);
 
 const classes = { unmappable: [], remark_error: [], same: [], both_wrong: [], new_ok: [], old_ok: [], neither: [], panic: [] };
 cases.forEach((c, i) => {
@@ -130,7 +144,7 @@ cases.forEach((c, i) => {
   if (o === n && !strict) return classes.same.push({ c });
   let remark;
   try {
-    remark = flatten(processor(c.options ?? DEFAULT_OPTIONS).parse(c.md), byteOffsets(c.md));
+    remark = flatten(parseTree(c.options ?? DEFAULT_OPTIONS, c.md), byteOffsets(c.md));
   } catch {
     return classes.remark_error.push({ c });
   }
