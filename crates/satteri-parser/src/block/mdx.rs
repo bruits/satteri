@@ -166,6 +166,22 @@ impl Parser<'_, '_> {
     }
 
     #[inline(never)]
+    pub(super) fn mdx_held(&mut self, start: usize, end: usize) -> bool {
+        let paragraph = matches!(
+            self.leaf,
+            Some(Leaf {
+                kind: LeafKind::Paragraph,
+                ..
+            })
+        );
+        if !paragraph || self.src[start..end].iter().all(|&b| is_space_or_tab(b)) {
+            return false;
+        }
+        self.add_leaf_line(self.offset);
+        true
+    }
+
+    #[inline(never)]
     pub(super) fn mdx_continue(&mut self, end: u32) {
         self.add_leaf_line(self.offset);
         let depth = self.open.len();
