@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use satteri_arena::{Document, DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{CodeData, FootnoteDefinitionData, ListData, ListItemData, MdastNodeType};
 
@@ -5,6 +7,7 @@ use crate::Span;
 use crate::block::{Block, Blocks, FENCED, KEEPS_FINAL_EOL, Kind, ORDERED, SPREAD};
 use crate::defs::{Definitions, emit_definition};
 use crate::inline::Inlines;
+use crate::inline::scan::{normalize_identifier, unescape};
 
 fn position(start: u32, end: u32) -> NodePosition {
     NodePosition {
@@ -75,7 +78,7 @@ pub(crate) fn emit<'a>(
             Kind::Code => {
                 let value = join_lines(source, blocks, block, &mut b, &mut scratch);
                 let (lang, meta) = if block.flags & FENCED != 0 {
-                    info_parts(source, blocks.infos[block.aux as usize])
+                    info_parts(source, blocks.infos[block.aux as usize], &mut b)
                 } else {
                     (StringRef::empty(), StringRef::empty())
                 };
@@ -96,10 +99,9 @@ pub(crate) fn emit<'a>(
                 let label = blocks.infos[block.aux as usize];
                 let label_ref = StringRef::new(label.start, label.end - label.start);
                 let raw = &source[label.start as usize..label.end as usize];
-                let identifier = if raw.bytes().any(|c| c.is_ascii_uppercase()) {
-                    b.alloc_string(&raw.to_ascii_lowercase())
-                } else {
-                    label_ref
+                let identifier = match normalize_identifier(raw) {
+                    Cow::Borrowed(id) if id.len() == raw.len() => label_ref,
+                    id => b.alloc_string(&id),
                 };
                 let data = FootnoteDefinitionData {
                     identifier,
@@ -196,17 +198,35 @@ fn join_lines<'a>(
     b.alloc_string(scratch)
 }
 
-fn info_parts(source: &str, info: Span) -> (StringRef, StringRef) {
+fn info_parts<'a>(
+    source: &'a str,
+    info: Span,
+    b: &mut DocumentBuilder<'a, Mdast>,
+) -> (StringRef, StringRef) {
     let bytes = source.as_bytes();
     let mut i = info.start as usize;
     let end = info.end as usize;
     while i < end && !matches!(bytes[i], b' ' | b'\t') {
         i += 1;
     }
-    let lang = StringRef::new(info.start, i as u32 - info.start);
+    let lang = unescaped(source, info.start as usize, i, b);
     while i < end && matches!(bytes[i], b' ' | b'\t') {
         i += 1;
     }
-    let meta = StringRef::new(i as u32, (end - i) as u32);
+    let meta = unescaped(source, i, end, b);
     (lang, meta)
+}
+
+fn unescaped<'a>(
+    source: &'a str,
+    start: usize,
+    end: usize,
+    b: &mut DocumentBuilder<'a, Mdast>,
+) -> StringRef {
+    match unescape(&source[start..end]) {
+        Cow::Borrowed(value) if value.len() == end - start => {
+            StringRef::new(start as u32, (end - start) as u32)
+        }
+        value => b.alloc_string(&value),
+    }
 }

@@ -920,6 +920,7 @@ impl<'a> Parser<'a, '_> {
                 let record = self.open.last().unwrap().record as usize;
                 self.out.items[record].aux = self.out.infos.len() as u32;
                 self.out.infos.push(label);
+                self.defs.add_footnote(self.text, label);
                 leaf_is_container = false;
                 opened = true;
                 continue;
