@@ -775,10 +775,8 @@ impl Inlines {
         let bytes = text.as_bytes();
         let footnotes = options & ENABLE_FOOTNOTES != 0;
         let label_open = bracket.pos as usize + usize::from(bracket.image);
-        if footnotes
-            && !bracket.image
-            && self.footnote_label_defined(text, label_open, pos, true, definitions)
-        {
+        let footnote_call = footnotes && !bracket.image && bytes.get(label_open + 1) == Some(&b'^');
+        if footnote_call && self.footnote_label_defined(text, label_open, pos, true, definitions) {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
         }
@@ -797,10 +795,7 @@ impl Inlines {
             self.finish_link(bracket, end, ix);
             return end;
         }
-        if footnotes
-            && !bracket.image
-            && self.footnote_label_defined(text, label_open, pos, false, definitions)
-        {
+        if footnote_call && self.footnote_label_defined(text, label_open, pos, false, definitions) {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
         }
