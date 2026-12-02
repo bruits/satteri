@@ -239,6 +239,8 @@ struct Parser<'a, 'd> {
     /// The paragraph continues through the lines that start before this offset, without opening containers.
     #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
     mdx_hold: usize,
+    /// One past the index of the last fenced line that only the fence indent emptied.
+    indent_only_line: u32,
 }
 
 impl Blocks {
@@ -296,6 +298,7 @@ pub(crate) fn parse_blocks(
             CODE_INDENT
         },
         mdx_hold: 0,
+        indent_only_line: 0,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -345,11 +348,13 @@ pub(crate) fn parse_blocks(
             let prefix_only_last_line = code
                 && last_empty
                 && p.out.lines[last_line as usize - 1].end as usize == bytes.len();
+            // Whitespace the fence indent took still belongs to the code, so it ends with the source.
+            let indent_only = prefix_only_last_line && p.indent_only_line == last_line;
             let in_quote = p.open.iter().any(|c| c.kind == Kind::Blockquote);
             let b = &mut p.out.items[leaf.record as usize];
             if prefix_only_last_line {
                 b.line_count -= 1;
-                b.end = if p.open.is_empty() {
+                b.end = if p.open.is_empty() || indent_only {
                     bytes.len() as u32
                 } else {
                     p.line_start as u32
@@ -1011,6 +1016,9 @@ impl<'a> Parser<'a, '_> {
                     while i > 0 && is_space_or_tab(self.peek(self.offset)) {
                         self.advance_offset(1, true);
                         i -= 1;
+                    }
+                    if i < indent && self.offset >= self.line_end {
+                        self.indent_only_line = self.out.lines.len() as u32 + 1;
                     }
                     self.add_leaf_line(self.offset);
                     self.set_blank_flags(self.open.len(), true);
