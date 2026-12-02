@@ -157,6 +157,8 @@ struct Parser<'a, 'd> {
     leaf: Option<Leaf>,
     table_cells: Vec<Cell>,
     pending_task: Option<(u32, u8, u32)>,
+    empty_item_closed: bool,
+    one_line_code: Option<u32>,
 }
 
 impl Blocks {
@@ -198,6 +200,8 @@ pub(crate) fn parse_blocks(
         leaf: None,
         table_cells: Vec::new(),
         pending_task: None,
+        empty_item_closed: false,
+        one_line_code: None,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -764,6 +768,11 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn process_line(&mut self, start: usize, end: usize) {
+        let after_empty_item =
+            self.empty_item_closed && !self.src[start..end].iter().all(|&b| is_space_or_tab(b));
+        if after_empty_item {
+            self.empty_item_closed = false;
+        }
         if self.open.is_empty() && self.root_fast_line(start, end) {
             return;
         }
@@ -979,9 +988,17 @@ impl<'a> Parser<'a, '_> {
                 continue;
             }
             if indented && !maybe_lazy && !self.blank {
+                // Micromark rejects lazy lines for indented code right after a closed quote or item.
+                let one_line = after_empty_item
+                    || self.open[depth..]
+                        .iter()
+                        .any(|c| matches!(c.kind, Kind::Blockquote | Kind::ListItem));
                 let start = self.offset + usize::from(self.partial_tab);
                 self.advance_offset(CODE_INDENT, true);
                 self.add_leaf(&mut depth, LeafKind::Indented, Kind::Code, start);
+                if one_line {
+                    self.one_line_code = self.leaf.map(|l| l.record);
+                }
                 let b = self.leaf_block_mut();
                 b.tag = b' ';
                 leaf_is_container = true;
@@ -1046,7 +1063,12 @@ impl<'a> Parser<'a, '_> {
             self.set_blank_flags(depth, blank);
             match leaf.kind {
                 LeafKind::Paragraph => self.add_leaf_line(self.offset),
-                LeafKind::Indented => self.add_leaf_line(self.offset),
+                LeafKind::Indented => {
+                    self.add_leaf_line(self.offset);
+                    if self.one_line_code == Some(leaf.record) {
+                        self.close_leaf();
+                    }
+                }
                 LeafKind::Fenced { .. } => self.add_leaf_line(self.offset),
                 LeafKind::Html(t) => {
                     self.add_leaf_line(self.offset);
@@ -1230,6 +1252,7 @@ impl<'a> Parser<'a, '_> {
 
     fn close_leaf(&mut self) {
         self.pending_task = None;
+        self.one_line_code = None;
         let Some(leaf) = self.leaf.take() else { return };
         let depth = self.open.len();
         let record = leaf.record as usize;
@@ -1262,6 +1285,9 @@ impl<'a> Parser<'a, '_> {
 
     fn close_container(&mut self) {
         let Some(c) = self.open.pop() else { return };
+        if c.kind == Kind::ListItem && !c.has_child {
+            self.empty_item_closed = true;
+        }
         let record = c.record as usize;
         let start = self.out.items[record].start;
         let child_end = match c.last_child {
