@@ -2003,8 +2003,8 @@ struct Cell {
     extent: Span,
 }
 
-fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Cell>) {
-    let mut end = end;
+fn split_row(src: &[u8], start: usize, row_end: usize, out: &mut Vec<Cell>) {
+    let mut end = row_end;
     while end > start && is_space_or_tab(src[end - 1]) {
         end -= 1;
     }
@@ -2021,7 +2021,7 @@ fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Cell>) {
                 continue;
             }
             b'|' => {
-                let extent_end = if i + 1 == end { end } else { i };
+                let extent_end = if i + 1 == end { row_end } else { i };
                 push_cell(src, cell_start, i, extent_start, extent_end, out);
                 extent_start = i;
                 cell_start = i + 1;
@@ -2031,7 +2031,7 @@ fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Cell>) {
         i += 1;
     }
     if cell_start < end || out.is_empty() {
-        push_cell(src, cell_start.min(end), end, extent_start, end, out);
+        push_cell(src, cell_start.min(end), end, extent_start, row_end, out);
     }
 }
 
