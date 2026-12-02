@@ -2010,7 +2010,6 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
     }
 }
 
-#[cfg(not(target_arch = "x86_64"))]
 static CANDIDATES: [bool; 256] = {
     let mut table = [false; 256];
     let bytes = b"\\`*_[]!<&\n\r~.:@^";
@@ -2025,19 +2024,16 @@ static CANDIDATES: [bool; 256] = {
 #[inline(always)]
 fn candidates64(bytes: &[u8], start: usize) -> u64 {
     #[cfg(target_arch = "x86_64")]
-    {
-        sse2::candidates64(bytes, start)
+    if bytes.len() >= 16 {
+        return sse2::candidates64(bytes, start);
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let mut mask = 0u64;
-        for (i, &b) in bytes[start..].iter().take(64).enumerate() {
-            if CANDIDATES[b as usize] {
-                mask |= 1 << i;
-            }
+    let mut mask = 0u64;
+    for (i, &b) in bytes[start..].iter().take(64).enumerate() {
+        if CANDIDATES[b as usize] {
+            mask |= 1 << i;
         }
-        mask
     }
+    mask
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -2068,6 +2064,7 @@ mod sse2 {
         }
     }
 
+    /// `bytes` must be at least 16 long; the tail chunk is read as the last 16 bytes.
     #[inline(always)]
     pub(super) fn candidates64(bytes: &[u8], start: usize) -> u64 {
         let mut mask = 0u64;
@@ -2079,11 +2076,10 @@ mod sse2 {
                 mask |= chunk_mask(chunk) << (16 * k);
             } else {
                 if off < bytes.len() {
-                    let mut tail = [0u8; 16];
-                    tail[..bytes.len() - off].copy_from_slice(&bytes[off..]);
-                    // SAFETY: `tail` is 16 bytes.
-                    let chunk = unsafe { _mm_loadu_si128(tail.as_ptr().cast()) };
-                    mask |= chunk_mask(chunk) << (16 * k);
+                    let last = bytes.len() - 16;
+                    // SAFETY: callers guarantee `bytes.len() >= 16`.
+                    let chunk = unsafe { _mm_loadu_si128(bytes.as_ptr().add(last).cast()) };
+                    mask |= (chunk_mask(chunk) >> (off - last)) << (16 * k);
                 }
                 break;
             }
