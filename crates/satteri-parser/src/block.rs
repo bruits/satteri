@@ -84,6 +84,7 @@ struct Open {
     last_child_blank: bool,
     last_child_inner_blank: bool,
     marker_line_end: u32,
+    last_child: u32,
 }
 
 impl Open {
@@ -99,6 +100,7 @@ impl Open {
             last_child_blank: false,
             last_child_inner_blank: false,
             marker_line_end: 0,
+            last_child: u32::MAX,
         }
     }
 
@@ -126,6 +128,7 @@ struct Leaf {
     kind: LeafKind,
     record: u32,
     last_line_blank: bool,
+    last_indented_end: u32,
 }
 
 struct Parser<'a, 'd> {
@@ -421,6 +424,7 @@ impl<'a> Parser<'a, '_> {
                     kind: LeafKind::Paragraph,
                     record: record as u32,
                     last_line_blank: false,
+                    last_indented_end: 0,
                 });
                 record
             }
@@ -520,6 +524,9 @@ impl<'a> Parser<'a, '_> {
                     if self.indent >= CODE_INDENT {
                         self.advance_offset(CODE_INDENT, true);
                         leaf_matched = true;
+                        if let Some(l) = self.leaf.as_mut() {
+                            l.last_indented_end = self.line_end as u32;
+                        }
                     } else if self.blank {
                         self.advance_to(self.first_nonspace);
                         leaf_matched = true;
@@ -600,12 +607,7 @@ impl<'a> Parser<'a, '_> {
                 && c == b'<'
                 && let Some(kind) = self.html_start(!in_paragraph)
             {
-                self.add_leaf(
-                    &mut depth,
-                    LeafKind::Html(kind),
-                    Kind::Html,
-                    self.first_nonspace,
-                );
+                self.add_leaf(&mut depth, LeafKind::Html(kind), Kind::Html, self.offset);
                 leaf_is_container = true;
                 opened = true;
                 break;
@@ -641,7 +643,7 @@ impl<'a> Parser<'a, '_> {
                 continue;
             }
             if indented && !maybe_lazy && !self.blank {
-                let start = self.offset;
+                let start = self.offset + usize::from(self.partial_tab);
                 self.advance_offset(CODE_INDENT, true);
                 self.add_leaf(&mut depth, LeafKind::Indented, Kind::Code, start);
                 let b = self.leaf_block_mut();
@@ -819,7 +821,9 @@ impl<'a> Parser<'a, '_> {
     fn push_child(&mut self, depth: usize, block: Block) -> usize {
         self.note_child(depth);
         self.out.items.push(block);
-        self.out.items.len() - 1
+        let index = self.out.items.len() - 1;
+        self.container_mut(depth).last_child = index as u32;
+        index
     }
 
     fn add_container(&mut self, depth: &mut usize, kind: Kind, start: usize) {
@@ -842,6 +846,7 @@ impl<'a> Parser<'a, '_> {
             kind,
             record: record as u32,
             last_line_blank: false,
+            last_indented_end: 0,
         });
     }
 
@@ -888,7 +893,7 @@ impl<'a> Parser<'a, '_> {
                     {
                         b.line_count -= 1;
                     } else {
-                        b.end = line.end;
+                        b.end = line.end.max(leaf.last_indented_end);
                         break;
                     }
                 }
@@ -907,12 +912,11 @@ impl<'a> Parser<'a, '_> {
         let Some(c) = self.open.pop() else { return };
         let record = c.record as usize;
         let start = self.out.items[record].start;
-        let end = self.out.items[record + 1..]
-            .iter()
-            .rev()
-            .find(|b| b.kind != Kind::Close)
-            .map_or(start, |b| b.end.max(start))
-            .max(c.marker_line_end);
+        let child_end = match c.last_child {
+            u32::MAX => start,
+            child => self.out.items[child as usize].end,
+        };
+        let end = child_end.max(start).max(c.marker_line_end);
         self.out.items[record].end = end;
         self.out.items.push(Block::new(Kind::Close, 0));
         let depth = self.open.len();
@@ -932,6 +936,7 @@ impl<'a> Parser<'a, '_> {
         if consumed == 0 {
             return;
         }
+        let depth = self.open.len();
         self.out.items.truncate(record);
         for i in found_from..self.out.definitions.len() {
             let d = &self.out.definitions[i];
@@ -947,6 +952,8 @@ impl<'a> Parser<'a, '_> {
             rest.start = self.out.lines[rest.first_line as usize].start;
             self.out.items.push(rest);
         }
+        let last = self.out.items.len() as u32 - 1;
+        self.container_mut(depth).last_child = last;
     }
 
     fn trimmed_line_end(&self) -> usize {
@@ -1086,7 +1093,7 @@ impl<'a> Parser<'a, '_> {
             return false;
         }
         let last = self.out.items.len() - 1;
-        let end = self.trimmed_line_end() as u32;
+        let end = self.line_end as u32;
         let b = &mut self.out.items[last];
         b.kind = Kind::Heading;
         b.tag = level;
@@ -1328,6 +1335,7 @@ impl<'a> Parser<'a, '_> {
             kind: LeafKind::Table,
             record: record as u32,
             last_line_blank: false,
+            last_indented_end: 0,
         });
         self.push_row(
             header_line.start as usize,
