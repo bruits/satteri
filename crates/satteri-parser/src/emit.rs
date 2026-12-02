@@ -6,8 +6,10 @@ use satteri_ast::mdast::{
 };
 
 use crate::Span;
+use crate::attributes;
 use crate::block::{
-    Block, Blocks, FENCED, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, ORDERED, SPREAD,
+    Block, Blocks, FENCED, HAS_ATTRIBUTES, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, ORDERED,
+    SPREAD,
 };
 use crate::defs::{Definitions, emit_definition};
 use crate::directive;
@@ -43,6 +45,8 @@ pub(crate) fn emit<'a>(
     let mut scratch = String::new();
     let mut table_data = Vec::new();
     let mut directive_data = Vec::new();
+    let mut attribute_cursor = 0;
+    let mut text_ends = Vec::new();
     for block in &blocks.items {
         let pos = position(block.start, block.end);
         match block.kind {
@@ -63,6 +67,16 @@ pub(crate) fn emit<'a>(
                 let id = b.open_node_with_position(node_type, pos, data);
                 if block.kind == Kind::DirectiveLabel {
                     directive::mark_label(&mut b, id);
+                }
+                if block.flags & HAS_ATTRIBUTES != 0 {
+                    attributes::apply(
+                        source,
+                        blocks,
+                        &mut attribute_cursor,
+                        id,
+                        &mut b,
+                        &mut text_ends,
+                    );
                 }
                 inlines.keep_first_indent = block.flags & KEEP_FIRST_INDENT != 0;
                 inlines.parse(
@@ -177,6 +191,9 @@ pub(crate) fn emit<'a>(
                 b.open_node_with_position(node_type, pos, data);
             }
         }
+    }
+    if !text_ends.is_empty() {
+        attributes::extend_text_ends(source, &text_ends, &mut b);
     }
     b.close_node();
     b.finish()

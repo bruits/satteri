@@ -1,11 +1,13 @@
 mod alert;
+mod attributes;
 mod directive;
 mod math;
 
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
-    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GITHUB_ALERTS, ENABLE_MATH_MULTI_DOLLAR,
-    ENABLE_TABLES, ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
+    ENABLE_ATTRIBUTES, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GITHUB_ALERTS,
+    ENABLE_HEADING_ATTRIBUTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES, ENABLE_TASKLISTS,
+    ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
 };
 use alert::ALERT_BODY;
 
@@ -42,6 +44,9 @@ pub(crate) const KEEPS_FINAL_EOL: u8 = 2;
 pub(crate) const KEEP_FIRST_INDENT: u8 = 4;
 /// The paragraph follows a task marker, so its text cannot start with a definition.
 const AFTER_TASK_MARKER: u8 = 8;
+pub(crate) const HEADING_TAIL: u8 = 32;
+pub(crate) const EMPTY_LAST_LINE: u8 = 64;
+pub(crate) const HAS_ATTRIBUTES: u8 = 128;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -93,6 +98,8 @@ pub(crate) struct Blocks {
     pub aligns: Vec<u8>,
     /// Virtual spaces from partially consumed tabs, as (line index, count).
     pub pads: Vec<(u32, u8)>,
+    /// Attribute block contents by block record, in record order.
+    pub attributes: Vec<(u32, Span)>,
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +197,7 @@ impl Blocks {
         self.infos.clear();
         self.aligns.clear();
         self.pads.clear();
+        self.attributes.clear();
     }
 }
 
@@ -1556,11 +1564,23 @@ impl<'a> Parser<'a, '_> {
             i += 1;
         }
         let mut end = self.trimmed_line_end().max(i);
+        let block = if self.options & (ENABLE_HEADING_ATTRIBUTES | ENABLE_ATTRIBUTES) != 0 {
+            self.heading_block(i, end)
+        } else {
+            None
+        };
+        let tail = block.and_then(|block| block.tail.map(|tail| (tail, end)));
+        if let Some(block) = block {
+            end = block.open;
+            while end > i && is_space_or_tab(bytes[end - 1]) {
+                end -= 1;
+            }
+        }
         let mut closing = end;
-        while closing > i && bytes[closing - 1] == b'#' {
+        while tail.is_none() && closing > i && bytes[closing - 1] == b'#' {
             closing -= 1;
         }
-        if closing == i || is_space_or_tab(bytes[closing - 1]) {
+        if tail.is_none() && (closing == i || is_space_or_tab(bytes[closing - 1])) {
             end = closing;
             while end > i && is_space_or_tab(bytes[end - 1]) {
                 end -= 1;
@@ -1577,7 +1597,17 @@ impl<'a> Parser<'a, '_> {
             b.line_count = 1;
             self.out.lines.push(Span::new(i, end));
         }
-        self.push_child(*depth, b);
+        if let Some((tail, tail_end)) = tail {
+            if b.line_count == 0 {
+                b.flags |= KEEP_FIRST_INDENT;
+            }
+            b.line_count += 1;
+            self.out.lines.push(Span::new(tail, tail_end));
+        }
+        let record = self.push_child(*depth, b);
+        if let Some(block) = block {
+            self.record_attributes(record, Span::new(block.open + 1, block.close));
+        }
     }
 
     fn open_fence(&self, ch: u8) -> Option<u32> {
@@ -1671,6 +1701,9 @@ impl<'a> Parser<'a, '_> {
             return false;
         }
         let last = self.out.items.len() - 1;
+        if self.options & (ENABLE_HEADING_ATTRIBUTES | ENABLE_ATTRIBUTES) != 0 {
+            self.setext_attributes(last);
+        }
         let end = self.line_end as u32;
         let took_definitions = self.out.definitions.len() > definitions_before;
         let b = &mut self.out.items[last];
