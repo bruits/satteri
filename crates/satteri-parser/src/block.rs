@@ -248,7 +248,9 @@ pub(crate) fn parse_blocks(
         };
         if unclosed && matches!(leaf.kind, LeafKind::Fenced { .. }) {
             p.leaf_settled = true;
-            p.out.items[leaf.record as usize].end = bytes.len() as u32;
+            if !p.open.iter().any(|c| c.kind == Kind::Blockquote) {
+                p.out.items[leaf.record as usize].end = bytes.len() as u32;
+            }
         }
     }
     p.at_eof = true;
@@ -1295,18 +1297,21 @@ impl<'a> Parser<'a, '_> {
             LeafKind::Paragraph => self.finish_paragraph(record),
             LeafKind::Indented => {
                 let b = &mut self.out.items[record];
-                while b.line_count > 0 {
-                    let line = self.out.lines[(b.first_line + b.line_count - 1) as usize];
-                    if self.src[line.start as usize..line.end as usize]
-                        .iter()
-                        .all(|&c| is_space_or_tab(c))
-                    {
-                        b.line_count -= 1;
-                    } else {
-                        b.end = line.end.max(leaf.last_indented_end);
-                        break;
-                    }
+                let last_indented = leaf
+                    .last_indented_end
+                    .max(self.out.lines[b.first_line as usize].end);
+                while b.line_count > 1
+                    && self.out.lines[(b.first_line + b.line_count - 1) as usize].end
+                        > last_indented
+                {
+                    b.line_count -= 1;
                 }
+                // Remark drops one trailing line ending, so an empty last line only contributes the break before it.
+                let last = self.out.lines[(b.first_line + b.line_count - 1) as usize];
+                if b.line_count > 1 && last.start == last.end {
+                    b.line_count -= 1;
+                }
+                b.end = last_indented;
             }
             LeafKind::Fenced { .. } if !std::mem::take(&mut self.leaf_settled) => {
                 let rest = &self.src
@@ -1765,7 +1770,12 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn html_ends(&self, t: u8) -> bool {
-        let line = &self.src[self.line_start..self.line_end];
+        let content = self
+            .out
+            .lines
+            .last()
+            .map_or(self.line_start, |l| l.start as usize);
+        let line = &self.src[content.min(self.line_end)..self.line_end];
         match t {
             1 => {
                 contains_ci(line, b"</script>")
