@@ -1,3 +1,4 @@
+mod attributes;
 mod autolink;
 mod directive;
 mod entities;
@@ -262,6 +263,12 @@ pub(crate) struct Inlines {
     segmented: bool,
     guard: HtmlGuard,
     acc: TextAcc,
+    inline_attributes: bool,
+    pub(crate) keep_final_break: bool,
+    /// Where the block that ends the text and that its last inline element may read first opens.
+    pub(crate) deferred: Option<u32>,
+    /// Source offsets of the deferred blocks their paragraph, heading, cell or term keeps.
+    pub(crate) kept: Vec<u32>,
     #[cfg(feature = "mdx")]
     pub(crate) mdx: crate::mdx::Mdx,
     mdx_pending: Vec<(u32, &'static str)>,
@@ -1296,7 +1303,7 @@ impl Inlines {
                     cur = m.next;
                 }
                 K::HardBreak if m.flags & BACKSLASH != 0 => {
-                    if m.next == NONE && m.end >= text_end {
+                    if m.next == NONE && m.end >= text_end && !self.keep_final_break {
                         self.marks[cur as usize].kind = K::LiteralBackslash;
                     }
                     prev = cur;
@@ -1389,6 +1396,9 @@ impl Inlines {
         let mut link_depth = 0u32;
         loop {
             if cur == NONE {
+                if self.deferred.is_some() && frames.is_empty() {
+                    content_end = self.settle_deferred(ctx, text_from, content_end);
+                }
                 acc.finish(
                     ctx,
                     &self.segs,
@@ -1406,6 +1416,9 @@ impl Inlines {
                 cur = next;
                 text_from = from;
                 content_end = end;
+                if self.inline_attributes {
+                    text_from = self.read_attributes(ctx, b, next, end, text_from);
+                }
                 continue;
             }
             let m = self.marks[cur as usize];
@@ -1459,6 +1472,9 @@ impl Inlines {
                         text_from = from;
                         content_end = end;
                         continue;
+                    }
+                    if self.inline_attributes && m.kind != K::Literal {
+                        text_from = self.read_attributes(ctx, b, m.next, content_end, text_from);
                     }
                 }
             }
