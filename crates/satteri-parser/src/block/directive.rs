@@ -1,8 +1,9 @@
 use super::{
-    Block, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, LeafKind, Parser, SPREAD, is_space_or_tab,
-    skip_line_ending,
+    Block, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, Leaf, LeafKind, Parser, SPREAD,
+    is_space_or_tab, skip_line_ending,
 };
 use crate::Span;
+use crate::defs::take_definitions;
 use crate::directive::{colon_run, interrupts, parse};
 
 impl Parser<'_, '_> {
@@ -20,11 +21,39 @@ impl Parser<'_, '_> {
         }
         let run = colon_run(&self.src[..self.line_end], s) as u32;
         if self.indent < 4
-            && (interrupts(&self.src[s..self.line_end]) || (paragraph && !all_matched && run >= 3))
+            && (interrupts(&self.src[s..self.line_end])
+                || (paragraph && !all_matched && run >= 3 && !self.lazy_line_continues(leaf)))
         {
             return true;
         }
         paragraph && self.fence_closes(self.open.len(), run).is_some()
+    }
+
+    /// A lazy line still completes a pending task item or an unfinished definition.
+    fn lazy_line_continues(&mut self, leaf: Leaf) -> bool {
+        if self
+            .pending_task
+            .is_some_and(|(_, _, paragraph)| paragraph == leaf.record)
+        {
+            return true;
+        }
+        let p = self.out.items[leaf.record as usize];
+        let first = p.first_line as usize;
+        let lines = &self.out.lines[first..first + p.line_count as usize];
+        if lines.first().is_none_or(|l| {
+            self.src[l.start as usize..l.end as usize]
+                .trim_ascii_start()
+                .first()
+                != Some(&b'[')
+        }) {
+            return false;
+        }
+        let mut lines = lines.to_vec();
+        lines.push(Span::new(self.offset, self.line_end));
+        let found = self.out.definitions.len();
+        let consumed = take_definitions(self.text, &lines, self.defs, &mut self.out.definitions);
+        self.out.definitions.truncate(found);
+        consumed == lines.len()
     }
 
     pub(super) fn directive_line(
