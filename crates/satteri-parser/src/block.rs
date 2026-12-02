@@ -510,9 +510,6 @@ impl<'a> Parser<'a, '_> {
                 LeafKind::Html(t) => leaf_matched = !(self.blank && (t == 6 || t == 7)),
                 LeafKind::Paragraph | LeafKind::Table => leaf_matched = !self.blank,
             }
-            if !leaf_matched {
-                all_matched = false;
-            }
         }
 
         let mut depth = matched;
@@ -1150,7 +1147,7 @@ impl<'a> Parser<'a, '_> {
             self.advance_offset(1, true);
         }
         let i = self.column - save_column;
-        let padding = if i >= 5 || i < 1 || self.offset >= self.line_end {
+        let padding = if !(1..5).contains(&i) || self.offset >= self.line_end {
             self.offset = save_offset;
             self.column = save_column;
             self.partial_tab = save_partial;
@@ -1226,7 +1223,7 @@ impl<'a> Parser<'a, '_> {
         }
         let mut i = s + 2;
         while i < self.line_end && self.src[i] != b']' {
-            if self.src[i] == b'[' || (self.src[i] == b'\\' && i + 1 < self.line_end) && false {
+            if self.src[i] == b'[' {
                 return None;
             }
             i += 1;
@@ -1429,24 +1426,13 @@ fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Span>) {
         i += 1;
     }
     let mut cell_start = i;
-    let mut in_code = 0usize;
     while i < end {
         match src[i] {
             b'\\' if i + 1 < end => {
                 i += 2;
                 continue;
             }
-            b'`' => {
-                let run = src[i..end].iter().take_while(|&&b| b == b'`').count();
-                if in_code == 0 {
-                    in_code = run;
-                } else if in_code == run {
-                    in_code = 0;
-                }
-                i += run;
-                continue;
-            }
-            b'|' if in_code == 0 || true => {
+            b'|' => {
                 push_cell(src, cell_start, i, out);
                 cell_start = i + 1;
             }
