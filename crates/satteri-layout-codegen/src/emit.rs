@@ -254,7 +254,9 @@ pub fn node_types_rs(enum_name: &str, nodes: &[Node]) -> String {
     }
     out.push_str("}\n\n");
     let _ = writeln!(out, "impl {enum_name} {{");
-    out.push_str("    pub fn from_u8(v: u8) -> Option<Self> {\n        match v {\n");
+    out.push_str(
+        "    #[inline(always)]\n    pub fn from_u8(v: u8) -> Option<Self> {\n        match v {\n",
+    );
     for node in nodes {
         let _ = writeln!(
             out,
