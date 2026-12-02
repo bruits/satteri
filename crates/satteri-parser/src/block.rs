@@ -521,6 +521,13 @@ fn newline_mask_sse2(words: &[u8; 64]) -> u64 {
     mask
 }
 
+fn skip_spaces(src: &[u8], mut at: u32) -> u32 {
+    while src.get(at as usize).is_some_and(|&b| is_space_or_tab(b)) {
+        at += 1;
+    }
+    at
+}
+
 #[inline]
 fn is_space_or_tab(b: u8) -> bool {
     b == b' ' || b == b'\t'
@@ -676,7 +683,8 @@ impl<'a> Parser<'a, '_> {
                 record
             }
         };
-        self.out.lines.push(Span::new(i, end));
+        let content_start = if leaf.is_some() { start } else { i };
+        self.out.lines.push(Span::new(content_start, end));
         let b = &mut self.out.items[record];
         b.line_count += 1;
         b.end = end as u32;
@@ -943,7 +951,7 @@ impl<'a> Parser<'a, '_> {
                 })
             )
         {
-            self.add_leaf_line(self.first_nonspace);
+            self.add_leaf_line(self.offset);
             return;
         }
 
@@ -955,7 +963,7 @@ impl<'a> Parser<'a, '_> {
         if leaf_is_container && let Some(leaf) = self.leaf {
             self.set_blank_flags(depth, blank);
             match leaf.kind {
-                LeafKind::Paragraph => self.add_leaf_line(self.first_nonspace),
+                LeafKind::Paragraph => self.add_leaf_line(self.offset),
                 LeafKind::Indented => self.add_leaf_line(self.offset),
                 LeafKind::Fenced { .. } => self.add_leaf_line(self.offset),
                 LeafKind::Html(t) => {
@@ -1197,7 +1205,7 @@ impl<'a> Parser<'a, '_> {
             let mut rest = p;
             rest.first_line += consumed as u32;
             rest.line_count -= consumed as u32;
-            rest.start = self.out.lines[rest.first_line as usize].start;
+            rest.start = skip_spaces(self.src, self.out.lines[rest.first_line as usize].start);
             self.out.items.push(rest);
         }
         let last = self.out.items.len() as u32 - 1;
@@ -1550,7 +1558,8 @@ impl<'a> Parser<'a, '_> {
         else {
             return false;
         };
-        let header_line = self.out.lines[(p.first_line + p.line_count - 1) as usize];
+        let mut header_line = self.out.lines[(p.first_line + p.line_count - 1) as usize];
+        header_line.start = skip_spaces(self.src, header_line.start);
         self.table_cells.clear();
         split_row(
             self.src,
@@ -1600,8 +1609,6 @@ impl<'a> Parser<'a, '_> {
         let mut cells = std::mem::take(&mut self.table_cells);
         cells.clear();
         split_row(self.src, start, end, &mut cells);
-        let columns = self.leaf_block_mut().line_count as usize;
-        cells.truncate(columns);
         self.push_row(start, end, &cells);
         self.table_cells = cells;
         self.leaf_end(end);
