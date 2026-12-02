@@ -1369,11 +1369,10 @@ impl<'a> Parser<'a, '_> {
                         b.end += eol;
                     }
                 } else if b.line_count > 0 {
-                    let line = self.out.lines[(b.first_line + b.line_count - 1) as usize];
-                    if self.src[line.start as usize..line.end as usize]
-                        .iter()
-                        .all(|&c| is_space_or_tab(c))
-                    {
+                    let last = b.first_line + b.line_count - 1;
+                    let line = self.out.lines[last as usize];
+                    let padded = self.out.pads.binary_search_by_key(&last, |&(l, _)| l).is_ok();
+                    if line.start == line.end && !padded {
                         b.line_count -= 1;
                     }
                 }
