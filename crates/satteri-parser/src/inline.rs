@@ -122,6 +122,7 @@ struct Seg {
 struct DelimStack {
     stack: Vec<InlineEl>,
     lower_bounds: [usize; 8],
+    max_bound: usize,
 }
 
 impl DelimStack {
@@ -146,6 +147,7 @@ impl DelimStack {
     }
 
     fn set_lowerbound(&mut self, c: u8, count: u32, both: bool, bound: usize) {
+        self.max_bound = self.max_bound.max(bound);
         let m = (count % 3) as usize;
         if c == b'_' {
             if both {
@@ -1035,10 +1037,13 @@ impl Inlines {
                     self.marks[above.start as usize].kind = K::Text;
                 }
                 self.delims.stack.truncate(ix);
-                for bound in &mut self.delims.lower_bounds {
-                    if *bound > ix {
-                        *bound = ix;
+                if self.delims.max_bound > ix {
+                    for bound in &mut self.delims.lower_bounds {
+                        if *bound > ix {
+                            *bound = ix;
+                        }
                     }
+                    self.delims.max_bound = ix;
                 }
                 Some(el)
             }
@@ -1138,6 +1143,7 @@ impl Inlines {
             self.marks[el.start as usize].kind = K::Text;
         }
         self.delims.lower_bounds = [0; 8];
+        self.delims.max_bound = 0;
     }
 
     fn resolve_tildes(&mut self, start: u32) {
