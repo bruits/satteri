@@ -4,7 +4,9 @@ use satteri_arena::{Document, DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{CodeData, FootnoteDefinitionData, ListData, ListItemData, MdastNodeType};
 
 use crate::Span;
-use crate::block::{Block, Blocks, FENCED, KEEPS_FINAL_EOL, Kind, ORDERED, SPREAD};
+use crate::block::{
+    Block, Blocks, FENCED, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, ORDERED, SPREAD,
+};
 use crate::defs::{Definitions, emit_definition};
 use crate::inline::Inlines;
 use crate::inline::scan::{normalize_identifier, unescape};
@@ -50,6 +52,7 @@ pub(crate) fn emit<'a>(
                     _ => (MdastNodeType::TableCell as u8, &[]),
                 };
                 b.open_node_with_position(node_type, pos, data);
+                inlines.keep_first_indent = block.flags & KEEP_FIRST_INDENT != 0;
                 inlines.parse(source, options, definitions, &mut b, block.lines(blocks));
                 b.close_node();
             }

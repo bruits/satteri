@@ -31,6 +31,7 @@ pub(crate) const ORDERED: u8 = 2;
 pub(crate) const FENCED: u8 = 1;
 pub(crate) const UNCHECKED: u8 = 2;
 pub(crate) const KEEPS_FINAL_EOL: u8 = 2;
+pub(crate) const KEEP_FIRST_INDENT: u8 = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -155,6 +156,7 @@ struct Parser<'a, 'd> {
     root: Open,
     leaf: Option<Leaf>,
     table_cells: Vec<Cell>,
+    pending_task: Option<(u32, u8, u32)>,
 }
 
 impl Blocks {
@@ -195,6 +197,7 @@ pub(crate) fn parse_blocks(
         root: Open::new(Kind::Close, 0, 0),
         leaf: None,
         table_cells: Vec::new(),
+        pending_task: None,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -1204,9 +1207,23 @@ impl<'a> Parser<'a, '_> {
         let b = self.leaf_block_mut();
         b.line_count += 1;
         b.end = end;
+        if let Some((item, checked, paragraph)) = self.pending_task
+            && self.leaf.is_some_and(|l| l.record == paragraph)
+            && self.out.items[paragraph as usize].line_count >= 2
+        {
+            self.pending_task = None;
+            let second =
+                self.out.lines[(self.out.items[paragraph as usize].first_line + 1) as usize];
+            let b = &mut self.out.items[paragraph as usize];
+            b.first_line += 1;
+            b.line_count -= 1;
+            b.start = skip_spaces(self.src, second.start);
+            self.out.items[item as usize].tag = checked;
+        }
     }
 
     fn close_leaf(&mut self) {
+        self.pending_task = None;
         let Some(leaf) = self.leaf.take() else { return };
         let depth = self.open.len();
         let record = leaf.record as usize;
@@ -1550,7 +1567,7 @@ impl<'a> Parser<'a, '_> {
             return;
         }
         let s = self.first_nonspace;
-        if s + 3 >= self.line_end || self.src[s] != b'[' || self.src[s + 2] != b']' {
+        if s + 2 >= self.line_end || self.src[s] != b'[' || self.src[s + 2] != b']' {
             return;
         }
         let checked = match self.src[s + 1] {
@@ -1558,19 +1575,23 @@ impl<'a> Parser<'a, '_> {
             b'x' | b'X' => 1,
             _ => return,
         };
-        if !is_space_or_tab(self.src[s + 3]) {
+        if s + 3 < self.line_end && !is_space_or_tab(self.src[s + 3]) {
             return;
         }
-        if self.src[s + 4..self.line_end]
+        let paragraph = self.leaf.map_or(0, |l| l.record);
+        if self.src[(s + 3).min(self.line_end)..self.line_end]
             .iter()
             .all(|&b| is_space_or_tab(b))
         {
+            self.pending_task = Some((item.record, checked, paragraph));
             return;
         }
         self.out.items[item.record as usize].tag = checked;
         self.first_nonspace = s + 4;
         let start = s as u32 + 4;
-        self.leaf_block_mut().start = start;
+        let b = self.leaf_block_mut();
+        b.start = start;
+        b.flags |= KEEP_FIRST_INDENT;
     }
 
     fn footnote_definition_start(&self) -> Option<usize> {

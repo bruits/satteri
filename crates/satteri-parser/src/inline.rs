@@ -164,6 +164,7 @@ impl DelimStack {
 
 #[derive(Default)]
 pub(crate) struct Inlines {
+    pub(crate) keep_first_indent: bool,
     buf: String,
     segs: Vec<Seg>,
     marks: Vec<Mark>,
@@ -215,7 +216,7 @@ impl Inlines {
             end -= 1;
         }
         let mut start = lines[0].start as usize;
-        if bytes.get(start).is_some_and(|&b| is_space_or_tab(b)) {
+        if !self.keep_first_indent && bytes.get(start).is_some_and(|&b| is_space_or_tab(b)) {
             start = skip_indent(bytes, start).min(lines[0].end as usize);
         }
         if start >= end && lines.len() == 1 {
