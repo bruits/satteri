@@ -682,7 +682,8 @@ fn side_of(c: char, strikethrough: bool) -> Side {
     }
 }
 
-#[inline]
+// Both side helpers stay inlined: outlined for a second caller, they slow the delimiter scan by 3%.
+#[inline(always)]
 pub(crate) fn side_before(text: &str, pos: usize, strikethrough: bool) -> Side {
     let Some(&b) = pos.checked_sub(1).and_then(|i| text.as_bytes().get(i)) else {
         return Side::Edge;
@@ -697,7 +698,7 @@ pub(crate) fn side_before(text: &str, pos: usize, strikethrough: bool) -> Side {
         .map_or(Side::Edge, |c| side_of(c, strikethrough))
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn side_at(text: &str, pos: usize, strikethrough: bool) -> Side {
     let Some(&b) = text.as_bytes().get(pos) else {
         return Side::Edge;
@@ -756,6 +757,12 @@ static FLANKS: [[[u8; 5]; 5]; 3] = {
     }
     table
 };
+
+/// The flanking of a `~~` run, which `^` and subscript `~` openers share.
+#[inline]
+pub(crate) fn classify_symmetric_run(prev: Side, next: Side) -> u8 {
+    FLANKS[2][prev as usize][next as usize]
+}
 
 #[inline]
 pub(crate) fn classify_delimiter_run(

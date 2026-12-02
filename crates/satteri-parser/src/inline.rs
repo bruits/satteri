@@ -4,6 +4,7 @@ mod entities;
 mod math;
 mod punct;
 pub(crate) mod scan;
+mod script;
 
 use std::borrow::Cow;
 
@@ -15,13 +16,14 @@ use satteri_ast::mdast::{
 use crate::defs::Definitions;
 use crate::{
     ENABLE_BREAKS, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR,
-    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_STRIKETHROUGH, Span,
+    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_STRIKETHROUGH, ENABLE_SUBSCRIPT, ENABLE_SUPERSCRIPT, Span,
 };
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
     is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_inline_html,
     scan_link_dest, scan_link_label_rest, unescape, unescape_backslashes,
 };
+use script::run_char;
 
 const NONE: u32 = u32::MAX;
 const BACKSLASH: u8 = 4;
@@ -50,6 +52,8 @@ enum K {
     Emphasis,
     Strong,
     Delete,
+    Sub,
+    Sup,
     Link,
     FootnoteRef,
     Directive,
@@ -507,7 +511,13 @@ impl Inlines {
                     }
                 },
                 b'*' | b'_' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
+                b'~' if options & ENABLE_SUBSCRIPT != 0 => {
+                    self.script_run(text, pos, b'~', strikethrough)
+                }
                 b'~' if tildes => self.delimiter_run(text, pos, b'~', strikethrough),
+                b'^' if options & ENABLE_SUPERSCRIPT != 0 => {
+                    self.script_run(text, pos, b'^', strikethrough)
+                }
                 _ => pos + 1,
             };
         }
@@ -965,11 +975,9 @@ impl Inlines {
     }
 
     fn resolve(&mut self, text: &str, options: u32) {
-        let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
-        let st_first = strikethrough
-            && self.tilde_marks > 0
+        let st_first = self.tilde_marks > 0
             && self.tilde_marks < self.delim_marks
-            && self.first_marker_char(text) == Some(b'~');
+            && matches!(self.first_marker_char(text, options), Some(b'~' | b'^'));
         self.work.clear();
         let mut first = true;
         let text_end = text.len() as u32;
@@ -995,14 +1003,14 @@ impl Inlines {
                 }
             }
             if tildes && (st || !emphasis) {
-                self.resolve_tildes(start);
+                self.resolve_tildes(start, options);
                 if emphasis {
                     self.resolve_emphasis(start, text_end);
                 }
             } else if emphasis {
                 self.resolve_emphasis(start, text_end);
                 if tildes {
-                    self.resolve_tildes(start);
+                    self.resolve_tildes(start, options);
                 }
             }
             let mut cur = start;
@@ -1010,9 +1018,13 @@ impl Inlines {
                 let m = self.marks[cur as usize];
                 if m.child != NONE {
                     match m.kind {
-                        K::Emphasis | K::Strong | K::Delete | K::Link | K::Directive => {
-                            self.work.push(m.child)
-                        }
+                        K::Emphasis
+                        | K::Strong
+                        | K::Delete
+                        | K::Sub
+                        | K::Sup
+                        | K::Link
+                        | K::Directive => self.work.push(m.child),
                         _ => {}
                     }
                 }
@@ -1021,14 +1033,25 @@ impl Inlines {
         }
     }
 
-    fn first_marker_char(&self, text: &str) -> Option<u8> {
+    fn first_marker_char(&self, text: &str, options: u32) -> Option<u8> {
         if self.first_marker_wrapped {
-            return self.first_marker_slow(text);
+            return self.first_marker_slow(text, options);
         }
         text.as_bytes().get(self.first_marker as usize).copied()
     }
 
-    fn first_marker_slow(&self, text: &str) -> Option<u8> {
+    fn first_marker_slow(&self, text: &str, options: u32) -> Option<u8> {
+        if options & ENABLE_SUPERSCRIPT != 0 {
+            let tildes = options & (ENABLE_STRIKETHROUGH | ENABLE_SUBSCRIPT) != 0;
+            return self.first_marker_by(text, |gap| {
+                gap.iter()
+                    .position(|&b| matches!(b, b'*' | b'_' | b'^') || b == b'~' && tildes)
+            });
+        }
+        self.first_marker_by(text, |gap| memchr::memchr3(b'*', b'_', b'~', gap))
+    }
+
+    fn first_marker_by(&self, text: &str, find: impl Fn(&[u8]) -> Option<usize>) -> Option<u8> {
         let bytes = text.as_bytes();
         let mut from = 0usize;
         let mut cur = self.head;
@@ -1039,7 +1062,7 @@ impl Inlines {
                 self.marks[cur as usize].pos as usize
             };
             if from < gap_end
-                && let Some(p) = memchr::memchr3(b'*', b'_', b'~', &bytes[from..gap_end])
+                && let Some(p) = find(&bytes[from..gap_end])
             {
                 return Some(bytes[from + p]);
             }
@@ -1187,7 +1210,15 @@ impl Inlines {
         self.delims.max_bound = 0;
     }
 
-    fn resolve_tildes(&mut self, start: u32) {
+    fn resolve_tildes(&mut self, start: u32, options: u32) {
+        if options & (ENABLE_SUBSCRIPT | ENABLE_SUPERSCRIPT) == 0 {
+            self.pair_tildes::<false>(start, false);
+        } else {
+            self.pair_tildes::<true>(start, options & ENABLE_SUBSCRIPT != 0);
+        }
+    }
+
+    fn pair_tildes<const SCRIPTS: bool>(&mut self, start: u32, subscript: bool) {
         let mut stack = std::mem::take(&mut self.tildes);
         stack.clear();
         let mut cur = start;
@@ -1196,7 +1227,9 @@ impl Inlines {
             let m = self.marks[cur as usize];
             if m.kind == K::Delim && m.c == b'~' {
                 if m.flags & CLOSE != 0
-                    && let Some(mi) = stack.iter().rposition(|el| el.run_length == m.count)
+                    && let Some(mi) = stack.iter().rposition(|el| {
+                        el.run_length == m.count && (!SCRIPTS || el.c == run_char(&m))
+                    })
                 {
                     let opener = stack[mi].start;
                     for above in &stack[mi + 1..] {
@@ -1211,6 +1244,9 @@ impl Inlines {
                     o.child = if o.next == cur { NONE } else { o.next };
                     o.end = m.end;
                     o.next = m.next;
+                    if SCRIPTS {
+                        self.script_kind(opener, subscript);
+                    }
                     prev = opener;
                     cur = m.next;
                     continue;
@@ -1220,7 +1256,7 @@ impl Inlines {
                         start: cur,
                         count: m.count,
                         run_length: m.count,
-                        c: b'~',
+                        c: if SCRIPTS { run_char(&m) } else { b'~' },
                         both: false,
                     });
                 } else {
@@ -1412,11 +1448,13 @@ impl Inlines {
                 );
                 None
             }
-            K::Emphasis | K::Strong | K::Delete => {
+            K::Emphasis | K::Strong | K::Delete | K::Sub | K::Sup => {
                 let ty = match m.kind {
                     K::Emphasis => MdastNodeType::Emphasis,
                     K::Strong => MdastNodeType::Strong,
-                    _ => MdastNodeType::Delete,
+                    K::Delete => MdastNodeType::Delete,
+                    K::Sub => MdastNodeType::Subscript,
+                    _ => MdastNodeType::Superscript,
                 };
                 let (from, to) = (m.pos + m.count, m.end - m.count);
                 if !autolinks && self.inert(m.child) {
@@ -1615,7 +1653,7 @@ impl Inlines {
                 K::HardBreak if m.flags & SOFT != 0 => {
                     alt.push_str(&text[(m.pos + m.count) as usize..m.data as usize]);
                 }
-                K::Emphasis | K::Strong | K::Delete => {
+                K::Emphasis | K::Strong | K::Delete | K::Sub | K::Sup => {
                     frames.push((m.next, m.end, content_end));
                     cur = m.child;
                     text_from = m.pos + m.count;
