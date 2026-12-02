@@ -262,10 +262,14 @@ pub(crate) fn parse_blocks(
             p.leaf_settled = true;
             let b = p.out.items[leaf.record as usize];
             let last_line = b.first_line + b.line_count;
-            let prefix_only_last_line = !matches!(leaf.kind, LeafKind::Fenced { ch: b'$', .. })
-                && b.line_count > 0
-                && p.out.lines[last_line as usize - 1] == Span::new(bytes.len(), bytes.len())
+            let code = !matches!(leaf.kind, LeafKind::Fenced { ch: b'$', .. });
+            let last_empty = b.line_count > 0
+                && p.out.lines[last_line as usize - 1].is_empty()
                 && p.out.pads.last().is_none_or(|&(l, _)| l != last_line - 1);
+            let prefix_only_last_line = code
+                && last_empty
+                && p.out.lines[last_line as usize - 1].end as usize == bytes.len();
+            let in_quote = p.open.iter().any(|c| c.kind == Kind::Blockquote);
             let b = &mut p.out.items[leaf.record as usize];
             if prefix_only_last_line {
                 b.line_count -= 1;
@@ -277,8 +281,11 @@ pub(crate) fn parse_blocks(
                 for c in &mut p.open {
                     c.marker_line_end = bytes.len() as u32;
                 }
-            } else if !p.open.iter().any(|c| c.kind == Kind::Blockquote) {
+            } else if !in_quote {
                 b.end = bytes.len() as u32;
+            } else if code && last_empty {
+                // The phantom line after the final line ending has no `>`, so the quote exits and trims it.
+                b.line_count -= 1;
             }
         }
     }
@@ -1346,31 +1353,9 @@ impl<'a> Parser<'a, '_> {
             LeafKind::Fenced { .. } if !std::mem::take(&mut self.leaf_settled) => {
                 let rest = &self.src
                     [skip_spaces(self.src, self.after_prefixes as u32) as usize..self.line_end];
-                let in_item = self.open.last().is_some_and(|c| c.kind == Kind::ListItem);
-                let raw_marker = {
-                    let raw = &self.src[self.line_start..self.line_end];
-                    raw.first()
-                        .is_some_and(|&c| matches!(c, b'-' | b'*' | b'+' | b'>'))
-                        || (raw.first().is_some_and(u8::is_ascii_digit)
-                            && matches!(
-                                raw.iter().find(|c| !c.is_ascii_digit()),
-                                Some(b'.' | b')')
-                            ))
-                };
                 let b = &mut self.out.items[record];
                 if rest.first() == Some(&b'>') || starts_list_item(rest) {
-                    let last_has_content = b.line_count == 0 || {
-                        let last = self.out.lines[(b.first_line + b.line_count - 1) as usize];
-                        last.end > last.start
-                    };
-                    if in_item && raw_marker && last_has_content {
-                        let eol = match self.src.get(b.end as usize) {
-                            Some(b'\r') if self.src.get(b.end as usize + 1) == Some(&b'\n') => 2,
-                            Some(b'\n' | b'\r') => 1,
-                            _ => 0,
-                        };
-                        b.end += eol;
-                    }
+                    b.end = self.line_start as u32;
                 } else if b.line_count > 0 {
                     let last = b.first_line + b.line_count - 1;
                     let line = self.out.lines[last as usize];

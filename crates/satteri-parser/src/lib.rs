@@ -36,6 +36,10 @@ impl Span {
             end: end as u32,
         }
     }
+
+    pub(crate) fn is_empty(self) -> bool {
+        self.start == self.end
+    }
 }
 
 /// Parse `source` with the same option bits as `satteri_pulldown_cmark::Options`.
