@@ -44,7 +44,7 @@ impl Inlines {
             );
             self.floor = start as u32;
             self.source_continues = true;
-            self.scan_text(&text[..end], start, options, definitions);
+            self.scan(&text[..end], start, options, definitions);
             (
                 self.code_failed,
                 self.guard,

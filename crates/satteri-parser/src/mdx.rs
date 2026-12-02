@@ -48,6 +48,7 @@ struct OpenTag {
 }
 
 impl Mdx {
+    #[inline(never)]
     pub(crate) fn reset(&mut self) {
         self.errors.clear();
         self.pairing.clear();
@@ -59,6 +60,7 @@ impl Mdx {
         !self.open.is_empty()
     }
 
+    #[inline(never)]
     pub(crate) fn take_errors(&mut self, block_errors: &[(usize, String)]) -> Vec<(usize, String)> {
         if self.pairing.is_empty() && self.errors.is_empty() && block_errors.is_empty() {
             return Vec::new();
@@ -73,6 +75,7 @@ impl Mdx {
         all
     }
 
+    #[inline(never)]
     pub(crate) fn emit_block<'a>(
         &mut self,
         source: &'a str,
@@ -281,6 +284,7 @@ impl Mdx {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn drain<'a>(&mut self, source: &str, b: &mut DocumentBuilder<'a, Mdast>) {
         let mut depth = b.stack_depth();
         for open in self.open.iter().rev() {
@@ -308,6 +312,7 @@ impl Mdx {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn finish<'a>(&mut self, source: &str, b: &mut DocumentBuilder<'a, Mdast>) {
         while let Some(top) = self.open.last() {
             if !top.reported {

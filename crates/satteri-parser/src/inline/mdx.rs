@@ -45,6 +45,7 @@ impl Inlines {
         }
     }
 
+    #[inline(never)]
     pub(super) fn mdx_flush_errors(&mut self, ctx: &Ctx<'_>) {
         for (at, message) in self.mdx_pending.drain(..) {
             let offset = ctx.offset(&self.segs, at) as usize;
@@ -60,6 +61,7 @@ impl Inlines {
         }
     }
 
+    #[inline(never)]
     pub(super) fn mdx_emit_tag<'a>(
         &mut self,
         ctx: &Ctx<'_>,
@@ -81,6 +83,7 @@ impl Inlines {
         self.mdx.tag(ctx.source, b, &tag, at, false);
     }
 
+    #[inline(never)]
     pub(super) fn mdx_emit_expression<'a>(
         &mut self,
         ctx: &Ctx<'_>,
@@ -116,6 +119,7 @@ impl Inlines {
     }
 
     /// A closing tag with nothing open is dropped from the text around it, which stays one node.
+    #[inline(never)]
     pub(super) fn mdx_orphan_close(&mut self, ctx: &Ctx<'_>, m: &Mark) -> bool {
         if self.mdx.has_open() || ctx.text.as_bytes().get(m.pos as usize + 1) != Some(&b'/') {
             return false;
@@ -127,6 +131,7 @@ impl Inlines {
         true
     }
 
+    #[inline(always)]
     pub(super) fn mdx_drain<'a>(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'a, Mdast>) {
         if self.mdx.has_open() {
             self.mdx.drain(ctx.source, b);

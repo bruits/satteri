@@ -12,6 +12,7 @@ pub(crate) const FLOW: u8 = b'<';
 const UNCLOSED_EXPRESSION: &str =
     "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
 
+#[inline(never)]
 pub(crate) fn esm_start(line: &[u8]) -> bool {
     let word = match line.first() {
         Some(b'i') => b"import".as_slice(),
@@ -28,6 +29,7 @@ pub(crate) fn esm_start(line: &[u8]) -> bool {
 
 impl Parser<'_, '_> {
     /// ESM opens only in the first column, outside any container but a list whose item closed.
+    #[inline(never)]
     pub(super) fn mdx_esm(&mut self, depth: &mut usize) -> bool {
         let start = self.first_nonspace;
         if start != self.line_start
@@ -90,6 +92,7 @@ impl Parser<'_, '_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn mdx_flow(&mut self, depth: &mut usize, c: u8) -> bool {
         let start = self.first_nonspace;
         let at = *depth;
@@ -162,6 +165,7 @@ impl Parser<'_, '_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn mdx_continue(&mut self, end: u32) {
         self.add_leaf_line(self.offset);
         let depth = self.open.len();

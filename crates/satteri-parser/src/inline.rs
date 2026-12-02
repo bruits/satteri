@@ -390,7 +390,7 @@ impl Inlines {
         self.in_table =
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.segmented = ctx.segmented;
-        self.scan_text(ctx.text, 0, options, definitions);
+        self.scan(ctx.text, 0, options, definitions);
         if !self.mdx_pending.is_empty() {
             self.mdx_flush_errors(ctx);
         }
@@ -430,21 +430,7 @@ impl Inlines {
         ix
     }
 
-    fn scan_text(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
-        if options & ENABLE_MDX != 0 {
-            self.scan::<true>(text, start, options, definitions);
-        } else {
-            self.scan::<false>(text, start, options, definitions);
-        }
-    }
-
-    fn scan<const MDX: bool>(
-        &mut self,
-        text: &str,
-        start: usize,
-        options: u32,
-        definitions: &Definitions,
-    ) {
+    fn scan(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
         let bytes = text.as_bytes();
         let n = bytes.len();
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
@@ -454,8 +440,9 @@ impl Inlines {
         let wikilinks = options & ENABLE_WIKILINKS != 0;
         let tildes = gfm || strikethrough;
         let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
+        let mdx = options & ENABLE_MDX != 0;
         let mut base = start;
-        let mut mask = candidates64::<MDX>(bytes, start);
+        let mut mask = candidates64(bytes, start, mdx);
         let mut pos = start;
         loop {
             if pos >= base + 64 {
@@ -463,7 +450,7 @@ impl Inlines {
                     break;
                 }
                 base = pos;
-                mask = candidates64::<MDX>(bytes, pos);
+                mask = candidates64(bytes, pos, mdx);
             }
             let pending = mask & (u64::MAX << (pos - base));
             if pending == 0 {
@@ -471,7 +458,7 @@ impl Inlines {
                 if base >= n {
                     break;
                 }
-                mask = candidates64::<MDX>(bytes, base);
+                mask = candidates64(bytes, base, mdx);
                 pos = base;
                 continue;
             }
@@ -498,8 +485,8 @@ impl Inlines {
                 }
                 b'`' => self.code_span(bytes, pos),
                 b'$' if math => self.math_span(bytes, pos, options),
-                b'<' if MDX => self.mdx_tag(bytes, pos),
-                b'{' if MDX => self.mdx_expression(bytes, pos),
+                b'<' if mdx => self.mdx_tag(bytes, pos),
+                b'{' => self.mdx_expression(bytes, pos),
                 b'<' => {
                     if let Some((close, email)) = scan_autolink(bytes, pos + 1) {
                         let mut m = Mark::new(K::Autolink, pos, close + 1);
@@ -2259,15 +2246,16 @@ const fn candidate_table(mdx: bool) -> [bool; 256] {
 }
 
 #[inline(always)]
-fn candidates64<const MDX: bool>(bytes: &[u8], start: usize) -> u64 {
+fn candidates64(bytes: &[u8], start: usize, mdx: bool) -> u64 {
     if bytes.len() >= 16 && crate::simd::enabled() {
-        return if MDX {
-            crate::simd::mdx_candidates64(bytes, start)
+        let mask = crate::simd::candidates64(bytes, start);
+        return if mdx {
+            mask | crate::simd::braces64(bytes, start)
         } else {
-            crate::simd::candidates64(bytes, start)
+            mask
         };
     }
-    let table = if MDX { &MDX_CANDIDATES } else { &CANDIDATES };
+    let table = if mdx { &MDX_CANDIDATES } else { &CANDIDATES };
     let mut mask = 0u64;
     for (i, &b) in bytes[start..].iter().take(64).enumerate() {
         if table[b as usize] {
