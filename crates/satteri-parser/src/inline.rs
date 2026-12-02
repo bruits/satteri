@@ -182,7 +182,7 @@ pub(crate) struct Inlines {
     links: Vec<LinkInfo>,
     synth: String,
     alt: String,
-    work: Vec<(u32, u32)>,
+    work: Vec<u32>,
     frames: Vec<(u32, u32, u32, bool)>,
     alt_frames: Vec<(u32, u32, u32)>,
     head: u32,
@@ -952,8 +952,9 @@ impl Inlines {
             && self.first_marker_char(text) == Some(b'~');
         self.work.clear();
         let mut first = true;
-        self.work.push((self.head, text.len() as u32));
-        while let Some((start, scope_end)) = self.work.pop() {
+        let text_end = text.len() as u32;
+        self.work.push(self.head);
+        while let Some(start) = self.work.pop() {
             let top = first;
             first = false;
             let st = !top || st_first;
@@ -976,10 +977,10 @@ impl Inlines {
             if tildes && (st || !emphasis) {
                 self.resolve_tildes(start);
                 if emphasis {
-                    self.resolve_emphasis(start, scope_end);
+                    self.resolve_emphasis(start, text_end);
                 }
             } else if emphasis {
-                self.resolve_emphasis(start, scope_end);
+                self.resolve_emphasis(start, text_end);
                 if tildes {
                     self.resolve_tildes(start);
                 }
@@ -989,13 +990,7 @@ impl Inlines {
                 let m = self.marks[cur as usize];
                 if m.child != NONE {
                     match m.kind {
-                        K::Emphasis | K::Strong | K::Delete => {
-                            self.work.push((m.child, m.end - m.count));
-                        }
-                        K::Link => {
-                            let end = self.links[m.data as usize].content_end;
-                            self.work.push((m.child, end));
-                        }
+                        K::Emphasis | K::Strong | K::Delete | K::Link => self.work.push(m.child),
                         _ => {}
                     }
                 }
@@ -1079,7 +1074,7 @@ impl Inlines {
         }
     }
 
-    fn resolve_emphasis(&mut self, start: u32, scope_end: u32) {
+    fn resolve_emphasis(&mut self, start: u32, text_end: u32) {
         let mut prev = NONE;
         let mut cur = start;
         while cur != NONE {
@@ -1151,7 +1146,7 @@ impl Inlines {
                     cur = m.next;
                 }
                 K::HardBreak if m.flags & BACKSLASH != 0 => {
-                    if m.next == NONE && m.end >= scope_end {
+                    if m.next == NONE && m.end >= text_end {
                         self.marks[cur as usize].kind = K::LiteralBackslash;
                     }
                     prev = cur;
