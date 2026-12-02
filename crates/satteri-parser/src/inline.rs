@@ -1202,8 +1202,14 @@ impl Inlines {
         let mut link_depth = 0u32;
         loop {
             if cur == NONE {
-                acc.raw(text, text_from, content_end);
-                acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
+                acc.finish(
+                    ctx,
+                    &self.segs,
+                    b,
+                    text_from,
+                    content_end,
+                    gfm && link_depth == 0,
+                );
                 let Some((next, from, end, link)) = frames.pop() else {
                     break;
                 };
@@ -1240,8 +1246,7 @@ impl Inlines {
                     text_from = m.end;
                 }
                 K::HardBreak => {
-                    acc.raw(text, text_from, m.pos);
-                    acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
+                    acc.finish(ctx, &self.segs, b, text_from, m.pos, gfm && link_depth == 0);
                     b.add_leaf_with_position(
                         MdastNodeType::Break as u8,
                         ctx.position(&self.segs, m.pos, m.end),
@@ -1250,8 +1255,7 @@ impl Inlines {
                     text_from = m.end;
                 }
                 _ => {
-                    acc.raw(text, text_from, m.pos);
-                    acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
+                    acc.finish(ctx, &self.segs, b, text_from, m.pos, gfm && link_depth == 0);
                     text_from = m.end;
                     let autolinks = gfm && link_depth == 0;
                     if let Some((child, from, end)) = self.emit_construct(ctx, b, &m, autolinks) {
@@ -1678,6 +1682,39 @@ impl TextAcc {
         }
     }
 
+    #[inline(always)]
+    fn finish<'a>(
+        &mut self,
+        ctx: &Ctx<'_>,
+        segs: &[Seg],
+        b: &mut DocumentBuilder<'a, Mdast>,
+        a: u32,
+        e: u32,
+        autolinks: bool,
+    ) {
+        if !self.active && !autolinks && !ctx.segmented {
+            if a < e {
+                ctx.add_text(b, a, e);
+            }
+            return;
+        }
+        self.finish_slow(ctx, segs, b, a, e, autolinks);
+    }
+
+    #[inline(never)]
+    fn finish_slow<'a>(
+        &mut self,
+        ctx: &Ctx<'_>,
+        segs: &[Seg],
+        b: &mut DocumentBuilder<'a, Mdast>,
+        a: u32,
+        e: u32,
+        autolinks: bool,
+    ) {
+        self.raw(ctx.text, a, e);
+        self.flush(ctx, segs, b, autolinks);
+    }
+
     #[inline]
     fn flush<'a>(
         &mut self,
@@ -1694,17 +1731,7 @@ impl TextAcc {
             return;
         }
         if self.clean && !ctx.segmented {
-            let start = ctx.base + self.start;
-            let end = ctx.base + self.end;
-            b.add_leaf_with_position(
-                MdastNodeType::Text as u8,
-                NodePosition {
-                    start_offset: start,
-                    end_offset: end,
-                    ..NodePosition::default()
-                },
-                &StringRef::new(start, end - start).as_bytes(),
-            );
+            ctx.add_text(b, self.start, self.end);
             return;
         }
         self.flush_slow(ctx, segs, b);
@@ -1836,6 +1863,20 @@ fn push_emails(items: &mut Vec<(u32, u32, &'static str)>, value: &[u8], a: usize
 }
 
 impl Ctx<'_> {
+    #[inline(always)]
+    fn add_text<'a>(&self, b: &mut DocumentBuilder<'a, Mdast>, start: u32, end: u32) {
+        let (start, end) = (self.base + start, self.base + end);
+        b.add_leaf_with_position(
+            MdastNodeType::Text as u8,
+            NodePosition {
+                start_offset: start,
+                end_offset: end,
+                ..NodePosition::default()
+            },
+            &StringRef::new(start, end - start).as_bytes(),
+        );
+    }
+
     #[inline]
     fn offset(&self, segs: &[Seg], o: u32) -> u32 {
         if !self.segmented {
