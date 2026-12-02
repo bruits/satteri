@@ -23,6 +23,7 @@ const OPEN: u8 = 1;
 const CLOSE: u8 = 2;
 const BACKSLASH: u8 = 4;
 const IMAGE: u8 = 8;
+const CODE_SYNTH: u8 = 1;
 const LITERAL_URL: u8 = 0;
 const LITERAL_WWW: u8 = 1;
 const LITERAL_EMAIL: u8 = 2;
@@ -188,6 +189,7 @@ pub(crate) struct Inlines {
     first_marker_wrapped: bool,
     source_continues: bool,
     fnr: bool,
+    in_table: bool,
     guard: HtmlGuard,
     acc: TextAcc,
 }
@@ -285,6 +287,8 @@ impl Inlines {
         self.first_marker_wrapped = false;
         self.fnr = false;
         self.guard = HtmlGuard::default();
+        self.in_table = b.arena_ref().get_node(b.current_node_id()).node_type
+            == MdastNodeType::TableCell as u8;
         self.scan(ctx.text, options, definitions);
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
@@ -574,6 +578,14 @@ impl Inlines {
                 let mut m = Mark::new(K::Code, pos, q + run);
                 m.data = a as u32;
                 m.child = b as u32;
+                if self.in_table && bytes[a..b].windows(2).any(|w| w == b"\\|") {
+                    let value = String::from_utf8_lossy(&bytes[a..b]).replace("\\|", "|");
+                    if let Val::Synth(sa, sb) = self.synth_val(&value) {
+                        m.flags = CODE_SYNTH;
+                        m.data = sa;
+                        m.child = sb;
+                    }
+                }
                 self.push(m);
                 return q + run;
             }
@@ -1315,7 +1327,11 @@ impl Inlines {
         let pos = ctx.position(&self.segs, m.pos, m.end);
         match m.kind {
             K::Code => {
-                let value = ctx.str_ref(&self.segs, b, m.data, m.child);
+                let value = if m.flags == CODE_SYNTH {
+                    b.alloc_string(&self.synth[m.data as usize..m.child as usize])
+                } else {
+                    ctx.str_ref(&self.segs, b, m.data, m.child)
+                };
                 b.add_leaf_with_position(MdastNodeType::InlineCode as u8, pos, &value.as_bytes());
                 None
             }
@@ -1561,6 +1577,9 @@ impl Inlines {
                     alt.push_str(&self.synth[m.data as usize..(m.data + m.child) as usize]);
                 }
                 K::LiteralBackslash => alt.push('\\'),
+                K::Code if m.flags == CODE_SYNTH => {
+                    alt.push_str(&self.synth[m.data as usize..m.child as usize]);
+                }
                 K::Code => alt.push_str(&text[m.data as usize..m.child as usize]),
                 K::Html => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
