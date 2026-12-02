@@ -14,5 +14,5 @@ satteri-arena = { workspace = true }
 satteri-ast = { workspace = true }
 
 [dev-dependencies]
-satteri-pulldown-cmark = { workspace = true, features = ["std"] }
+satteri-pulldown-cmark = { workspace = true, features = ["std", "mdx"] }
 serde_json = { workspace = true }

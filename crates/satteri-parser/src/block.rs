@@ -1301,14 +1301,31 @@ impl<'a> Parser<'a, '_> {
             LeafKind::Fenced { .. } if !std::mem::take(&mut self.leaf_settled) => {
                 let rest = &self.src
                     [skip_spaces(self.src, self.after_prefixes as u32) as usize..self.line_end];
+                let in_item = self.open.last().is_some_and(|c| c.kind == Kind::ListItem);
+                let raw_marker = {
+                    let raw = &self.src[self.line_start..self.line_end];
+                    raw.first()
+                        .is_some_and(|&c| matches!(c, b'-' | b'*' | b'+' | b'>'))
+                        || (raw.first().is_some_and(u8::is_ascii_digit)
+                            && matches!(
+                                raw.iter().find(|c| !c.is_ascii_digit()),
+                                Some(b'.' | b')')
+                            ))
+                };
                 let b = &mut self.out.items[record];
                 if rest.first() == Some(&b'>') || starts_list_item(rest) {
-                    let eol = match self.src.get(b.end as usize) {
-                        Some(b'\r') if self.src.get(b.end as usize + 1) == Some(&b'\n') => 2,
-                        Some(b'\n' | b'\r') => 1,
-                        _ => 0,
+                    let last_has_content = b.line_count == 0 || {
+                        let last = self.out.lines[(b.first_line + b.line_count - 1) as usize];
+                        last.end > last.start
                     };
-                    b.end += eol;
+                    if in_item && raw_marker && last_has_content {
+                        let eol = match self.src.get(b.end as usize) {
+                            Some(b'\r') if self.src.get(b.end as usize + 1) == Some(&b'\n') => 2,
+                            Some(b'\n' | b'\r') => 1,
+                            _ => 0,
+                        };
+                        b.end += eol;
+                    }
                 } else if b.line_count > 0 {
                     let line = self.out.lines[(b.first_line + b.line_count - 1) as usize];
                     if self.src[line.start as usize..line.end as usize]

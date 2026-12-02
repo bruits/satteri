@@ -4,11 +4,9 @@ use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16};
 fn candidate_bits<S: Simd>(simd: S, chunk: &[u8]) -> u64 {
     let v = u8x16::from_slice(simd, chunk);
     let eq = |b: u8| v.simd_eq(u8x16::splat(simd, b));
-    // `[` through the backtick is one contiguous run, tested with a single range check.
-    let shifted = v - u8x16::splat(simd, 0x5B);
-    let run = shifted
-        .max(u8x16::splat(simd, 5))
-        .simd_eq(u8x16::splat(simd, 5));
+    let bracket_to_backtick = (v - u8x16::splat(simd, b'['))
+        .max(u8x16::splat(simd, b'`' - b'['))
+        .simd_eq(u8x16::splat(simd, b'`' - b'['));
     let found = eq(b'!')
         | eq(b'&')
         | eq(b'*')
@@ -19,7 +17,7 @@ fn candidate_bits<S: Simd>(simd: S, chunk: &[u8]) -> u64 {
         | eq(b'~')
         | eq(b'\n')
         | eq(b'\r')
-        | run;
+        | bracket_to_backtick;
     found.to_bitmask()
 }
 

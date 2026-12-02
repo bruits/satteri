@@ -359,9 +359,11 @@ impl Inlines {
                 b'\n' | b'\r' => self.line_break(bytes, pos),
                 b'\\' => {
                     if matches!(bytes.get(pos + 1), Some(b'\n' | b'\r')) {
-                        let next = skip_indent(bytes, pos + 1 + eol_len(bytes, pos + 1));
+                        let after_eol = pos + 1 + eol_len(bytes, pos + 1);
+                        let next = skip_indent(bytes, after_eol);
                         let mut m = Mark::new(K::HardBreak, pos, next);
                         m.flags = BACKSLASH;
+                        m.data = after_eol as u32;
                         self.push(m);
                         self.delim_marks += 1;
                         next
@@ -482,7 +484,9 @@ impl Inlines {
             spaces += 1;
         }
         if spaces >= 2 && !(le > spaces && bytes[le - spaces - 1] == b'\t') {
-            self.push(Mark::new(K::HardBreak, le - spaces, resume));
+            let mut m = Mark::new(K::HardBreak, le - spaces, resume);
+            m.data = next as u32;
+            self.push(m);
             return resume;
         }
         let mut ws = spaces;
@@ -1243,9 +1247,10 @@ impl Inlines {
                 }
                 K::HardBreak => {
                     acc.finish(ctx, &self.segs, b, text_from, m.pos, gfm && link_depth == 0);
+                    // The break ends after the line ending; the next line's indentation is skipped text.
                     b.add_leaf_with_position(
                         MdastNodeType::Break as u8,
-                        ctx.position(&self.segs, m.pos, m.end),
+                        ctx.position(&self.segs, m.pos, m.data),
                         &[],
                     );
                     text_from = m.end;

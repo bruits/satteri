@@ -11,6 +11,7 @@ struct Case {
     name: String,
     source: String,
     extra_options: u32,
+    exact: Option<(u32, bool)>,
 }
 
 fn commonmark_examples() -> Vec<Case> {
@@ -26,6 +27,7 @@ fn commonmark_examples() -> Vec<Case> {
             ),
             source: ex["markdown"].as_str().unwrap().to_string(),
             extra_options: 0,
+            exact: None,
         })
         .collect()
 }
@@ -58,6 +60,7 @@ fn gfm_examples() -> Vec<Case> {
             name: format!("gfm#{n}"),
             source: markdown.replace('→', "\t"),
             extra_options: 0,
+            exact: None,
         });
     }
     cases
@@ -71,14 +74,25 @@ fn jsonl_cases(path: &str) -> Vec<Case> {
             let v: serde_json::Value = serde_json::from_str(line).ok()?;
             let source = v["md"].as_str()?.to_string();
             let fm = v["fm"].as_bool().unwrap_or(false);
-            seen.insert((source.clone(), fm)).then(|| Case {
-                name: format!(
-                    "js{} {:?}",
-                    if fm { "+fm" } else { "" },
-                    source.chars().take(60).collect::<String>()
-                ),
+            let exact = v["options"]
+                .as_u64()
+                .map(|o| (o as u32, v["positions"].as_bool().unwrap_or(false)));
+            seen.insert((source.clone(), fm, exact)).then(|| Case {
+                name: match exact {
+                    Some((o, p)) => format!(
+                        "js opts={o}{} {:?}",
+                        if p { " pos" } else { "" },
+                        source.chars().take(60).collect::<String>()
+                    ),
+                    None => format!(
+                        "js{} {:?}",
+                        if fm { "+fm" } else { "" },
+                        source.chars().take(60).collect::<String>()
+                    ),
+                },
                 source,
                 extra_options: if fm { (1 << 7) | (1 << 8) } else { 0 },
+                exact,
             })
         })
         .collect()
@@ -113,6 +127,7 @@ fn file_cases(paths: &[String]) -> Vec<Case> {
                 name: f.display().to_string(),
                 source,
                 extra_options: 0,
+                exact: None,
             })
         })
         .collect()
@@ -127,6 +142,7 @@ struct Tally {
     failures: Vec<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_suite(
     label: &str,
     cases: &[Case],
@@ -135,6 +151,7 @@ fn run_suite(
     keep_positions: bool,
     blocks: bool,
     linecol: bool,
+    mask: Option<u32>,
 ) {
     let keep_positions = keep_positions || linecol;
     let new_parse = if linecol {
@@ -156,8 +173,26 @@ fn run_suite(
     for case in cases {
         t.total += 1;
         let src = case.source.as_str();
+        let (opts, positions) = case
+            .exact
+            .unwrap_or((options | case.extra_options, linecol));
+        if mask.is_some_and(|m| opts & !m != 0) {
+            t.total -= 1;
+            continue;
+        }
+        let new_parse = if positions {
+            common::new_parse_positions
+        } else {
+            new_parse
+        };
+        let old_parse = if positions {
+            common::old_parse_positions
+        } else {
+            old_parse
+        };
+        let keep_positions = keep_positions || positions;
         let new = std::panic::catch_unwind(|| {
-            let doc = new_parse(src, options | case.extra_options);
+            let doc = new_parse(src, opts);
             (
                 common::html(&doc),
                 common::readable(&doc),
@@ -169,7 +204,7 @@ fn run_suite(
             t.failures.push(format!("PANIC {}", case.name));
             continue;
         };
-        let old = old_parse(src, options | case.extra_options);
+        let old = old_parse(src, opts);
         let old_html = common::html(&old);
         let old_tree = common::readable(&old);
         let old_canon = canon(old, keep_positions);
@@ -217,6 +252,15 @@ fn run_suite(
 }
 
 fn main() {
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn run() {
     let mut suites = Vec::new();
     let mut paths = Vec::new();
     let mut show = 0;
@@ -224,6 +268,7 @@ fn main() {
     let mut keep_positions = false;
     let mut blocks = false;
     let mut linecol = false;
+    let mut mask: Option<u32> = None;
     let mut filter: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -233,6 +278,7 @@ fn main() {
             "--positions" => keep_positions = true,
             "--blocks" => blocks = true,
             "--linecol" => linecol = true,
+            "--mask" => mask = args.next().map(|m| m.parse().unwrap()),
             "--show" => show = args.next().unwrap().parse().unwrap(),
             "--only" => filter = args.next(),
             "spec" | "gfm" => suites.push(arg),
@@ -265,6 +311,7 @@ fn main() {
             keep_positions,
             blocks,
             linecol,
+            mask,
         );
     }
     if !paths.is_empty() {
@@ -276,6 +323,7 @@ fn main() {
             keep_positions,
             blocks,
             linecol,
+            mask,
         );
     }
 }
