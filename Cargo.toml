@@ -10,6 +10,7 @@ members = [
   "crates/satteri-napi-binding",
   "crates/satteri-plugin-api",
   "crates/satteri-property-info",
+  "crates/satteri-parser",
   "crates/satteri-pulldown-cmark",
 ]
 

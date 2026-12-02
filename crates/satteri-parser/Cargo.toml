@@ -1,0 +1,16 @@
+[package]
+name = "satteri-parser"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+description = "Single-pass Markdown parser writing Sätteri's MDAST arena directly."
+publish = false
+
+[dependencies]
+memchr = { workspace = true, features = ["std"] }
+satteri-arena = { workspace = true }
+satteri-ast = { workspace = true }
+
+[dev-dependencies]
+satteri-pulldown-cmark = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }

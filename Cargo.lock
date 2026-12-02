@@ -1391,6 +1391,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "satteri-parser"
+version = "0.0.0"
+dependencies = [
+ "memchr",
+ "satteri-arena",
+ "satteri-ast",
+ "satteri-pulldown-cmark",
+ "serde_json",
+]
+
+[[package]]
 name = "satteri-plugin-api"
 version = "0.6.3"
 dependencies = [
