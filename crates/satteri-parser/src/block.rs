@@ -1059,6 +1059,7 @@ impl<'a> Parser<'a, '_> {
                 let label = Span::new(start + 2, after - 2);
                 self.advance_to(after);
                 self.add_container(&mut depth, Kind::FootnoteDefinition, start);
+                self.open[depth - 1].marker_line_end = self.line_end as u32;
                 let record = self.open.last().unwrap().record as usize;
                 self.out.items[record].aux = self.out.infos.len() as u32;
                 self.out.infos.push(label);
