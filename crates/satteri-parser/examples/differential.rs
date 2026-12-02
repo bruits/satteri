@@ -204,6 +204,7 @@ fn main() {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--cm" => options = common::COMMONMARK,
+            "--fm" => options |= (1 << 7) | (1 << 8),
             "--positions" => keep_positions = true,
             "--blocks" => blocks = true,
             "--linecol" => linecol = true,

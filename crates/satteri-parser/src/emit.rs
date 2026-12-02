@@ -127,6 +127,16 @@ pub(crate) fn emit<'a>(
             Kind::Close => {
                 b.close_node();
             }
+            Kind::Frontmatter => {
+                let value = blocks.infos[block.aux as usize];
+                let node_type = if block.tag == b'-' {
+                    MdastNodeType::Yaml
+                } else {
+                    MdastNodeType::Toml
+                };
+                let value = StringRef::new(value.start, value.end - value.start);
+                b.add_leaf_with_position(node_type as u8, pos, &value.as_bytes());
+            }
             Kind::Definition => {
                 emit_definition(&mut b, definitions, &blocks.definitions[block.aux as usize]);
             }

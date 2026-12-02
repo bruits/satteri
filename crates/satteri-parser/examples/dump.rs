@@ -9,6 +9,7 @@ fn main() {
     for arg in args.by_ref() {
         match arg.as_str() {
             "--cm" => options = common::COMMONMARK,
+            "--fm" => options |= (1 << 7) | (1 << 8),
             _ => {
                 input = Some(
                     arg.replace("\\n", "\n")

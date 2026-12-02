@@ -1,5 +1,8 @@
 use crate::defs::{Definition, Definitions, take_definitions};
-use crate::{ENABLE_FOOTNOTES, ENABLE_TABLES, ENABLE_TASKLISTS, Span};
+use crate::{
+    ENABLE_FOOTNOTES, ENABLE_TABLES, ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER,
+    ENABLE_YAML_FRONTMATTER, Span,
+};
 
 const TAB_STOP: u32 = 4;
 const CODE_INDENT: u32 = 4;
@@ -15,6 +18,7 @@ pub(crate) enum Kind {
     Html,
     Code,
     Definition,
+    Frontmatter,
     FootnoteDefinition,
     Table,
     TableRow,
@@ -198,6 +202,16 @@ pub(crate) fn parse_blocks(
     let has_cr = memchr::memchr(b'\r', bytes).is_some();
     let mut newlines = NewlineScanner::new(bytes);
     let mut pos = 0;
+    if let Some((block, after)) = frontmatter(bytes, options) {
+        p.out
+            .infos
+            .push(Span::new(block.first_line as usize, block.aux as usize));
+        let mut b = block;
+        b.aux = p.out.infos.len() as u32 - 1;
+        p.out.items.push(b);
+        p.root.has_child = true;
+        pos = after;
+    }
     while pos < bytes.len() {
         let line_end = if has_cr {
             memchr::memchr2(b'\n', b'\r', &bytes[pos..]).map_or(bytes.len(), |i| pos + i)
@@ -519,6 +533,61 @@ fn newline_mask_sse2(words: &[u8; 64]) -> u64 {
         mask |= u64::from(bits as u16) << (k * 16);
     }
     mask
+}
+
+fn line_bounds(src: &[u8], start: usize) -> (usize, usize) {
+    let end = memchr::memchr2(b'\n', b'\r', &src[start..]).map_or(src.len(), |i| start + i);
+    let next = match src.get(end) {
+        Some(b'\r') if src.get(end + 1) == Some(&b'\n') => end + 2,
+        Some(_) => end + 1,
+        None => end,
+    };
+    (end, next)
+}
+
+/// Returns the block (value span in `first_line..aux`) and where parsing resumes.
+fn frontmatter(src: &[u8], options: u32) -> Option<(Block, usize)> {
+    let fence = *src.first()?;
+    let enabled = match fence {
+        b'-' => options & ENABLE_YAML_FRONTMATTER != 0,
+        b'+' => options & ENABLE_TOML_FRONTMATTER != 0,
+        _ => false,
+    };
+    if !enabled || src.get(..3)?.iter().any(|&b| b != fence) || src.get(3) == Some(&fence) {
+        return None;
+    }
+    let (open_end, mut line) = line_bounds(src, 0);
+    if !src[3..open_end].iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    let content_start = line;
+    while line < src.len() {
+        let (end, next) = line_bounds(src, line);
+        let text = &src[line..end];
+        let run = |c: u8| text.iter().take_while(|&&b| b == c).count();
+        let closes = (run(fence) == 3 || (fence == b'-' && run(b'.') == 3))
+            && text[3..].iter().all(|&b| b == b' ');
+        if closes {
+            let mut value_end = line;
+            if value_end > content_start {
+                value_end -= if src[value_end - 1] == b'\n'
+                    && src.get(value_end.wrapping_sub(2)) == Some(&b'\r')
+                {
+                    2
+                } else {
+                    1
+                };
+            }
+            let mut b = Block::new(Kind::Frontmatter, 0);
+            b.tag = fence;
+            b.end = end as u32;
+            b.first_line = content_start as u32;
+            b.aux = value_end.max(content_start) as u32;
+            return Some((b, next));
+        }
+        line = next;
+    }
+    None
 }
 
 fn skip_spaces(src: &[u8], mut at: u32) -> u32 {
