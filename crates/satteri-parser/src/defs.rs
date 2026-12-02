@@ -1,5 +1,6 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+
+use rustc_hash::FxHashSet;
 
 use satteri_arena::{DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{DefinitionData, MdastNodeType};
@@ -29,8 +30,8 @@ pub(crate) struct Definition {
 
 #[derive(Default)]
 pub(crate) struct Definitions {
-    links: HashSet<String>,
-    footnotes: HashSet<String>,
+    links: FxHashSet<String>,
+    footnotes: FxHashSet<String>,
     strings: String,
     buf: String,
     segs: Vec<(u32, u32)>,
@@ -38,6 +39,15 @@ pub(crate) struct Definitions {
 }
 
 impl Definitions {
+    pub(crate) fn clear(&mut self) {
+        self.links.clear();
+        self.footnotes.clear();
+        self.strings.clear();
+        self.buf.clear();
+        self.segs.clear();
+        self.line_ends.clear();
+    }
+
     pub(crate) fn has_link(&self, identifier: &str) -> bool {
         !self.links.is_empty() && self.links.contains(identifier)
     }

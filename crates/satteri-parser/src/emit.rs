@@ -19,6 +19,7 @@ pub(crate) fn emit<'a>(
     options: u32,
     blocks: &Blocks,
     definitions: &Definitions,
+    inlines: &mut Inlines,
     storage: Option<Document<'static, Mdast>>,
 ) -> Document<'a, Mdast> {
     let document = storage.map_or_else(
@@ -31,7 +32,6 @@ pub(crate) fn emit<'a>(
         position(0, source.len() as u32),
         &[],
     );
-    let mut inlines = Inlines::default();
     let mut scratch = String::new();
     let mut table_data = Vec::new();
     for block in &blocks.items {

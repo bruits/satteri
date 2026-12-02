@@ -153,13 +153,30 @@ struct Parser<'a, 'd> {
     table_cells: Vec<Cell>,
 }
 
-pub(crate) fn parse_blocks(source: &str, options: u32, definitions: &mut Definitions) -> Blocks {
+impl Blocks {
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
+        self.lines.clear();
+        self.definitions.clear();
+        self.infos.clear();
+        self.aligns.clear();
+        self.pads.clear();
+    }
+}
+
+pub(crate) fn parse_blocks(
+    source: &str,
+    options: u32,
+    definitions: &mut Definitions,
+    mut out: Blocks,
+) -> Blocks {
+    out.clear();
     let mut p = Parser {
         text: source,
         src: source.as_bytes(),
         options,
         defs: definitions,
-        out: Blocks::default(),
+        out,
         line_start: 0,
         line_end: 0,
         offset: 0,

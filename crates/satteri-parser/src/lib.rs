@@ -5,6 +5,8 @@ mod defs;
 mod emit;
 mod inline;
 
+use std::cell::RefCell;
+
 use satteri_arena::{Document, LineIndex, Mdast};
 
 pub(crate) const ENABLE_TABLES: u32 = 1 << 1;
@@ -51,14 +53,40 @@ pub fn parse_with_positions<'a>(
     } else {
         options
     };
-    let mut definitions = defs::Definitions::default();
-    let blocks = block::parse_blocks(source, options, &mut definitions);
-    let mut document = emit::emit(source, options, &blocks, &definitions, storage);
+    let mut scratch = SCRATCH.with(|s| s.borrow_mut().take()).unwrap_or_default();
+    scratch.definitions.clear();
+    let blocks = block::parse_blocks(
+        source,
+        options,
+        &mut scratch.definitions,
+        std::mem::take(&mut scratch.blocks),
+    );
+    let mut document = emit::emit(
+        source,
+        options,
+        &blocks,
+        &scratch.definitions,
+        &mut scratch.inlines,
+        storage,
+    );
+    scratch.blocks = blocks;
+    SCRATCH.with(|s| *s.borrow_mut() = Some(scratch));
     document.parse_options = options;
     if track_positions {
         fill_line_columns(source, &mut document);
     }
     document
+}
+
+#[derive(Default)]
+struct Scratch {
+    blocks: block::Blocks,
+    definitions: defs::Definitions,
+    inlines: inline::Inlines,
+}
+
+thread_local! {
+    static SCRATCH: RefCell<Option<Scratch>> = const { RefCell::new(None) };
 }
 
 fn fill_line_columns(source: &str, document: &mut Document<'_, Mdast>) {

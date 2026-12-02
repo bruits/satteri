@@ -1395,6 +1395,7 @@ name = "satteri-parser"
 version = "0.0.0"
 dependencies = [
  "memchr",
+ "rustc-hash",
  "satteri-arena",
  "satteri-ast",
  "satteri-pulldown-cmark",
