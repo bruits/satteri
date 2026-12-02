@@ -37,6 +37,7 @@ impl Inlines {
             let wikis = std::mem::take(&mut self.wikis);
             let saved = (
                 self.code_failed,
+                self.paren_title_failed,
                 self.guard,
                 self.first_marker,
                 self.first_marker_wrapped,
@@ -47,6 +48,7 @@ impl Inlines {
             self.scan(&text[..end], start, options, definitions);
             (
                 self.code_failed,
+                self.paren_title_failed,
                 self.guard,
                 self.first_marker,
                 self.first_marker_wrapped,

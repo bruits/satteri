@@ -259,6 +259,8 @@ pub(crate) struct Inlines {
     tilde_marks: u32,
     code_failed: u64,
     math_failed: u64,
+    /// A `(` title opening after this offset has no closing `)` either.
+    paren_title_failed: u32,
     floor: u32,
     first_marker: u32,
     first_marker_wrapped: bool,
@@ -396,6 +398,7 @@ impl Inlines {
         self.tilde_marks = 0;
         self.code_failed = 0;
         self.math_failed = 0;
+        self.paren_title_failed = u32::MAX;
         self.floor = 0;
         self.first_marker = NONE;
         self.first_marker_wrapped = false;
@@ -1064,11 +1067,22 @@ impl Inlines {
         let dest_end = ix;
         ix = separator(ix);
         let mut title = None;
-        if ix > dest_end
-            && let Some((len, t)) = scan_link_title(text, ix)
-        {
-            title = Some(t);
-            ix = separator(ix + len);
+        if ix > dest_end {
+            let paren = bytes.get(ix) == Some(&b'(');
+            if paren && ix as u32 > self.paren_title_failed {
+                return None;
+            }
+            match scan_link_title(text, ix) {
+                Some((len, t)) => {
+                    title = Some(t);
+                    ix = separator(ix + len);
+                }
+                None if paren => {
+                    self.paren_title_failed = ix as u32;
+                    return None;
+                }
+                None => {}
+            }
         }
         if bytes.get(ix) != Some(&b')') {
             return None;
