@@ -232,8 +232,17 @@ pub fn compile_mdx(
     let opts = js_options_to_rust(options);
     let parse_opts = parser_options(parse_options, true);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
-    satteri_mdxjs::compile_with_convert_options(&source, &opts, parse_opts, &convert_opts)
-        .map_err(|e| napi::Error::from_reason(e.to_string()))
+    with_source_document(&source, parse_opts, |mdast, mdx_errors| {
+        if let Some((offset, msg)) = mdx_errors.first() {
+            return Err(napi::Error::from_reason(
+                parse_error_to_message(&source, *offset, msg).to_string(),
+            ));
+        }
+        let mut hast =
+            satteri_ast::hast::mdast_arena_to_hast_arena_with_options(mdast, &convert_opts);
+        hast.mdx = true;
+        compile_hast_arena(&hast, &opts).map_err(|e| napi::Error::from_reason(e.to_string()))
+    })
 }
 
 // Direct rendering (no handle needed)
