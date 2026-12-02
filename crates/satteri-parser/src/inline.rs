@@ -329,20 +329,29 @@ impl Inlines {
         let n = bytes.len();
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
         let gfm = options & ENABLE_GFM != 0;
-        let special = if gfm {
-            &SPECIAL_GFM
-        } else if strikethrough {
-            &SPECIAL_STRIKE
-        } else {
-            &SPECIAL_CM
-        };
-        let mut finder = Finder::default();
+        let tildes = gfm || strikethrough;
+        let mut base = 0;
+        let mut mask = candidates64(bytes, 0);
         let mut pos = 0;
         loop {
-            pos = finder.next(bytes, pos, special);
-            if pos >= n {
-                break;
+            if pos >= base + 64 {
+                if pos >= n {
+                    break;
+                }
+                base = pos;
+                mask = candidates64(bytes, pos);
             }
+            let pending = mask & (u64::MAX << (pos - base));
+            if pending == 0 {
+                base += 64;
+                if base >= n {
+                    break;
+                }
+                mask = candidates64(bytes, base);
+                pos = base;
+                continue;
+            }
+            pos = base + pending.trailing_zeros() as usize;
             pos = match bytes[pos] {
                 b'\n' | b'\r' => self.line_break(bytes, pos),
                 b'\\' => {
@@ -424,7 +433,7 @@ impl Inlines {
                     }
                 }
                 b']' => self.close_bracket(text, pos, options, definitions),
-                b'.' => {
+                b'.' if gfm => {
                     if pos >= 3 && bytes[pos - 3..pos].iter().all(|&b| b | 0x20 == b'w') {
                         self.www(bytes, pos).unwrap_or_else(|| {
                             self.fnr = true;
@@ -434,7 +443,7 @@ impl Inlines {
                         pos + 1
                     }
                 }
-                b':' => {
+                b':' if gfm => {
                     if bytes.get(pos + 1..pos + 3) == Some(b"//") {
                         self.protocol(bytes, pos).unwrap_or_else(|| {
                             self.fnr = true;
@@ -444,7 +453,7 @@ impl Inlines {
                         pos + 1
                     }
                 }
-                b'@' => self.email(bytes, pos).unwrap_or_else(|| {
+                b'@' if gfm => self.email(bytes, pos).unwrap_or_else(|| {
                     self.fnr = true;
                     pos + 1
                 }),
@@ -455,7 +464,8 @@ impl Inlines {
                         self.delimiter_run(text, pos, b'_', strikethrough)
                     }
                 },
-                b'*' | b'_' | b'~' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
+                b'*' | b'_' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
+                b'~' if tildes => self.delimiter_run(text, pos, b'~', strikethrough),
                 _ => pos + 1,
             };
         }
@@ -1958,66 +1968,17 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
     }
 }
 
-const fn special_table(extra: &[u8]) -> [bool; 256] {
+#[cfg(not(target_arch = "x86_64"))]
+static CANDIDATES: [bool; 256] = {
     let mut table = [false; 256];
-    let base = b"\\`*_[]!<&\n\r";
+    let bytes = b"\\`*_[]!<&\n\r~.:@^";
     let mut i = 0;
-    while i < base.len() {
-        table[base[i] as usize] = true;
-        i += 1;
-    }
-    let mut i = 0;
-    while i < extra.len() {
-        table[extra[i] as usize] = true;
+    while i < bytes.len() {
+        table[bytes[i] as usize] = true;
         i += 1;
     }
     table
-}
-
-static SPECIAL_CM: [bool; 256] = special_table(b"");
-static SPECIAL_STRIKE: [bool; 256] = special_table(b"~");
-static SPECIAL_GFM: [bool; 256] = special_table(b"~.:@");
-#[cfg(not(target_arch = "x86_64"))]
-static SPECIAL_ANY: [bool; 256] = special_table(b"~.:@^");
-
-#[derive(Default)]
-struct Finder {
-    start: usize,
-    mask: u64,
-    loaded: bool,
-}
-
-impl Finder {
-    #[inline(always)]
-    fn next(&mut self, bytes: &[u8], mut pos: usize, table: &[bool; 256]) -> usize {
-        loop {
-            if !self.loaded || pos < self.start || pos >= self.start + 64 {
-                if pos >= bytes.len() {
-                    return bytes.len();
-                }
-                self.start = pos;
-                self.mask = candidates64(bytes, pos);
-                self.loaded = true;
-            }
-            let mask = self.mask & (u64::MAX << (pos - self.start));
-            if mask == 0 {
-                let next = self.start + 64;
-                if next >= bytes.len() {
-                    return bytes.len();
-                }
-                self.start = next;
-                self.mask = candidates64(bytes, next);
-                pos = next;
-                continue;
-            }
-            let i = self.start + mask.trailing_zeros() as usize;
-            if table[bytes[i] as usize] {
-                return i;
-            }
-            self.mask &= !(1u64 << (i - self.start));
-        }
-    }
-}
+};
 
 #[inline(always)]
 fn candidates64(bytes: &[u8], start: usize) -> u64 {
@@ -2029,7 +1990,7 @@ fn candidates64(bytes: &[u8], start: usize) -> u64 {
     {
         let mut mask = 0u64;
         for (i, &b) in bytes[start..].iter().take(64).enumerate() {
-            if SPECIAL_ANY[b as usize] {
+            if CANDIDATES[b as usize] {
                 mask |= 1 << i;
             }
         }
