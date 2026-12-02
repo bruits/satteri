@@ -13,14 +13,12 @@ use satteri_ast::mdast::{
 use crate::defs::Definitions;
 use crate::{ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_STRIKETHROUGH, Span};
 use scan::{
-    HtmlGuard, LINK_MAX_NESTED_PARENS, classify_delimiter_run, is_ascii_punctuation,
-    is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_eol, scan_inline_html,
+    CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
+    is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_inline_html,
     scan_link_dest, scan_link_label_rest, unescape, unescape_backslashes,
 };
 
 const NONE: u32 = u32::MAX;
-const OPEN: u8 = 1;
-const CLOSE: u8 = 2;
 const BACKSLASH: u8 = 4;
 const IMAGE: u8 = 8;
 const CODE_SYNTH: u8 = 1;
@@ -49,7 +47,9 @@ enum K {
     FootnoteRef,
 }
 
+// A power-of-two stride turns mark indexing into a shift.
 #[derive(Clone, Copy, Debug)]
+#[repr(align(32))]
 struct Mark {
     kind: K,
     c: u8,
@@ -122,6 +122,7 @@ struct Seg {
 struct DelimStack {
     stack: Vec<InlineEl>,
     lower_bounds: [usize; 8],
+    max_bound: usize,
 }
 
 impl DelimStack {
@@ -146,6 +147,7 @@ impl DelimStack {
     }
 
     fn set_lowerbound(&mut self, c: u8, count: u32, both: bool, bound: usize) {
+        self.max_bound = self.max_bound.max(bound);
         let m = (count % 3) as usize;
         if c == b'_' {
             if both {
@@ -330,20 +332,29 @@ impl Inlines {
         let n = bytes.len();
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
         let gfm = options & ENABLE_GFM != 0;
-        let special = if gfm {
-            &SPECIAL_GFM
-        } else if strikethrough {
-            &SPECIAL_STRIKE
-        } else {
-            &SPECIAL_CM
-        };
-        let mut finder = Finder::default();
+        let tildes = gfm || strikethrough;
+        let mut base = 0;
+        let mut mask = candidates64(bytes, 0);
         let mut pos = 0;
         loop {
-            pos = finder.next(bytes, pos, special);
-            if pos >= n {
-                break;
+            if pos >= base + 64 {
+                if pos >= n {
+                    break;
+                }
+                base = pos;
+                mask = candidates64(bytes, pos);
             }
+            let pending = mask & (u64::MAX << (pos - base));
+            if pending == 0 {
+                base += 64;
+                if base >= n {
+                    break;
+                }
+                mask = candidates64(bytes, base);
+                pos = base;
+                continue;
+            }
+            pos = base + pending.trailing_zeros() as usize;
             pos = match bytes[pos] {
                 b'\n' | b'\r' => self.line_break(bytes, pos),
                 b'\\' => {
@@ -425,7 +436,7 @@ impl Inlines {
                     }
                 }
                 b']' => self.close_bracket(text, pos, options, definitions),
-                b'.' => {
+                b'.' if gfm => {
                     if pos >= 3 && bytes[pos - 3..pos].iter().all(|&b| b | 0x20 == b'w') {
                         self.www(bytes, pos).unwrap_or_else(|| {
                             self.fnr = true;
@@ -435,7 +446,7 @@ impl Inlines {
                         pos + 1
                     }
                 }
-                b':' => {
+                b':' if gfm => {
                     if bytes.get(pos + 1..pos + 3) == Some(b"//") {
                         self.protocol(bytes, pos).unwrap_or_else(|| {
                             self.fnr = true;
@@ -445,7 +456,7 @@ impl Inlines {
                         pos + 1
                     }
                 }
-                b'@' => self.email(bytes, pos).unwrap_or_else(|| {
+                b'@' if gfm => self.email(bytes, pos).unwrap_or_else(|| {
                     self.fnr = true;
                     pos + 1
                 }),
@@ -456,7 +467,8 @@ impl Inlines {
                         self.delimiter_run(text, pos, b'_', strikethrough)
                     }
                 },
-                b'*' | b'_' | b'~' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
+                b'*' | b'_' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
+                b'~' if tildes => self.delimiter_run(text, pos, b'~', strikethrough),
                 _ => pos + 1,
             };
         }
@@ -631,32 +643,15 @@ impl Inlines {
         }
         let prev = scan::side_before(text, pos, strikethrough);
         let next = scan::side_at(text, end, strikethrough);
-        let (can_open, can_close) = classify_delimiter_run(prev, next, c, count, strikethrough);
-        if !can_open && !can_close {
+        let flags = classify_delimiter_run(prev, next, c, count, strikethrough);
+        if flags == 0 {
             return end;
         }
-        let flags = (if can_open { OPEN } else { 0 }) | (if can_close { CLOSE } else { 0 });
-        let first = self.marks.len() as u32;
-        self.marks.extend((0..count).map(|i| Mark {
-            kind: K::Delim,
-            c,
-            flags,
-            count: (count - i) as u32,
-            pos: (pos + i) as u32,
-            end: (pos + i + 1) as u32,
-            next: first + i as u32 + 1,
-            child: NONE,
-            data: 0,
-        }));
-        let last = self.marks.len() - 1;
-        self.marks[last].next = NONE;
-        if self.tail == NONE {
-            self.head = first;
-        } else {
-            self.marks[self.tail as usize].next = first;
-        }
-        self.tail = last as u32;
-        self.floor = end as u32;
+        let mut m = Mark::new(K::Delim, pos, end);
+        m.c = c;
+        m.flags = flags;
+        m.count = count as u32;
+        self.push(m);
         if c == b'~' {
             self.tilde_marks += 1;
         }
@@ -781,10 +776,8 @@ impl Inlines {
         let bytes = text.as_bytes();
         let footnotes = options & ENABLE_FOOTNOTES != 0;
         let label_open = bracket.pos as usize + usize::from(bracket.image);
-        if footnotes
-            && !bracket.image
-            && self.footnote_label_defined(text, label_open, pos, true, definitions)
-        {
+        let footnote_call = footnotes && !bracket.image && bytes.get(label_open + 1) == Some(&b'^');
+        if footnote_call && self.footnote_label_defined(text, label_open, pos, true, definitions) {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
         }
@@ -803,10 +796,7 @@ impl Inlines {
             self.finish_link(bracket, end, ix);
             return end;
         }
-        if footnotes
-            && !bracket.image
-            && self.footnote_label_defined(text, label_open, pos, false, definitions)
-        {
+        if footnote_call && self.footnote_label_defined(text, label_open, pos, false, definitions) {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
         }
@@ -893,26 +883,21 @@ impl Inlines {
 
     fn scan_inline_link(&mut self, text: &str, open: usize) -> Option<(usize, Val, Val)> {
         let bytes = text.as_bytes();
-        let mut ix = open + 1;
-        let separator = |ix: &mut usize| {
-            *ix += scan::scan_while(&bytes[*ix..], is_space_or_tab);
-            if let Some(n) = scan_eol(&bytes[*ix..]) {
-                *ix += n;
-            }
-            *ix += scan::scan_while(&bytes[*ix..], is_space_or_tab);
+        let separator = |ix: usize| {
+            let ix = skip_indent(bytes, ix);
+            skip_indent(bytes, ix + eol_len(bytes, ix))
         };
-        separator(&mut ix);
+        let mut ix = separator(open + 1);
         let (dest_len, dest) = scan_link_dest(text, ix, LINK_MAX_NESTED_PARENS)?;
         ix += dest_len;
         let dest_end = ix;
-        separator(&mut ix);
+        ix = separator(ix);
         let mut title = None;
         if ix > dest_end
             && let Some((len, t)) = scan_link_title(text, ix)
         {
             title = Some(t);
-            ix += len;
-            separator(&mut ix);
+            ix = separator(ix + len);
         }
         if bytes.get(ix) != Some(&b')') {
             return None;
@@ -1040,15 +1025,16 @@ impl Inlines {
         match found {
             Some((ix, el)) => {
                 for above in &self.delims.stack[ix + 1..] {
-                    for i in 0..above.count {
-                        self.marks[(above.start + i) as usize].kind = K::Text;
-                    }
+                    self.marks[above.start as usize].kind = K::Text;
                 }
                 self.delims.stack.truncate(ix);
-                for bound in &mut self.delims.lower_bounds {
-                    if *bound > ix {
-                        *bound = ix;
+                if self.delims.max_bound > ix {
+                    for bound in &mut self.delims.lower_bounds {
+                        if *bound > ix {
+                            *bound = ix;
+                        }
                     }
+                    self.delims.max_bound = ix;
                 }
                 Some(el)
             }
@@ -1064,87 +1050,76 @@ impl Inlines {
         let mut prev = NONE;
         let mut cur = start;
         while cur != NONE {
-            let mut cur_ix = cur;
-            let m = self.marks[cur_ix as usize];
+            let m = self.marks[cur as usize];
             match m.kind {
-                K::Delim => {
-                    let mut count = m.count;
-                    let run_length = count;
-                    let c = m.c;
-                    if c == b'~' {
-                        let p = cur_ix + count - 1;
-                        prev = p;
-                        cur = self.marks[p as usize].next;
-                        continue;
-                    }
+                K::Delim if m.c != b'~' => {
                     let can_open = m.flags & OPEN != 0;
-                    let can_close = m.flags & CLOSE != 0;
-                    let both = can_open && can_close;
-                    if can_close {
-                        while let Some(el) = self.find_match(c, count, both) {
+                    let both = can_open && m.flags & CLOSE != 0;
+                    let mut count = m.count;
+                    if m.flags & CLOSE != 0 {
+                        while let Some(el) = self.find_match(m.c, count, both) {
                             if prev != NONE {
                                 self.marks[prev as usize].next = NONE;
                             }
-                            let match_count = 2.min(count.min(el.count));
-                            let mut end = cur_ix - 1;
-                            let mut start = el.start + el.count;
-                            while start > el.start + el.count - match_count {
-                                let inc = if start > el.start + el.count - match_count + 1 {
-                                    2
+                            let n = 2.min(count.min(el.count));
+                            count -= n;
+                            let opener = self.marks[el.start as usize];
+                            let node = Mark {
+                                kind: if n == 2 { K::Strong } else { K::Emphasis },
+                                c: 0,
+                                flags: 0,
+                                count: n,
+                                pos: opener.pos + el.count - n,
+                                end: m.end - count,
+                                next: if count > 0 { cur } else { m.next },
+                                child: if opener.next == cur {
+                                    NONE
                                 } else {
-                                    1
-                                };
-                                let root = start - inc;
-                                end += inc;
-                                let end_pos = self.marks[end as usize].end;
-                                let r = &mut self.marks[root as usize];
-                                r.kind = if inc == 2 { K::Strong } else { K::Emphasis };
-                                r.count = inc;
-                                r.end = end_pos;
-                                r.child = if start == cur_ix { NONE } else { start };
-                                r.next = NONE;
-                                start = root;
-                            }
-                            let p = el.start + el.count - match_count;
-                            prev = p;
-                            cur = self.marks[(cur_ix + match_count - 1) as usize].next;
-                            self.marks[p as usize].next = cur;
-                            if el.count > match_count {
+                                    opener.next
+                                },
+                                data: 0,
+                            };
+                            prev = if el.count > n {
+                                let ix = self.marks.len() as u32;
+                                self.marks.push(node);
+                                self.marks[el.start as usize].next = ix;
                                 self.delims.stack.push(InlineEl {
-                                    count: el.count - match_count,
+                                    count: el.count - n,
                                     ..el
                                 });
-                            }
-                            count -= match_count;
-                            if count > 0 {
-                                cur_ix = cur;
+                                ix
                             } else {
+                                self.marks[el.start as usize] = node;
+                                el.start
+                            };
+                            if count == 0 {
                                 break;
                             }
                         }
                     }
-                    if count > 0 {
-                        if can_open {
-                            self.delims.stack.push(InlineEl {
-                                start: cur_ix,
-                                count,
-                                run_length,
-                                c,
-                                both,
-                            });
-                        } else {
-                            for i in 0..count {
-                                self.marks[(cur_ix + i) as usize].kind = K::Text;
-                            }
-                        }
-                        let p = cur_ix + count - 1;
-                        prev = p;
-                        cur = self.marks[p as usize].next;
+                    if count == 0 {
+                        cur = m.next;
+                        continue;
                     }
+                    if can_open {
+                        // Closing consumed this run from the left; opening consumes from the right.
+                        self.marks[cur as usize].pos = m.end - count;
+                        self.delims.stack.push(InlineEl {
+                            start: cur,
+                            count,
+                            run_length: m.count,
+                            c: m.c,
+                            both,
+                        });
+                    } else {
+                        self.marks[cur as usize].kind = K::Text;
+                    }
+                    prev = cur;
+                    cur = m.next;
                 }
                 K::HardBreak if m.flags & BACKSLASH != 0 => {
                     if m.next == NONE && m.end >= scope_end {
-                        self.marks[cur_ix as usize].kind = K::LiteralBackslash;
+                        self.marks[cur as usize].kind = K::LiteralBackslash;
                     }
                     prev = cur;
                     cur = m.next;
@@ -1156,11 +1131,10 @@ impl Inlines {
             }
         }
         for el in self.delims.stack.drain(..) {
-            for i in 0..el.count {
-                self.marks[(el.start + i) as usize].kind = K::Text;
-            }
+            self.marks[el.start as usize].kind = K::Text;
         }
         self.delims.lower_bounds = [0; 8];
+        self.delims.max_bound = 0;
     }
 
     fn resolve_tildes(&mut self, start: u32) {
@@ -1169,95 +1143,45 @@ impl Inlines {
         let mut cur = start;
         let mut prev = NONE;
         while cur != NONE {
-            let mut cur_ix = cur;
-            let m = self.marks[cur_ix as usize];
+            let m = self.marks[cur as usize];
             if m.kind == K::Delim && m.c == b'~' {
-                let run_length = m.count;
-                let mut remaining = m.count;
-                let can_open = m.flags & OPEN != 0;
-                if m.flags & CLOSE != 0 {
-                    while remaining > 0 {
-                        let Some(mi) = stack.iter().rposition(|el| el.run_length == run_length)
-                        else {
-                            break;
-                        };
-                        let el = stack[mi];
-                        if prev != NONE {
-                            self.marks[prev as usize].next = NONE;
-                        }
-                        for above in &stack[mi + 1..] {
-                            for i in 0..above.count {
-                                self.marks[(above.start + i) as usize].kind = K::Text;
-                            }
-                        }
-                        stack.truncate(mi);
-                        let match_count = 2.min(remaining.min(el.count));
-                        let mut end = cur_ix - 1;
-                        let mut sub = el.start + el.count;
-                        while sub > el.start + el.count - match_count {
-                            let inc = if sub > el.start + el.count - match_count + 1 {
-                                2
-                            } else {
-                                1
-                            };
-                            let root = sub - inc;
-                            end += inc;
-                            let end_pos = self.marks[end as usize].end;
-                            let r = &mut self.marks[root as usize];
-                            r.kind = K::Delete;
-                            r.count = inc;
-                            r.end = end_pos;
-                            r.child = if sub == cur_ix { NONE } else { sub };
-                            r.next = NONE;
-                            sub = root;
-                        }
-                        let new_prev = el.start + el.count - match_count;
-                        let new_cur = self.marks[(cur_ix + match_count - 1) as usize].next;
-                        self.marks[new_prev as usize].next = new_cur;
-                        prev = new_prev;
-                        if el.count > match_count {
-                            stack.push(InlineEl {
-                                count: el.count - match_count,
-                                ..el
-                            });
-                        }
-                        remaining -= match_count;
-                        if remaining > 0 && new_cur != NONE {
-                            cur_ix = new_cur;
-                        } else {
-                            break;
-                        }
+                if m.flags & CLOSE != 0
+                    && let Some(mi) = stack.iter().rposition(|el| el.run_length == m.count)
+                {
+                    let opener = stack[mi].start;
+                    for above in &stack[mi + 1..] {
+                        self.marks[above.start as usize].kind = K::Text;
                     }
+                    stack.truncate(mi);
+                    if prev != NONE {
+                        self.marks[prev as usize].next = NONE;
+                    }
+                    let o = &mut self.marks[opener as usize];
+                    o.kind = K::Delete;
+                    o.child = if o.next == cur { NONE } else { o.next };
+                    o.end = m.end;
+                    o.next = m.next;
+                    prev = opener;
+                    cur = m.next;
+                    continue;
                 }
-                if remaining > 0 {
-                    if can_open {
-                        stack.push(InlineEl {
-                            start: cur_ix,
-                            count: remaining,
-                            run_length,
-                            c: b'~',
-                            both: false,
-                        });
-                    } else {
-                        for i in 0..remaining {
-                            self.marks[(cur_ix + i) as usize].kind = K::Text;
-                        }
-                    }
-                    let p = cur_ix + remaining - 1;
-                    prev = p;
-                    cur = self.marks[p as usize].next;
+                if m.flags & OPEN != 0 {
+                    stack.push(InlineEl {
+                        start: cur,
+                        count: m.count,
+                        run_length: m.count,
+                        c: b'~',
+                        both: false,
+                    });
                 } else {
-                    cur = self.marks[prev as usize].next;
+                    self.marks[cur as usize].kind = K::Text;
                 }
-                continue;
             }
             prev = cur;
             cur = m.next;
         }
         for el in stack.drain(..) {
-            for i in 0..el.count {
-                self.marks[(el.start + i) as usize].kind = K::Text;
-            }
+            self.marks[el.start as usize].kind = K::Text;
         }
         self.tildes = stack;
     }
@@ -1274,8 +1198,14 @@ impl Inlines {
         let mut link_depth = 0u32;
         loop {
             if cur == NONE {
-                acc.raw(text, text_from, content_end);
-                acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
+                acc.finish(
+                    ctx,
+                    &self.segs,
+                    b,
+                    text_from,
+                    content_end,
+                    gfm && link_depth == 0,
+                );
                 let Some((next, from, end, link)) = frames.pop() else {
                     break;
                 };
@@ -1312,8 +1242,7 @@ impl Inlines {
                     text_from = m.end;
                 }
                 K::HardBreak => {
-                    acc.raw(text, text_from, m.pos);
-                    acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
+                    acc.finish(ctx, &self.segs, b, text_from, m.pos, gfm && link_depth == 0);
                     b.add_leaf_with_position(
                         MdastNodeType::Break as u8,
                         ctx.position(&self.segs, m.pos, m.end),
@@ -1322,8 +1251,7 @@ impl Inlines {
                     text_from = m.end;
                 }
                 _ => {
-                    acc.raw(text, text_from, m.pos);
-                    acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
+                    acc.finish(ctx, &self.segs, b, text_from, m.pos, gfm && link_depth == 0);
                     text_from = m.end;
                     let autolinks = gfm && link_depth == 0;
                     if let Some((child, from, end)) = self.emit_construct(ctx, b, &m, autolinks) {
@@ -1750,6 +1678,39 @@ impl TextAcc {
         }
     }
 
+    #[inline(always)]
+    fn finish<'a>(
+        &mut self,
+        ctx: &Ctx<'_>,
+        segs: &[Seg],
+        b: &mut DocumentBuilder<'a, Mdast>,
+        a: u32,
+        e: u32,
+        autolinks: bool,
+    ) {
+        if !self.active && !autolinks && !ctx.segmented {
+            if a < e {
+                ctx.add_text(b, a, e);
+            }
+            return;
+        }
+        self.finish_slow(ctx, segs, b, a, e, autolinks);
+    }
+
+    #[inline(never)]
+    fn finish_slow<'a>(
+        &mut self,
+        ctx: &Ctx<'_>,
+        segs: &[Seg],
+        b: &mut DocumentBuilder<'a, Mdast>,
+        a: u32,
+        e: u32,
+        autolinks: bool,
+    ) {
+        self.raw(ctx.text, a, e);
+        self.flush(ctx, segs, b, autolinks);
+    }
+
     #[inline]
     fn flush<'a>(
         &mut self,
@@ -1766,17 +1727,7 @@ impl TextAcc {
             return;
         }
         if self.clean && !ctx.segmented {
-            let start = ctx.base + self.start;
-            let end = ctx.base + self.end;
-            b.add_leaf_with_position(
-                MdastNodeType::Text as u8,
-                NodePosition {
-                    start_offset: start,
-                    end_offset: end,
-                    ..NodePosition::default()
-                },
-                &StringRef::new(start, end - start).as_bytes(),
-            );
+            ctx.add_text(b, self.start, self.end);
             return;
         }
         self.flush_slow(ctx, segs, b);
@@ -1908,6 +1859,20 @@ fn push_emails(items: &mut Vec<(u32, u32, &'static str)>, value: &[u8], a: usize
 }
 
 impl Ctx<'_> {
+    #[inline(always)]
+    fn add_text<'a>(&self, b: &mut DocumentBuilder<'a, Mdast>, start: u32, end: u32) {
+        let (start, end) = (self.base + start, self.base + end);
+        b.add_leaf_with_position(
+            MdastNodeType::Text as u8,
+            NodePosition {
+                start_offset: start,
+                end_offset: end,
+                ..NodePosition::default()
+            },
+            &StringRef::new(start, end - start).as_bytes(),
+        );
+    }
+
     #[inline]
     fn offset(&self, segs: &[Seg], o: u32) -> u32 {
         if !self.segmented {
@@ -2041,83 +2006,30 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
     }
 }
 
-const fn special_table(extra: &[u8]) -> [bool; 256] {
+static CANDIDATES: [bool; 256] = {
     let mut table = [false; 256];
-    let base = b"\\`*_[]!<&\n\r";
+    let bytes = b"\\`*_[]!<&\n\r~.:@^";
     let mut i = 0;
-    while i < base.len() {
-        table[base[i] as usize] = true;
-        i += 1;
-    }
-    let mut i = 0;
-    while i < extra.len() {
-        table[extra[i] as usize] = true;
+    while i < bytes.len() {
+        table[bytes[i] as usize] = true;
         i += 1;
     }
     table
-}
-
-static SPECIAL_CM: [bool; 256] = special_table(b"");
-static SPECIAL_STRIKE: [bool; 256] = special_table(b"~");
-static SPECIAL_GFM: [bool; 256] = special_table(b"~.:@");
-#[cfg(not(target_arch = "x86_64"))]
-static SPECIAL_ANY: [bool; 256] = special_table(b"~.:@^");
-
-#[derive(Default)]
-struct Finder {
-    start: usize,
-    mask: u64,
-    loaded: bool,
-}
-
-impl Finder {
-    #[inline(always)]
-    fn next(&mut self, bytes: &[u8], mut pos: usize, table: &[bool; 256]) -> usize {
-        loop {
-            if !self.loaded || pos < self.start || pos >= self.start + 64 {
-                if pos >= bytes.len() {
-                    return bytes.len();
-                }
-                self.start = pos;
-                self.mask = candidates64(bytes, pos);
-                self.loaded = true;
-            }
-            let mask = self.mask & (u64::MAX << (pos - self.start));
-            if mask == 0 {
-                let next = self.start + 64;
-                if next >= bytes.len() {
-                    return bytes.len();
-                }
-                self.start = next;
-                self.mask = candidates64(bytes, next);
-                pos = next;
-                continue;
-            }
-            let i = self.start + mask.trailing_zeros() as usize;
-            if table[bytes[i] as usize] {
-                return i;
-            }
-            self.mask &= !(1u64 << (i - self.start));
-        }
-    }
-}
+};
 
 #[inline(always)]
 fn candidates64(bytes: &[u8], start: usize) -> u64 {
     #[cfg(target_arch = "x86_64")]
-    {
-        sse2::candidates64(bytes, start)
+    if bytes.len() >= 16 {
+        return sse2::candidates64(bytes, start);
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let mut mask = 0u64;
-        for (i, &b) in bytes[start..].iter().take(64).enumerate() {
-            if SPECIAL_ANY[b as usize] {
-                mask |= 1 << i;
-            }
+    let mut mask = 0u64;
+    for (i, &b) in bytes[start..].iter().take(64).enumerate() {
+        if CANDIDATES[b as usize] {
+            mask |= 1 << i;
         }
-        mask
     }
+    mask
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -2148,6 +2060,7 @@ mod sse2 {
         }
     }
 
+    /// `bytes` must be at least 16 long; the tail chunk is read as the last 16 bytes.
     #[inline(always)]
     pub(super) fn candidates64(bytes: &[u8], start: usize) -> u64 {
         let mut mask = 0u64;
@@ -2159,11 +2072,10 @@ mod sse2 {
                 mask |= chunk_mask(chunk) << (16 * k);
             } else {
                 if off < bytes.len() {
-                    let mut tail = [0u8; 16];
-                    tail[..bytes.len() - off].copy_from_slice(&bytes[off..]);
-                    // SAFETY: `tail` is 16 bytes.
-                    let chunk = unsafe { _mm_loadu_si128(tail.as_ptr().cast()) };
-                    mask |= chunk_mask(chunk) << (16 * k);
+                    let last = bytes.len() - 16;
+                    // SAFETY: callers guarantee `bytes.len() >= 16`.
+                    let chunk = unsafe { _mm_loadu_si128(bytes.as_ptr().add(last).cast()) };
+                    mask |= (chunk_mask(chunk) >> (off - last)) << (16 * k);
                 }
                 break;
             }
