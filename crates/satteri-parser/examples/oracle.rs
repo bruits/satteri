@@ -93,7 +93,8 @@ fn run() {
         let case: Value = serde_json::from_str(line).unwrap();
         let src = case["md"].as_str().unwrap();
         let options = case["options"].as_u64().unwrap_or(u64::from(common::GFM)) as u32;
-        let old = flat(&common::old_parse_positions(src, options));
+        let old = std::panic::catch_unwind(|| flat(&common::old_parse_positions(src, options)))
+            .unwrap_or(Value::Null);
         let new = std::panic::catch_unwind(|| flat(&common::new_parse_positions(src, options)))
             .unwrap_or(Value::Null);
         println!("{}", json!({ "old": old, "new": new }));

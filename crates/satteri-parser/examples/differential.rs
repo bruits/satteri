@@ -139,6 +139,7 @@ struct Tally {
     tree_same: usize,
     html_same: usize,
     panics: usize,
+    old_panics: usize,
     failures: Vec<String>,
 }
 
@@ -204,10 +205,19 @@ fn run_suite(
             t.failures.push(format!("PANIC {}", case.name));
             continue;
         };
-        let old = old_parse(src, opts);
-        let old_html = common::html(&old);
-        let old_tree = common::readable(&old);
-        let old_canon = canon(old, keep_positions);
+        let old = std::panic::catch_unwind(|| {
+            let doc = old_parse(src, opts);
+            (
+                common::html(&doc),
+                common::readable(&doc),
+                canon(doc, keep_positions),
+            )
+        });
+        let Ok((old_html, old_tree, old_canon)) = old else {
+            t.total -= 1;
+            t.old_panics += 1;
+            continue;
+        };
         let tree_same = old_canon == new_canon;
         let html_same = old_html == new_html;
         t.tree_same += tree_same as usize;
@@ -246,6 +256,12 @@ fn run_suite(
         t.total,
         t.panics
     );
+    if t.old_panics > 0 {
+        println!(
+            "  skipped {} cases where the old parser panics",
+            t.old_panics
+        );
+    }
     if std::env::var_os("LIST").is_some() {
         println!("  failing: {}", t.failures.join(", "));
     }

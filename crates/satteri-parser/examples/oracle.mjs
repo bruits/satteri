@@ -134,11 +134,22 @@ const mappable = (o) =>
   !(o & (1 << 22) && !(o & (1 << 10))) &&
   !(o & NO_REFERENCE);
 
-const classes = { unmappable: [], remark_error: [], same: [], both_wrong: [], new_ok: [], old_ok: [], neither: [], panic: [] };
+const classes = {
+  unmappable: [],
+  remark_error: [],
+  same: [],
+  both_wrong: [],
+  new_ok: [],
+  old_ok: [],
+  neither: [],
+  panic: [],
+  old_panic: [],
+};
 cases.forEach((c, i) => {
   const { old, new: neu } = trees[i];
   if (!mappable(c.options ?? DEFAULT_OPTIONS)) return classes.unmappable.push({ c });
   if (neu === null) return classes.panic.push({ c });
+  if (old === null) return classes.old_panic.push({ c });
   const o = JSON.stringify(old);
   const n = JSON.stringify(neu);
   if (o === n && !strict) return classes.same.push({ c });
@@ -166,7 +177,7 @@ if (perCase) {
 }
 for (const [name, list] of Object.entries(classes)) console.log(`${name}: ${list.length}`);
 for (const [name, list] of Object.entries(classes)) {
-  if (["same", "unmappable", "remark_error"].includes(name) || (only && only !== name)) continue;
+  if (["same", "unmappable", "remark_error", "old_panic"].includes(name) || (only && only !== name)) continue;
   for (const { c, old, neu, remark } of list.slice(0, show)) {
     console.log(`\n--- ${name} ${JSON.stringify(c.md)}`);
     if (!remark) continue;
