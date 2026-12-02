@@ -2,7 +2,7 @@ use satteri_arena::{Document, DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{CodeData, FootnoteDefinitionData, ListData, ListItemData, MdastNodeType};
 
 use crate::Span;
-use crate::block::{Block, Blocks, FENCED, Kind, ORDERED, SPREAD};
+use crate::block::{Block, Blocks, FENCED, KEEPS_FINAL_EOL, Kind, ORDERED, SPREAD};
 use crate::defs::Definitions;
 use crate::inline::Inlines;
 
@@ -166,8 +166,13 @@ fn join_lines<'a>(
         && lines
             .windows(2)
             .all(|w| w[1].start as usize == w[0].end as usize + eol_len(bytes, w[0].end as usize));
+    let final_eol = if block.flags & KEEPS_FINAL_EOL != 0 {
+        eol_len(bytes, last.end as usize)
+    } else {
+        0
+    };
     if contiguous {
-        return StringRef::new(first.start, last.end - first.start);
+        return StringRef::new(first.start, last.end + final_eol as u32 - first.start);
     }
     scratch.clear();
     for (i, line) in lines.iter().enumerate() {
@@ -184,6 +189,7 @@ fn join_lines<'a>(
             }
         }
     }
+    scratch.push_str(&source[last.end as usize..last.end as usize + final_eol]);
     b.alloc_string(scratch)
 }
 

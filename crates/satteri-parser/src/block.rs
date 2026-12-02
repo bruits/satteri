@@ -26,6 +26,7 @@ pub(crate) const SPREAD: u8 = 1;
 pub(crate) const ORDERED: u8 = 2;
 pub(crate) const FENCED: u8 = 1;
 pub(crate) const UNCHECKED: u8 = 2;
+pub(crate) const KEEPS_FINAL_EOL: u8 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -82,6 +83,7 @@ struct Open {
     last_line_blank: bool,
     last_child_blank: bool,
     last_child_inner_blank: bool,
+    marker_line_end: u32,
 }
 
 impl Open {
@@ -96,6 +98,7 @@ impl Open {
             last_line_blank: false,
             last_child_blank: false,
             last_child_inner_blank: false,
+            marker_line_end: 0,
         }
     }
 
@@ -189,6 +192,20 @@ pub(crate) fn parse_blocks(source: &str, options: u32, definitions: &mut Definit
         p.line_number += 1;
         p.process_line(pos, line_end);
         pos = next;
+    }
+    if let Some(leaf) = p.leaf {
+        let unclosed = match leaf.kind {
+            LeafKind::Fenced { .. } => true,
+            LeafKind::Html(t) => t <= 5,
+            _ => false,
+        };
+        if unclosed {
+            let b = &mut p.out.items[leaf.record as usize];
+            b.end = bytes.len() as u32;
+            if matches!(leaf.kind, LeafKind::Html(_)) {
+                b.flags |= KEEPS_FINAL_EOL;
+            }
+        }
     }
     p.close_leaf();
     while !p.open.is_empty() {
@@ -440,6 +457,7 @@ impl<'a> Parser<'a, '_> {
                         if is_space_or_tab(self.peek(self.offset)) {
                             self.advance_offset(1, true);
                         }
+                        self.open[matched].marker_line_end = self.line_end as u32;
                         true
                     } else {
                         false
@@ -554,6 +572,7 @@ impl<'a> Parser<'a, '_> {
                 }
                 let start = self.first_nonspace;
                 self.add_container(&mut depth, Kind::Blockquote, start);
+                self.open[depth - 1].marker_line_end = self.line_end as u32;
                 leaf_is_container = false;
                 opened = true;
                 continue;
@@ -892,7 +911,8 @@ impl<'a> Parser<'a, '_> {
             .iter()
             .rev()
             .find(|b| b.kind != Kind::Close)
-            .map_or(start, |b| b.end.max(start));
+            .map_or(start, |b| b.end.max(start))
+            .max(c.marker_line_end);
         self.out.items[record].end = end;
         self.out.items.push(Block::new(Kind::Close, 0));
         let depth = self.open.len();
@@ -1174,8 +1194,10 @@ impl<'a> Parser<'a, '_> {
             }
         }
         self.add_container(depth, Kind::ListItem, item_start);
+        let line_end = self.line_end as u32;
         let item = self.open.last_mut().unwrap();
         item.content_indent = marker_offset + padding;
+        item.marker_line_end = line_end;
         let record = item.record as usize;
         self.out.items[record].tag = UNCHECKED;
     }
