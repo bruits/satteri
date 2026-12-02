@@ -290,6 +290,19 @@ impl Inlines {
             self.resolve(ctx.text, options);
         }
         let fnr = self.fnr && options & ENABLE_GFM != 0;
+        if self.head == NONE && !fnr && !ctx.segmented {
+            let len = ctx.text.len() as u32;
+            b.add_leaf_with_position(
+                MdastNodeType::Text as u8,
+                NodePosition {
+                    start_offset: ctx.base,
+                    end_offset: ctx.base + len,
+                    ..NodePosition::default()
+                },
+                &StringRef::new(ctx.base, len).as_bytes(),
+            );
+            return;
+        }
         self.emit(ctx, b, fnr);
     }
 
