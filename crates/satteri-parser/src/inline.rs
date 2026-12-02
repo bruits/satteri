@@ -121,6 +121,7 @@ struct InlineEl {
 struct Seg {
     logical: u32,
     source: u32,
+    virtual_spaces: bool,
 }
 
 #[derive(Default)]
@@ -216,6 +217,7 @@ impl Inlines {
         definitions: &Definitions,
         b: &mut DocumentBuilder<'a, Mdast>,
         lines: &[Span],
+        (first_line, pads): (u32, &[(u32, u8)]),
     ) {
         let Some(last) = lines.last() else { return };
         let bytes = source.as_bytes();
@@ -245,8 +247,25 @@ impl Inlines {
         } else {
             buf.clear();
             self.segs.clear();
+            let mut pads = pads.iter().peekable();
             for (i, line) in lines.iter().enumerate() {
                 let ls = if i == 0 { start } else { line.start as usize };
+                let pad = match pads.next_if(|&&(l, _)| l == first_line + i as u32) {
+                    Some(&(_, n))
+                        if ls == line.start as usize && (i > 0 || self.keep_first_indent) =>
+                    {
+                        n
+                    }
+                    _ => 0,
+                };
+                if pad > 0 {
+                    self.segs.push(Seg {
+                        logical: buf.len() as u32,
+                        source: ls as u32 - 1,
+                        virtual_spaces: true,
+                    });
+                    buf.extend(std::iter::repeat_n(' ', pad as usize));
+                }
                 let is_last = i + 1 == lines.len();
                 let le = if is_last {
                     end.max(ls)
@@ -256,6 +275,7 @@ impl Inlines {
                 self.segs.push(Seg {
                     logical: buf.len() as u32,
                     source: ls as u32,
+                    virtual_spaces: false,
                 });
                 buf.push_str(&source[ls..le]);
                 if !is_last {
@@ -1933,7 +1953,7 @@ impl Ctx<'_> {
             .partition_point(|s| s.logical <= start)
             .saturating_sub(1);
         let seg_end = segs.get(i + 1).map_or(u32::MAX, |s| s.logical);
-        if end <= seg_end {
+        if end <= seg_end && !segs[i].virtual_spaces {
             return StringRef::new(segs[i].source + (start - segs[i].logical), end - start);
         }
         b.alloc_string(&self.text[start as usize..end as usize])

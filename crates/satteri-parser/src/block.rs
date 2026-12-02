@@ -66,6 +66,14 @@ impl Block {
     pub(crate) fn lines<'b>(&self, blocks: &'b Blocks) -> &'b [Span] {
         &blocks.lines[self.first_line as usize..(self.first_line + self.line_count) as usize]
     }
+
+    pub(crate) fn pads<'b>(&self, blocks: &'b Blocks) -> &'b [(u32, u8)] {
+        let from = blocks.pads.partition_point(|&(l, _)| l < self.first_line);
+        let to = blocks
+            .pads
+            .partition_point(|&(l, _)| l < self.first_line + self.line_count);
+        &blocks.pads[from..to]
+    }
 }
 
 #[derive(Default)]
@@ -1541,7 +1549,7 @@ impl<'a> Parser<'a, '_> {
             }
             i
         };
-        let info_end = self.trimmed_line_end().max(info_start);
+        let info_end = self.line_end.max(info_start);
         self.add_leaf(
             depth,
             LeafKind::Fenced { ch, len, indent },

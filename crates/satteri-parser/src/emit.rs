@@ -55,7 +55,14 @@ pub(crate) fn emit<'a>(
                 };
                 b.open_node_with_position(node_type, pos, data);
                 inlines.keep_first_indent = block.flags & KEEP_FIRST_INDENT != 0;
-                inlines.parse(source, options, definitions, &mut b, block.lines(blocks));
+                inlines.parse(
+                    source,
+                    options,
+                    definitions,
+                    &mut b,
+                    block.lines(blocks),
+                    (block.first_line, block.pads(blocks)),
+                );
                 b.close_node();
             }
             Kind::ThematicBreak => {
