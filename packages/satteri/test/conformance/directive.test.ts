@@ -117,6 +117,10 @@ describe("Directive MDAST conformance", () => {
     test("multiple inline code spans in one label", () => {
       assertExtMdastConformance(":::note[Use `a` then `b` here]\nx\n:::", DIR);
     });
+
+    test("an unclosed math run in a label leaves math after it", () => {
+      assertExtMdastConformance(":d[$a] $b$\n", ["directive", "math"]);
+    });
   });
 
   describe("directive labels: emphasis, strong, links", () => {
