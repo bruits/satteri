@@ -867,6 +867,7 @@ impl<'a> Parser<'a, '_> {
         let mut depth = matched;
         let mut leaf_is_container = leaf_matched;
         let mut opened = false;
+        let mut interrupt = false;
         let maybe_lazy = matches!(
             self.leaf,
             Some(Leaf {
@@ -899,6 +900,8 @@ impl<'a> Parser<'a, '_> {
                         ..
                     })
                 );
+            // Blocks opened after a container that interrupted a paragraph still count as interrupting.
+            let interrupting = interrupt || in_paragraph;
             if !indented && c == b'>' {
                 self.advance_to(self.first_nonspace + 1);
                 if is_space_or_tab(self.peek(self.offset)) {
@@ -909,6 +912,7 @@ impl<'a> Parser<'a, '_> {
                 self.open[depth - 1].marker_line_end = self.line_end as u32;
                 leaf_is_container = false;
                 opened = true;
+                interrupt = interrupting;
                 continue;
             }
             if !indented
@@ -932,7 +936,7 @@ impl<'a> Parser<'a, '_> {
             }
             if !indented
                 && c == b'<'
-                && let Some(kind) = self.html_start(!in_paragraph)
+                && let Some(kind) = self.html_start(!interrupting)
             {
                 // Remark keeps the containers of a lazy line open for a type-7 block.
                 if kind == 7 && maybe_lazy && !all_matched && !opened {
@@ -966,11 +970,12 @@ impl<'a> Parser<'a, '_> {
                 return;
             }
             if self.indent < 4
-                && let Some((width, marker, start_num)) = self.list_marker(in_paragraph)
+                && let Some((width, marker, start_num)) = self.list_marker(interrupting)
             {
                 self.open_list_item(&mut depth, width, marker, start_num);
                 leaf_is_container = false;
                 opened = true;
+                interrupt = interrupting;
                 continue;
             }
             if indented && !maybe_lazy && !self.blank {
@@ -1007,6 +1012,7 @@ impl<'a> Parser<'a, '_> {
                 self.defs.add_footnote(self.text, label);
                 leaf_is_container = false;
                 opened = true;
+                interrupt = interrupting;
                 continue;
             }
             break;
