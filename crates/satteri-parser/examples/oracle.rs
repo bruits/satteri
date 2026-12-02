@@ -1,0 +1,92 @@
+//! Old and new mdast trees as flat JSON lines, for `oracle.mjs` to compare against remark.
+
+mod common;
+
+use satteri_arena::{Document, Mdast, StringRef};
+use satteri_ast::mdast::MdastNodeType;
+use serde_json::{Value, json};
+
+fn sref(data: &[u8], at: usize) -> StringRef {
+    if data.len() >= at + 8 {
+        StringRef::from_bytes(&data[at..at + 8])
+    } else {
+        StringRef::empty()
+    }
+}
+
+fn flat(doc: &Document<'_, Mdast>) -> Value {
+    let mut out = Vec::new();
+    if !doc.is_empty() {
+        walk(doc, 0, 0, &mut out);
+    }
+    Value::Array(out)
+}
+
+fn walk(doc: &Document<'_, Mdast>, id: u32, depth: usize, out: &mut Vec<Value>) {
+    let node = doc.get_node(id);
+    let data = doc.get_type_data(id);
+    let name = MdastNodeType::from_u8(node.node_type).map_or("unknown", |t| t.name());
+    let s = |at: usize| doc.get_str(sref(data, at)).to_string();
+    let opt = |at: usize| Some(s(at)).filter(|v| !v.is_empty());
+    let fields = match name {
+        "text" | "inlineCode" | "html" | "yaml" | "toml" | "inlineMath" => json!({ "value": s(0) }),
+        "code" => json!({ "lang": opt(0), "meta": opt(8), "value": s(16) }),
+        "math" => json!({ "meta": opt(0), "value": s(8) }),
+        "heading" => json!({ "depth": data.first() }),
+        "list" => {
+            let ordered = data[4] != 0;
+            let start = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+            json!({ "ordered": ordered, "start": ordered.then_some(start), "spread": data[5] != 0 })
+        }
+        "listItem" => {
+            let checked = match data[0] {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            };
+            json!({ "checked": checked, "spread": data[1] != 0 })
+        }
+        "link" => json!({ "url": s(0), "title": opt(8) }),
+        "image" => json!({ "url": s(0), "alt": s(8), "title": opt(16) }),
+        "definition" => {
+            json!({ "url": s(0), "title": opt(8), "identifier": s(16), "label": s(24) })
+        }
+        "footnoteReference" | "footnoteDefinition" => {
+            json!({ "identifier": s(0), "label": s(8) })
+        }
+        _ => json!({}),
+    };
+    out.push(json!([
+        depth,
+        name,
+        node.start_offset,
+        node.end_offset,
+        fields
+    ]));
+    for &child in doc.get_children(id) {
+        walk(doc, child, depth + 1, out);
+    }
+}
+
+fn main() {
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn run() {
+    let path = std::env::args().nth(1).expect("cases.jsonl");
+    let text = std::fs::read_to_string(path).unwrap();
+    for line in text.lines() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let src = case["md"].as_str().unwrap();
+        let options = case["options"].as_u64().unwrap_or(u64::from(common::GFM)) as u32;
+        let old = flat(&common::old_parse_positions(src, options));
+        let new = std::panic::catch_unwind(|| flat(&common::new_parse_positions(src, options)))
+            .unwrap_or(Value::Null);
+        println!("{}", json!({ "old": old, "new": new }));
+    }
+}

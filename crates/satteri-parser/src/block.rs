@@ -272,6 +272,9 @@ pub(crate) fn parse_blocks(
                 } else {
                     p.line_start as u32
                 };
+                for c in &mut p.open {
+                    c.marker_line_end = bytes.len() as u32;
+                }
             } else if !p.open.iter().any(|c| c.kind == Kind::Blockquote) {
                 b.end = bytes.len() as u32;
             }
@@ -1039,7 +1042,7 @@ impl<'a> Parser<'a, '_> {
                 interrupt = interrupting;
                 continue;
             }
-            if indented && !maybe_lazy && !self.blank {
+            if indented && (opened || !maybe_lazy) && !self.blank {
                 // Micromark rejects lazy lines for indented code right after a closed quote or item.
                 let one_line = after_empty_item
                     || self.open[depth..]
