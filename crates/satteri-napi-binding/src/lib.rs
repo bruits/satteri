@@ -281,8 +281,16 @@ type AnyHandle<'a> = Either<&'a MdastHandle, &'a HastHandle>;
 
 #[cfg(feature = "parser-v2")]
 fn parsed_by_v2(options: Options) -> bool {
-    const SUPPORTED: u32 =
-        (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8) | (1 << 11);
+    const SUPPORTED: u32 = (1 << 1)
+        | (1 << 2)
+        | (1 << 3)
+        | (1 << 4)
+        | (1 << 7)
+        | (1 << 8)
+        | (1 << 10)
+        | (1 << 11)
+        | (1 << 22)
+        | (1 << 23);
     options.bits() & !SUPPORTED == 0
 }
 
