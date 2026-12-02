@@ -712,6 +712,51 @@ pub(crate) fn side_at(text: &str, pos: usize, strikethrough: bool) -> Side {
         .map_or(Side::Edge, |c| side_of(c, strikethrough))
 }
 
+pub(crate) const OPEN: u8 = 1;
+pub(crate) const CLOSE: u8 = 2;
+
+const fn flanks(prev: Side, next: Side, star: bool, symmetric: bool) -> u8 {
+    let can_open = match next {
+        Side::Edge | Side::Space => false,
+        _ if matches!(prev, Side::Edge) => true,
+        Side::Marker if star => true,
+        Side::Other if symmetric => true,
+        _ => matches!(prev, Side::Space | Side::Punct | Side::Marker),
+    };
+    let can_close = match prev {
+        Side::Edge | Side::Space => false,
+        _ if matches!(next, Side::Edge) => true,
+        Side::Marker if star => true,
+        Side::Other if symmetric => true,
+        _ => matches!(next, Side::Space | Side::Punct | Side::Marker),
+    };
+    (if can_open { OPEN } else { 0 }) | (if can_close { CLOSE } else { 0 })
+}
+
+/// Indexed by `*`, asymmetric (`_` or a lone `~` without strikethrough), then other `~` runs.
+static FLANKS: [[[u8; 5]; 5]; 3] = {
+    const SIDES: [Side; 5] = [
+        Side::Edge,
+        Side::Space,
+        Side::Punct,
+        Side::Marker,
+        Side::Other,
+    ];
+    let mut table = [[[0; 5]; 5]; 3];
+    let mut p = 0;
+    while p < 5 {
+        let mut n = 0;
+        while n < 5 {
+            table[0][p][n] = flanks(SIDES[p], SIDES[n], true, true);
+            table[1][p][n] = flanks(SIDES[p], SIDES[n], false, false);
+            table[2][p][n] = flanks(SIDES[p], SIDES[n], false, true);
+            n += 1;
+        }
+        p += 1;
+    }
+    table
+};
+
 #[inline]
 pub(crate) fn classify_delimiter_run(
     prev: Side,
@@ -719,22 +764,11 @@ pub(crate) fn classify_delimiter_run(
     delim: u8,
     run_len: usize,
     strikethrough: bool,
-) -> (bool, bool) {
-    let loose_strike = delim == b'~' && run_len == 1 && strikethrough;
-    let symmetric = delim == b'*' || (delim == b'~' && run_len > 1) || loose_strike;
-    let can_open = match next {
-        Side::Edge | Side::Space => false,
-        _ if prev == Side::Edge => true,
-        Side::Marker if delim == b'*' => true,
-        Side::Other if symmetric => true,
-        _ => matches!(prev, Side::Space | Side::Punct | Side::Marker),
+) -> u8 {
+    let kind = match delim {
+        b'*' => 0,
+        b'~' if run_len > 1 || strikethrough => 2,
+        _ => 1,
     };
-    let can_close = match prev {
-        Side::Edge | Side::Space => false,
-        _ if next == Side::Edge => true,
-        Side::Marker if delim == b'*' => true,
-        Side::Other if symmetric => true,
-        _ => matches!(next, Side::Space | Side::Punct | Side::Marker),
-    };
-    (can_open, can_close)
+    FLANKS[kind][prev as usize][next as usize]
 }

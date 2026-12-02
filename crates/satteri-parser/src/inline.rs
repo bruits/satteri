@@ -13,14 +13,12 @@ use satteri_ast::mdast::{
 use crate::defs::Definitions;
 use crate::{ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_STRIKETHROUGH, Span};
 use scan::{
-    HtmlGuard, LINK_MAX_NESTED_PARENS, classify_delimiter_run, is_ascii_punctuation,
+    CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
     is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_eol, scan_inline_html,
     scan_link_dest, scan_link_label_rest, unescape, unescape_backslashes,
 };
 
 const NONE: u32 = u32::MAX;
-const OPEN: u8 = 1;
-const CLOSE: u8 = 2;
 const BACKSLASH: u8 = 4;
 const IMAGE: u8 = 8;
 const CODE_SYNTH: u8 = 1;
@@ -640,13 +638,13 @@ impl Inlines {
         }
         let prev = scan::side_before(text, pos, strikethrough);
         let next = scan::side_at(text, end, strikethrough);
-        let (can_open, can_close) = classify_delimiter_run(prev, next, c, count, strikethrough);
-        if !can_open && !can_close {
+        let flags = classify_delimiter_run(prev, next, c, count, strikethrough);
+        if flags == 0 {
             return end;
         }
         let mut m = Mark::new(K::Delim, pos, end);
         m.c = c;
-        m.flags = (if can_open { OPEN } else { 0 }) | (if can_close { CLOSE } else { 0 });
+        m.flags = flags;
         m.count = count as u32;
         self.push(m);
         if c == b'~' {
