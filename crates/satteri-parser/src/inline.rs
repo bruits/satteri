@@ -186,6 +186,7 @@ pub(crate) struct Inlines {
     code_failed: u64,
     floor: u32,
     source_continues: bool,
+    fnr: bool,
     guard: HtmlGuard,
     acc: TextAcc,
 }
@@ -288,12 +289,14 @@ impl Inlines {
         self.tilde_marks = 0;
         self.code_failed = 0;
         self.floor = 0;
+        self.fnr = false;
         self.guard = HtmlGuard::default();
         self.scan(ctx.text, options, definitions);
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
         }
-        self.emit(ctx, b, options & ENABLE_GFM != 0);
+        let fnr = self.fnr && options & ENABLE_GFM != 0;
+        self.emit(ctx, b, fnr);
     }
 
     fn push(&mut self, mark: Mark) -> u32 {
@@ -330,9 +333,7 @@ impl Inlines {
         };
         let mut pos = 0;
         loop {
-            while pos < line_end && !special[bytes[pos] as usize] {
-                pos += 1;
-            }
+            pos = skip_plain(bytes, pos, line_end, special);
             if pos >= line_end {
                 if line == nlines {
                     break;
@@ -357,6 +358,7 @@ impl Inlines {
                         self.delim_marks += 1;
                         next
                     } else if pos + 1 < n && is_ascii_punctuation(bytes[pos + 1]) {
+                        self.fnr |= matches!(bytes[pos + 1], b'.' | b':' | b'/' | b'@');
                         self.push(Mark::new(K::Escape, pos, pos + 2));
                         pos + 2
                     } else {
@@ -379,6 +381,7 @@ impl Inlines {
                 }
                 b'&' => match scan_entity(&bytes[pos..]) {
                     Some((len, value)) => {
+                        self.fnr = true;
                         let off = self.synth.len();
                         value.push_to(&mut self.synth);
                         let mut m = Mark::new(K::Entity, pos, pos + len);
@@ -416,12 +419,24 @@ impl Inlines {
                     }
                 }
                 b']' => self.close_bracket(text, pos, options, definitions),
-                b'.' => self.www(bytes, pos).unwrap_or(pos + 1),
-                b':' => self.protocol(bytes, pos).unwrap_or(pos + 1),
-                b'@' => self.email(bytes, pos).unwrap_or(pos + 1),
+                b'.' => self.www(bytes, pos).unwrap_or_else(|| {
+                    self.fnr |= pos >= 3 && bytes[pos - 3..pos].iter().all(|&b| b | 0x20 == b'w');
+                    pos + 1
+                }),
+                b':' => self.protocol(bytes, pos).unwrap_or_else(|| {
+                    self.fnr |= bytes.get(pos + 1..pos + 3) == Some(b"//");
+                    pos + 1
+                }),
+                b'@' => self.email(bytes, pos).unwrap_or_else(|| {
+                    self.fnr = true;
+                    pos + 1
+                }),
                 b'_' if gfm => match self.email_through(bytes, pos) {
                     Some(end) => end,
-                    None => self.delimiter_run(text, pos, b'_', strikethrough),
+                    None => {
+                        self.fnr |= email_follows(bytes, pos);
+                        self.delimiter_run(text, pos, b'_', strikethrough)
+                    }
                 },
                 c => self.delimiter_run(text, pos, c, strikethrough),
             };
@@ -589,8 +604,16 @@ impl Inlines {
         if c == b'~' && count > 2 {
             return pos + count;
         }
-        let prev = text[..pos].chars().next_back();
-        let next = text[pos + count..].chars().next();
+        let prev = match pos.checked_sub(1).map(|i| bytes[i]) {
+            None => None,
+            Some(b) if b < 0x80 => Some(b as char),
+            Some(_) => text[..pos].chars().next_back(),
+        };
+        let next = match bytes.get(pos + count) {
+            None => None,
+            Some(&b) if b < 0x80 => Some(b as char),
+            Some(_) => text[pos + count..].chars().next(),
+        };
         let (can_open, can_close) = classify_delimiter_run(prev, next, c, count, strikethrough);
         if !can_open && !can_close {
             return pos + count;
@@ -1554,6 +1577,7 @@ impl TextAcc {
         self.end = e;
     }
 
+    #[inline]
     fn map(&self, off: u32, is_end: bool) -> u32 {
         if self.clean {
             return self.start + off;
@@ -1574,6 +1598,7 @@ impl TextAcc {
         }
     }
 
+    #[inline]
     fn value_ref<'a>(
         &self,
         ctx: &Ctx<'_>,
@@ -1704,6 +1729,7 @@ fn push_emails(items: &mut Vec<(u32, u32, &'static str)>, value: &[u8], a: usize
 }
 
 impl Ctx<'_> {
+    #[inline]
     fn offset(&self, segs: &[Seg], o: u32) -> u32 {
         if !self.segmented {
             return self.base + o;
@@ -1712,6 +1738,7 @@ impl Ctx<'_> {
         segs[i].source + (o - segs[i].logical)
     }
 
+    #[inline]
     fn position(&self, segs: &[Seg], start: u32, end: u32) -> NodePosition {
         let end_offset = if end > start {
             self.offset(segs, end - 1) + 1
@@ -1725,6 +1752,7 @@ impl Ctx<'_> {
         }
     }
 
+    #[inline]
     fn str_ref<'a>(
         &self,
         segs: &[Seg],
@@ -1841,6 +1869,89 @@ const fn special_table(extra: &[u8]) -> [bool; 256] {
 static SPECIAL_CM: [bool; 256] = special_table(b"");
 static SPECIAL_STRIKE: [bool; 256] = special_table(b"~");
 static SPECIAL_GFM: [bool; 256] = special_table(b"~.:@");
+
+#[inline(always)]
+fn skip_plain(bytes: &[u8], from: usize, end: usize, table: &[bool; 256]) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        sse2::skip_plain(bytes, from, end, table)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        if from >= end {
+            return from;
+        }
+        match bytes[from..end].iter().position(|&b| table[b as usize]) {
+            Some(i) => from + i,
+            None => end,
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod sse2 {
+    use std::arch::x86_64::{
+        __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_max_epu8, _mm_movemask_epi8, _mm_or_si128,
+        _mm_set1_epi8, _mm_sub_epi8,
+    };
+
+    /// Bitmask of bytes that may be special in any mode; the caller's table decides.
+    #[inline(always)]
+    fn candidates(chunk: __m128i) -> u32 {
+        // SAFETY: SSE2 is part of the x86_64 baseline.
+        unsafe {
+            let eq = |b: u8| _mm_cmpeq_epi8(chunk, _mm_set1_epi8(b as i8));
+            let shifted = _mm_sub_epi8(chunk, _mm_set1_epi8(0x5B));
+            let range = _mm_cmpeq_epi8(_mm_max_epu8(shifted, _mm_set1_epi8(5)), _mm_set1_epi8(5));
+            let a = _mm_or_si128(_mm_or_si128(eq(b'!'), eq(b'&')), _mm_or_si128(eq(b'*'), eq(b'.')));
+            let c = _mm_or_si128(_mm_or_si128(eq(b':'), eq(b'<')), _mm_or_si128(eq(b'@'), eq(b'~')));
+            _mm_movemask_epi8(_mm_or_si128(_mm_or_si128(a, c), range)) as u32
+        }
+    }
+
+    #[inline(always)]
+    fn first_special(bytes: &[u8], base: usize, mut mask: u32, table: &[bool; 256]) -> Option<usize> {
+        while mask != 0 {
+            let i = base + mask.trailing_zeros() as usize;
+            if table[bytes[i] as usize] {
+                return Some(i);
+            }
+            mask &= mask - 1;
+        }
+        None
+    }
+
+    #[inline(always)]
+    pub(super) fn skip_plain(bytes: &[u8], from: usize, end: usize, table: &[bool; 256]) -> usize {
+        let end = end.min(bytes.len());
+        let mut i = from;
+        while i + 16 <= end {
+            // SAFETY: `i + 16 <= end <= bytes.len()`.
+            let chunk = unsafe { _mm_loadu_si128(bytes.as_ptr().add(i).cast()) };
+            if let Some(found) = first_special(bytes, i, candidates(chunk), table) {
+                return found;
+            }
+            i += 16;
+        }
+        if i < end {
+            let mut tail = [0u8; 16];
+            tail[..end - i].copy_from_slice(&bytes[i..end]);
+            // SAFETY: `tail` is 16 bytes.
+            let chunk = unsafe { _mm_loadu_si128(tail.as_ptr().cast()) };
+            if let Some(found) = first_special(&tail, 0, candidates(chunk), table) {
+                return i + found;
+            }
+        }
+        end.max(from)
+    }
+}
+
+fn email_follows(bytes: &[u8], from: usize) -> bool {
+    bytes[from..]
+        .iter()
+        .find(|&&b| !autolink::is_atext(b))
+        .is_some_and(|&b| b == b'@')
+}
 
 fn skip_indent(bytes: &[u8], mut i: usize) -> usize {
     while i < bytes.len() && is_space_or_tab(bytes[i]) {

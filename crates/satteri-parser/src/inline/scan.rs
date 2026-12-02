@@ -619,6 +619,25 @@ pub(crate) fn scan_inline_html(bytes: &[u8], ix: usize, guard: &mut HtmlGuard) -
     }
 }
 
+#[inline]
+fn is_whitespace(c: char) -> bool {
+    if c.is_ascii() {
+        matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
+    } else {
+        c.is_whitespace()
+    }
+}
+
+#[inline]
+fn is_punct(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_punctuation()
+    } else {
+        is_punctuation(c)
+    }
+}
+
+#[inline]
 pub(crate) fn classify_delimiter_run(
     prev: Option<char>,
     next: Option<char>,
@@ -626,10 +645,10 @@ pub(crate) fn classify_delimiter_run(
     run_len: usize,
     strikethrough: bool,
 ) -> (bool, bool) {
-    let prev_ws = prev.is_some_and(char::is_whitespace);
-    let next_ws = next.is_some_and(char::is_whitespace);
-    let prev_punct = !prev_ws && prev.is_some_and(is_punctuation);
-    let next_punct = !next_ws && next.is_some_and(is_punctuation);
+    let prev_ws = prev.is_some_and(is_whitespace);
+    let next_ws = next.is_some_and(is_whitespace);
+    let prev_punct = !prev_ws && prev.is_some_and(is_punct);
+    let next_punct = !next_ws && next.is_some_and(is_punct);
     let is_marker = |c: char| c == '*' || c == '_' || (c == '~' && strikethrough);
     let loose_strike = delim == b'~' && run_len == 1 && strikethrough;
     let symmetric = delim == b'*' || (delim == b'~' && run_len > 1);
