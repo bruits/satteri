@@ -178,6 +178,10 @@ impl<T: Default> Tree<T> {
         self.spine.iter()
     }
 
+    pub(crate) fn spine(&self) -> &[TreeIndex] {
+        &self.spine
+    }
+
     /// Moves focus to the next sibling of the given node.
     pub(crate) fn next_sibling(&mut self, cur_ix: TreeIndex) -> Option<TreeIndex> {
         self.cur = self[cur_ix].next;

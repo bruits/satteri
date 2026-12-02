@@ -6492,6 +6492,53 @@ pub(crate) fn extend_list_item_to_next_sibling_content(
     }
 }
 
+/// Cached per spine depth so deep nesting doesn't rewalk the spine for every closed container.
+#[derive(Default)]
+pub(crate) struct SpineContainers {
+    levels: Vec<SpineLevel>,
+}
+
+#[derive(Clone, Copy)]
+struct SpineLevel {
+    ix: TreeIndex,
+    blockquotes: u32,
+    list_items: u32,
+}
+
+impl SpineContainers {
+    pub(crate) fn blockquotes(&mut self, tree: &Tree<Item>) -> usize {
+        self.sync(tree)
+            .map_or(0, |level| level.blockquotes as usize)
+    }
+
+    pub(crate) fn has_list_item(&mut self, tree: &Tree<Item>) -> bool {
+        self.sync(tree).is_some_and(|level| level.list_items > 0)
+    }
+
+    fn sync(&mut self, tree: &Tree<Item>) -> Option<SpineLevel> {
+        let spine = tree.spine();
+        // A node keeps its ancestors while it is on the spine, so a matching level vouches for every level below it.
+        let mut valid = self.levels.len().min(spine.len());
+        while valid > 0 && self.levels[valid - 1].ix != spine[valid - 1] {
+            valid -= 1;
+        }
+        self.levels.truncate(valid);
+        for &ix in &spine[valid..] {
+            let (blockquotes, list_items) = self
+                .levels
+                .last()
+                .map_or((0, 0), |level| (level.blockquotes, level.list_items));
+            let body = &tree[ix].item.body;
+            self.levels.push(SpineLevel {
+                ix,
+                blockquotes: blockquotes + u32::from(matches!(body, ItemBody::BlockQuote(_))),
+                list_items: list_items + u32::from(matches!(body, ItemBody::ListItem(..))),
+            });
+        }
+        self.levels.last().copied()
+    }
+}
+
 /// Nested-blockquote extension: when an inner BlockQuote sits inside
 /// outer BlockQuote(s) and the next line(s) carry the outer `>`
 /// marker(s) but NOT this inner one's, the inner bq's end extends
@@ -6506,6 +6553,8 @@ pub(crate) fn extend_list_item_to_next_sibling_content(
 /// Returns the extended `cont_end` when the rule fires, else `None`.
 pub(crate) fn extend_inner_blockquote_through_outer_markers(
     tree: &Tree<Item>,
+    spine_containers: &mut SpineContainers,
+    marker_lines: &mut MarkerLineCache,
     ix: TreeIndex,
     source: &[u8],
     cont_end: u32,
@@ -6516,10 +6565,7 @@ pub(crate) fn extend_inner_blockquote_through_outer_markers(
     if tree[ix].next.is_some() {
         return None;
     }
-    let outer_bq_count = tree
-        .walk_spine()
-        .filter(|&&i| matches!(tree[i].item.body, ItemBody::BlockQuote(_)))
-        .count();
+    let outer_bq_count = spine_containers.blockquotes(tree);
     if outer_bq_count == 0 {
         return None;
     }
@@ -6541,40 +6587,68 @@ pub(crate) fn extend_inner_blockquote_through_outer_markers(
         if pos >= next_start || pos >= source.len() {
             break;
         }
-        let mut scan = pos;
-        let mut markers = 0usize;
-        while markers < outer_bq_count && scan < source.len() {
-            while scan < source.len() && matches!(source[scan], b' ' | b'\t') {
-                scan += 1;
-            }
-            if scan < source.len() && source[scan] == b'>' {
-                scan += 1;
-                markers += 1;
-            } else {
-                break;
-            }
-        }
-        if markers < outer_bq_count {
-            break;
-        }
+        let line = marker_lines.measure(source, pos);
         // After the outer markers we must NOT see this inner bq's `>` —
         // and we must NOT see content. If we do, the inner bq either
         // continues normally (let firstpass handle it) or the next
         // block belongs to the outer bq, not to this inner one.
-        let mut p = scan;
-        while p < source.len() && matches!(source[p], b' ' | b'\t') {
-            p += 1;
-        }
-        if p < source.len() && source[p] == b'>' {
+        if line.markers != outer_bq_count || !line.blank_after(source) {
             break;
         }
-        if p < source.len() && !matches!(source[p], b'\n' | b'\r') {
-            break;
-        }
-        new_end = Some(scan as u32);
-        pos = p;
+        new_end = Some(line.after_markers as u32);
+        pos = line.rest;
     }
     new_end
+}
+
+/// Nested blockquotes that end together all test the same next line, so it is measured once.
+#[derive(Default)]
+pub(crate) struct MarkerLineCache {
+    last: Option<(usize, MarkerLine)>,
+}
+
+#[derive(Clone, Copy)]
+struct MarkerLine {
+    markers: usize,
+    after_markers: usize,
+    rest: usize,
+}
+
+impl MarkerLine {
+    fn blank_after(self, source: &[u8]) -> bool {
+        source
+            .get(self.rest)
+            .is_none_or(|&b| matches!(b, b'\n' | b'\r'))
+    }
+}
+
+impl MarkerLineCache {
+    fn measure(&mut self, source: &[u8], start: usize) -> MarkerLine {
+        if let Some((cached_start, line)) = self.last
+            && cached_start == start
+        {
+            return line;
+        }
+        let mut line = MarkerLine {
+            markers: 0,
+            after_markers: start,
+            rest: start,
+        };
+        loop {
+            let mut p = line.after_markers;
+            while p < source.len() && matches!(source[p], b' ' | b'\t') {
+                p += 1;
+            }
+            line.rest = p;
+            if source.get(p) != Some(&b'>') {
+                break;
+            }
+            line.markers += 1;
+            line.after_markers = p + 1;
+        }
+        self.last = Some((start, line));
+        line
+    }
 }
 
 /// remark/micromark quirk: when a list inside a blockquote is followed
@@ -6589,6 +6663,7 @@ pub(crate) fn extend_inner_blockquote_through_outer_markers(
 /// Returns the extended `cont_end` when the rule fires, else `None`.
 pub(crate) fn extend_list_in_blockquote_through_marker_lines(
     tree: &Tree<Item>,
+    spine_containers: &mut SpineContainers,
     ix: TreeIndex,
     source: &[u8],
     cont_end: u32,
@@ -6596,17 +6671,11 @@ pub(crate) fn extend_list_in_blockquote_through_marker_lines(
     if !matches!(tree[ix].item.body, ItemBody::List(..)) {
         return None;
     }
-    let bq_count = tree
-        .walk_spine()
-        .filter(|&&i| matches!(tree[i].item.body, ItemBody::BlockQuote(_)))
-        .count();
+    let bq_count = spine_containers.blockquotes(tree);
     if bq_count == 0 {
         return None;
     }
-    let any_outer_listitem = tree
-        .walk_spine()
-        .any(|&i| matches!(tree[i].item.body, ItemBody::ListItem(..)));
-    if any_outer_listitem {
+    if spine_containers.has_list_item(tree) {
         return None;
     }
     let next_start = tree[ix]

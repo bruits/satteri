@@ -421,3 +421,14 @@ fn many_unclosed_parenthesized_titles_stay_linear() {
         parse_to_html(&format!("{unclosed}\n\n[b](y (t))\n"))
     );
 }
+
+#[test]
+fn deeply_nested_blockquotes_stay_linear() {
+    let depth = 20000;
+    let html = parse_to_html(&format!("{}x\n", "> ".repeat(depth)));
+    assert_eq!(depth, html.matches("<blockquote>").count());
+
+    let html = parse_to_html(&format!("{}x\n", "> - ".repeat(depth)));
+    assert_eq!(depth, html.matches("<blockquote>").count());
+    assert_eq!(depth, html.matches("<li>").count());
+}

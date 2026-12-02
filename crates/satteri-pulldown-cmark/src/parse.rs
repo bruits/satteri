@@ -35,8 +35,8 @@ use rustc_hash::FxHashMap;
 use unicase::UniCase;
 
 use crate::firstpass::{
-    delim_run_is_valid, parse_inside_attribute_block, run_first_pass, run_first_pass_mode,
-    scan_inline_attribute_block,
+    MarkerLineCache, SpineContainers, delim_run_is_valid, parse_inside_attribute_block,
+    run_first_pass, run_first_pass_mode, scan_inline_attribute_block,
 };
 use crate::linklabel::{FootnoteLabel, LinkLabel, ReferenceLabel, scan_link_label_rest};
 #[cfg(feature = "mdx")]
@@ -333,6 +333,9 @@ pub(crate) struct ParserInner<'input> {
     pub(crate) trailing_attributes:
         FxHashMap<TreeIndex, (usize, HeadingAttributes<'input>, Option<TreeIndex>)>,
 
+    pub(crate) spine_containers: SpineContainers,
+    pub(crate) marker_lines: MarkerLineCache,
+
     // used by inline passes. store them here for reuse
     inline_stack: InlineStack,
     link_stack: LinkStack,
@@ -428,6 +431,8 @@ impl<'input, CB: ParserCallbacks<'input>> Parser<'input, CB> {
                 mdx_errors: Vec::new(),
                 block_attributes: Default::default(),
                 trailing_attributes: Default::default(),
+                spine_containers: Default::default(),
+                marker_lines: Default::default(),
                 code_delims: CodeDelims::new(),
                 math_delims: MathDelims::new(),
             },
@@ -496,6 +501,8 @@ impl<'input> ParserInner<'input> {
             mdx_errors: firstpass_mdx_errors,
             block_attributes: Default::default(),
             trailing_attributes: Default::default(),
+            spine_containers: Default::default(),
+            marker_lines: Default::default(),
             code_delims: CodeDelims::new(),
             math_delims: MathDelims::new(),
         }

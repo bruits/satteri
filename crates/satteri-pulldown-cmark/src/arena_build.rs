@@ -589,6 +589,7 @@ pub(crate) fn parse_document<'a>(
                             };
                         if let Some(extended) = extend_list_in_blockquote_through_marker_lines(
                             &inner.tree,
+                            &mut inner.spine_containers,
                             ix,
                             source.as_bytes(),
                             cont_end,
@@ -783,6 +784,8 @@ pub(crate) fn parse_document<'a>(
 
                         if let Some(extended) = extend_inner_blockquote_through_outer_markers(
                             &inner.tree,
+                            &mut inner.spine_containers,
+                            &mut inner.marker_lines,
                             ix,
                             source.as_bytes(),
                             cont_end,
