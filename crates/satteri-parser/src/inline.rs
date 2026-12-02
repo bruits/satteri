@@ -187,6 +187,7 @@ pub(crate) struct Inlines {
     source_continues: bool,
     fnr: bool,
     in_table: bool,
+    segmented: bool,
     guard: HtmlGuard,
     acc: TextAcc,
 }
@@ -285,6 +286,7 @@ impl Inlines {
         self.guard = HtmlGuard::default();
         self.in_table =
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
+        self.segmented = ctx.segmented;
         self.scan(ctx.text, options, definitions);
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
@@ -364,7 +366,16 @@ impl Inlines {
                         self.push(m);
                         close + 1
                     } else if let Some(end) = scan_inline_html(bytes, pos, &mut self.guard) {
-                        self.push(Mark::new(K::Html, pos, end));
+                        let mut m = Mark::new(K::Html, pos, end);
+                        if !self.segmented
+                            && let Some(value) = dedent_html(&text[pos..end])
+                            && let Val::Synth(a, e) = self.synth_val(&value)
+                        {
+                            m.flags = CODE_SYNTH;
+                            m.data = a;
+                            m.child = e;
+                        }
+                        self.push(m);
                         end
                     } else {
                         pos + 1
@@ -1338,7 +1349,11 @@ impl Inlines {
                 None
             }
             K::Html => {
-                let value = ctx.str_ref(&self.segs, b, m.pos, m.end);
+                let value = if m.flags == CODE_SYNTH {
+                    b.alloc_string(&self.synth[m.data as usize..m.child as usize])
+                } else {
+                    ctx.str_ref(&self.segs, b, m.pos, m.end)
+                };
                 b.add_leaf_with_position(MdastNodeType::Html as u8, pos, &value.as_bytes());
                 None
             }
@@ -1591,6 +1606,9 @@ impl Inlines {
                     alt.push_str(&self.synth[m.data as usize..m.child as usize]);
                 }
                 K::Code => alt.push_str(&text[m.data as usize..m.child as usize]),
+                K::Html if m.flags == CODE_SYNTH => {
+                    alt.push_str(&self.synth[m.data as usize..m.child as usize]);
+                }
                 K::Html => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
                 K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
@@ -2138,6 +2156,42 @@ mod sse2 {
         }
         mask
     }
+}
+
+/// micromark drops up to three columns of indent from each continuation line of inline HTML.
+fn dedent_html(html: &str) -> Option<String> {
+    let bytes = html.as_bytes();
+    let first = bytes.iter().position(|&b| b == b'\n' || b == b'\r')?;
+    let mut out = String::with_capacity(html.len());
+    out.push_str(&html[..first]);
+    let mut i = first;
+    while i < bytes.len() {
+        let eol = eol_len(bytes, i);
+        out.push_str(&html[i..i + eol]);
+        i += eol;
+        let mut col = 0;
+        while col < 3 && i < bytes.len() {
+            match bytes[i] {
+                b' ' => col += 1,
+                b'\t' => {
+                    let width = 4 - col % 4;
+                    if col + width > 3 {
+                        out.extend(std::iter::repeat_n(' ', col + width - 3));
+                    }
+                    col = (col + width).min(3);
+                }
+                _ => break,
+            }
+            i += 1;
+        }
+        let line_end = bytes[i..]
+            .iter()
+            .position(|&b| b == b'\n' || b == b'\r')
+            .map_or(bytes.len(), |p| i + p);
+        out.push_str(&html[i..line_end]);
+        i = line_end;
+    }
+    (out != html).then_some(out)
 }
 
 fn email_follows(bytes: &[u8], from: usize) -> bool {
