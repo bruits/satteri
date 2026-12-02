@@ -843,10 +843,12 @@ impl<'a> Parser<'a, '_> {
                     }
                 }
                 Kind::ListItem => {
-                    if self.indent >= c.content_indent {
+                    if self.blank && !c.has_child {
+                        false
+                    } else if self.indent >= c.content_indent {
                         self.advance_offset(c.content_indent, true);
                         true
-                    } else if self.blank && c.has_child {
+                    } else if self.blank {
                         self.advance_to(self.first_nonspace);
                         true
                     } else {
