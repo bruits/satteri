@@ -258,8 +258,22 @@ pub(crate) fn parse_blocks(
         };
         if unclosed && matches!(leaf.kind, LeafKind::Fenced { .. }) {
             p.leaf_settled = true;
-            if !p.open.iter().any(|c| c.kind == Kind::Blockquote) {
-                p.out.items[leaf.record as usize].end = bytes.len() as u32;
+            let b = p.out.items[leaf.record as usize];
+            let last_line = b.first_line + b.line_count;
+            let prefix_only_last_line = !matches!(leaf.kind, LeafKind::Fenced { ch: b'$', .. })
+                && b.line_count > 0
+                && p.out.lines[last_line as usize - 1] == Span::new(bytes.len(), bytes.len())
+                && p.out.pads.last().is_none_or(|&(l, _)| l != last_line - 1);
+            let b = &mut p.out.items[leaf.record as usize];
+            if prefix_only_last_line {
+                b.line_count -= 1;
+                b.end = if p.open.is_empty() {
+                    bytes.len() as u32
+                } else {
+                    p.line_start as u32
+                };
+            } else if !p.open.iter().any(|c| c.kind == Kind::Blockquote) {
+                b.end = bytes.len() as u32;
             }
         }
     }
