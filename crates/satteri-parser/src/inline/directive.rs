@@ -34,6 +34,7 @@ impl Inlines {
         let ix = self.push(m);
         if start < end {
             let brackets = std::mem::take(&mut self.brackets);
+            let wikis = std::mem::take(&mut self.wikis);
             let saved = (
                 self.code_failed,
                 self.guard,
@@ -52,6 +53,7 @@ impl Inlines {
                 self.source_continues,
             ) = saved;
             self.brackets = brackets;
+            self.wikis = wikis;
             self.wrap(ix);
         }
         self.floor = parts.end as u32;

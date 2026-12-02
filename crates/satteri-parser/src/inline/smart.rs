@@ -1,4 +1,5 @@
 use super::scan::{CLOSE, OPEN, Side, side_at, side_before};
+use super::wikilink::RAW;
 use super::{IMAGE, Inlines, K, Mark, NONE};
 use crate::{
     ENABLE_SMART_DASHES, ENABLE_SMART_ELLIPSES, ENABLE_SMART_PUNCTUATION, ENABLE_SMART_QUOTES,
@@ -73,10 +74,11 @@ impl Inlines {
             let m = self.marks[cur as usize];
             match m.kind {
                 K::Text | K::Delim | K::Bracket => from = from.max(m.end as usize),
-                K::Link | K::Directive => {
+                K::Link | K::Directive if m.flags & RAW == 0 => {
                     let (a, e) = if m.kind == K::Link {
                         let image = u32::from(m.flags & IMAGE != 0);
-                        (m.pos + 1 + image, self.links[m.data as usize].content_end)
+                        let start = m.pos + 1 + image + m.count;
+                        (start, self.links[m.data as usize].content_end)
                     } else {
                         (m.data, m.count)
                     };

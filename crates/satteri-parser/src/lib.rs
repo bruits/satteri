@@ -23,6 +23,7 @@ pub(crate) const ENABLE_MATH: u32 = 1 << 10;
 pub(crate) const ENABLE_GFM: u32 = 1 << 11;
 pub(crate) const ENABLE_SUPERSCRIPT: u32 = 1 << 13;
 pub(crate) const ENABLE_SUBSCRIPT: u32 = 1 << 14;
+pub(crate) const ENABLE_WIKILINKS: u32 = 1 << 15;
 pub(crate) const ENABLE_DIRECTIVE: u32 = 1 << 16;
 pub(crate) const ENABLE_SMART_QUOTES: u32 = 1 << 18;
 pub(crate) const ENABLE_SMART_DASHES: u32 = 1 << 19;

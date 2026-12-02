@@ -6,6 +6,7 @@ mod punct;
 pub(crate) mod scan;
 mod script;
 mod smart;
+mod wikilink;
 
 use std::borrow::Cow;
 
@@ -17,7 +18,8 @@ use satteri_ast::mdast::{
 use crate::defs::Definitions;
 use crate::{
     ENABLE_BREAKS, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR,
-    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_STRIKETHROUGH, ENABLE_SUBSCRIPT, ENABLE_SUPERSCRIPT, Span,
+    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_STRIKETHROUGH, ENABLE_SUBSCRIPT, ENABLE_SUPERSCRIPT,
+    ENABLE_WIKILINKS, Span,
 };
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
@@ -185,6 +187,9 @@ pub(crate) struct Inlines {
     segs: Vec<Seg>,
     marks: Vec<Mark>,
     brackets: Vec<Bracket>,
+    /// Each `[[` opener with the `links_closed` count at the time; a link closing after it disables it.
+    wikis: Vec<(Bracket, u32)>,
+    links_closed: u32,
     delims: DelimStack,
     tildes: Vec<InlineEl>,
     links: Vec<LinkInfo>,
@@ -312,6 +317,7 @@ impl Inlines {
     ) {
         self.marks.clear();
         self.brackets.clear();
+        self.wikis.clear();
         self.links.clear();
         self.synth.clear();
         self.head = NONE;
@@ -372,6 +378,7 @@ impl Inlines {
         let gfm = options & ENABLE_GFM != 0;
         let directives = options & ENABLE_DIRECTIVE != 0;
         let breaks = options & ENABLE_BREAKS != 0;
+        let wikilinks = options & ENABLE_WIKILINKS != 0;
         let tildes = gfm || strikethrough;
         let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
         let mut base = start;
@@ -461,6 +468,9 @@ impl Inlines {
                         image: false,
                         active: true,
                     });
+                    if wikilinks {
+                        self.wiki_open(bytes, pos + 1);
+                    }
                     pos + 1
                 }
                 b'!' => {
@@ -474,6 +484,9 @@ impl Inlines {
                             image: true,
                             active: true,
                         });
+                        if wikilinks {
+                            self.wiki_open(bytes, pos + 2);
+                        }
                         pos + 2
                     } else {
                         pos + 1
@@ -836,6 +849,12 @@ impl Inlines {
         options: u32,
         definitions: &Definitions,
     ) -> usize {
+        if !self.wikis.is_empty()
+            && text.as_bytes().get(pos + 1) == Some(&b']')
+            && let Some(end) = self.wikilink(text, pos)
+        {
+            return end;
+        }
         let Some(bracket) = self.brackets.pop() else {
             return pos + 1;
         };
@@ -947,6 +966,7 @@ impl Inlines {
                     b.active = false;
                 }
             }
+            self.links_closed = self.links_closed.wrapping_add(1);
         }
     }
 
@@ -1508,7 +1528,7 @@ impl Inlines {
             K::Link => {
                 let info = self.links[m.data as usize];
                 let image = m.flags & IMAGE != 0;
-                let content_start = m.pos + 1 + u32::from(image);
+                let content_start = m.pos + 1 + u32::from(image) + m.count;
                 if image {
                     let mut alt = std::mem::take(&mut self.alt);
                     alt.clear();
@@ -1687,7 +1707,7 @@ impl Inlines {
                     let info = self.links[m.data as usize];
                     frames.push((m.next, m.end, content_end));
                     cur = m.child;
-                    text_from = m.pos + 1 + u32::from(m.flags & IMAGE != 0);
+                    text_from = m.pos + 1 + u32::from(m.flags & IMAGE != 0) + m.count;
                     content_end = info.content_end;
                     continue;
                 }
