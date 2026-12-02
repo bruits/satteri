@@ -159,7 +159,9 @@ struct Parser<'a, 'd> {
     pending_task: Option<(u32, u8, u32)>,
     empty_item_closed: bool,
     one_line_code: Option<u32>,
-    fence_settled: bool,
+    leaf_settled: bool,
+    at_eof: bool,
+    after_prefixes: usize,
 }
 
 impl Blocks {
@@ -203,7 +205,9 @@ pub(crate) fn parse_blocks(
         pending_task: None,
         empty_item_closed: false,
         one_line_code: None,
-        fence_settled: false,
+        leaf_settled: false,
+        at_eof: false,
+        after_prefixes: 0,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -242,15 +246,12 @@ pub(crate) fn parse_blocks(
             LeafKind::Html(t) => t <= 5,
             _ => false,
         };
-        if unclosed {
-            p.fence_settled = true;
-            let b = &mut p.out.items[leaf.record as usize];
-            b.end = bytes.len() as u32;
-            if matches!(leaf.kind, LeafKind::Html(_)) {
-                b.flags |= KEEPS_FINAL_EOL;
-            }
+        if unclosed && matches!(leaf.kind, LeafKind::Fenced { .. }) {
+            p.leaf_settled = true;
+            p.out.items[leaf.record as usize].end = bytes.len() as u32;
         }
     }
+    p.at_eof = true;
     p.close_leaf();
     while !p.open.is_empty() {
         p.close_container();
@@ -600,6 +601,20 @@ fn frontmatter(src: &[u8], options: u32) -> Option<(Block, usize)> {
     None
 }
 
+fn starts_list_item(rest: &[u8]) -> bool {
+    let digits = rest
+        .iter()
+        .take(9)
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    let after = match rest.first() {
+        Some(b'-' | b'+' | b'*') => 1,
+        Some(b'0'..=b'9') if matches!(rest.get(digits), Some(b'.' | b')')) => digits + 1,
+        _ => return false,
+    };
+    rest.get(after).is_none_or(|&b| b == b' ' || b == b'\t')
+}
+
 fn skip_spaces(src: &[u8], mut at: u32) -> u32 {
     while src.get(at as usize).is_some_and(|&b| is_space_or_tab(b)) {
         at += 1;
@@ -837,6 +852,7 @@ impl<'a> Parser<'a, '_> {
             matched += 1;
         }
 
+        self.after_prefixes = self.offset;
         let mut leaf_matched = false;
         if all_matched && let Some(leaf) = self.leaf {
             self.find_first_nonspace();
@@ -847,7 +863,7 @@ impl<'a> Parser<'a, '_> {
                         && self.closing_fence(ch, len)
                     {
                         self.leaf_end(self.line_end);
-                        self.fence_settled = true;
+                        self.leaf_settled = true;
                         self.close_leaf();
                         return;
                     }
@@ -952,10 +968,16 @@ impl<'a> Parser<'a, '_> {
                 && let Some(kind) = self.html_start(!interrupting)
             {
                 // Remark keeps the containers of a lazy line open for a type-7 block.
-                if kind == 7 && maybe_lazy && !all_matched && !opened {
+                if kind == 7
+                    && maybe_lazy
+                    && !all_matched
+                    && !opened
+                    && self.line_end < self.src.len()
+                {
                     depth = self.open.len();
                 }
-                self.add_leaf(&mut depth, LeafKind::Html(kind), Kind::Html, self.offset);
+                let start = self.offset + usize::from(self.partial_tab);
+                self.add_leaf(&mut depth, LeafKind::Html(kind), Kind::Html, start);
                 leaf_is_container = true;
                 opened = true;
                 break;
@@ -1077,6 +1099,7 @@ impl<'a> Parser<'a, '_> {
                 LeafKind::Html(t) => {
                     self.add_leaf_line(self.offset);
                     if self.html_ends(t) {
+                        self.leaf_settled = true;
                         self.close_leaf();
                     }
                 }
@@ -1277,7 +1300,7 @@ impl<'a> Parser<'a, '_> {
                     }
                 }
             }
-            LeafKind::Fenced { .. } if !std::mem::take(&mut self.fence_settled) => {
+            LeafKind::Fenced { .. } if !std::mem::take(&mut self.leaf_settled) => {
                 let b = &mut self.out.items[record];
                 if b.line_count > 0 {
                     let line = self.out.lines[(b.first_line + b.line_count - 1) as usize];
@@ -1288,6 +1311,9 @@ impl<'a> Parser<'a, '_> {
                         b.line_count -= 1;
                     }
                 }
+            }
+            LeafKind::Html(t) if t <= 5 && !std::mem::take(&mut self.leaf_settled) => {
+                self.finish_unclosed_html(record);
             }
             LeafKind::Table => {
                 self.out.items.push(Block::new(Kind::Close, 0));
@@ -1348,6 +1374,49 @@ impl<'a> Parser<'a, '_> {
         }
         let last = self.out.items.len() as u32 - 1;
         self.container_mut(depth).last_child = last;
+    }
+
+    /// Remark's value for an HTML block of types 1-5 that its end condition never closed.
+    fn finish_unclosed_html(&mut self, record: usize) {
+        let in_container = !self.open.is_empty();
+        let in_quote = self.open.iter().any(|c| c.kind == Kind::Blockquote);
+        let b = self.out.items[record];
+        let mut count = b.line_count;
+        if in_container {
+            while count > 1 {
+                let line = self.out.lines[(b.first_line + count - 1) as usize];
+                if !self.src[line.start as usize..line.end as usize]
+                    .iter()
+                    .all(|&c| is_space_or_tab(c))
+                {
+                    break;
+                }
+                count -= 1;
+            }
+        }
+        let after_blanks = count < b.line_count;
+        let keep_eol = if after_blanks {
+            !in_quote
+        } else if self.at_eof {
+            true
+        } else {
+            let rest = &self.src
+                [skip_spaces(self.src, self.after_prefixes as u32) as usize..self.line_end];
+            rest.first() == Some(&b'>') || starts_list_item(rest)
+        };
+        let last = self.out.lines[(b.first_line + count - 1) as usize];
+        let eol = match self.src.get(last.end as usize) {
+            Some(b'\r') if self.src.get(last.end as usize + 1) == Some(&b'\n') => 2,
+            Some(b'\n' | b'\r') => 1,
+            _ => 0,
+        };
+        let b = &mut self.out.items[record];
+        b.line_count = count;
+        b.end = last.end;
+        if keep_eol {
+            b.end += eol;
+            b.flags |= KEEPS_FINAL_EOL;
+        }
     }
 
     fn trimmed_line_end(&self) -> usize {
@@ -2012,6 +2081,15 @@ fn html_block_start(s: &[u8], allow_type7: bool) -> Option<u8> {
     None
 }
 
+fn unquoted_value_len(s: &[u8]) -> usize {
+    s.iter()
+        .take_while(|&&c| {
+            !c.is_ascii_whitespace()
+                && !matches!(c, b'"' | b'\'' | b'=' | b'<' | b'>' | b'`' | b'/')
+        })
+        .count()
+}
+
 fn is_complete_tag_line(s: &[u8]) -> bool {
     let Some(end) = scan_tag(s) else { return false };
     s[end..].iter().all(|&b| is_space_or_tab(b))
@@ -2075,14 +2153,22 @@ fn scan_tag(s: &[u8]) -> Option<usize> {
                         }
                         Some(_) => {
                             let st = i;
-                            while i < s.len()
-                                && !s[i].is_ascii_whitespace()
-                                && !matches!(s[i], b'"' | b'\'' | b'=' | b'<' | b'>' | b'`')
-                            {
-                                i += 1;
-                            }
+                            i += unquoted_value_len(&s[i..]);
                             if i == st {
                                 return None;
+                            }
+                            // Micromark reads `k=a=b` and `k=a="b"` as one attribute.
+                            while s.get(i) == Some(&b'=') {
+                                match s.get(i + 1) {
+                                    Some(&q @ (b'"' | b'\'')) => {
+                                        let close = memchr::memchr(q, &s[i + 2..])?;
+                                        i += close + 3;
+                                    }
+                                    Some(&c) if !matches!(c, b' ' | b'=' | b'>' | b'<' | b'`') => {
+                                        i += 1 + unquoted_value_len(&s[i + 1..]);
+                                    }
+                                    _ => break,
+                                }
                             }
                         }
                         None => return None,
