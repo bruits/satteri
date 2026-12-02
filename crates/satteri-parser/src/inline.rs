@@ -398,11 +398,13 @@ impl Inlines {
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.segmented = ctx.segmented;
         self.scan(ctx.text, 0, options, definitions);
-        if !self.mdx_pending.is_empty() {
-            self.mdx_flush_errors(ctx);
-        }
-        if options & smart::ANY != 0 {
-            self.smart_marks(ctx.text, options);
+        if options & (smart::ANY | ENABLE_MDX) != 0 {
+            if options & smart::ANY != 0 {
+                self.smart_marks(ctx.text, options);
+            }
+            if !self.mdx_pending.is_empty() {
+                self.mdx_flush_errors(ctx);
+            }
         }
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
@@ -447,9 +449,8 @@ impl Inlines {
         let wikilinks = options & ENABLE_WIKILINKS != 0;
         let tildes = gfm || strikethrough;
         let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
-        let mdx = options & ENABLE_MDX != 0;
         let mut base = start;
-        let mut mask = candidates64(bytes, start, mdx);
+        let mut mask = candidates64(bytes, start, options & ENABLE_MDX != 0);
         let mut pos = start;
         loop {
             if pos >= base + 64 {
@@ -457,7 +458,7 @@ impl Inlines {
                     break;
                 }
                 base = pos;
-                mask = candidates64(bytes, pos, mdx);
+                mask = candidates64(bytes, pos, options & ENABLE_MDX != 0);
             }
             let pending = mask & (u64::MAX << (pos - base));
             if pending == 0 {
@@ -465,7 +466,7 @@ impl Inlines {
                 if base >= n {
                     break;
                 }
-                mask = candidates64(bytes, base, mdx);
+                mask = candidates64(bytes, base, options & ENABLE_MDX != 0);
                 pos = base;
                 continue;
             }
@@ -492,7 +493,7 @@ impl Inlines {
                 }
                 b'`' => self.code_span(bytes, pos),
                 b'$' if math => self.math_span(bytes, pos, options),
-                b'<' if mdx => self.mdx_tag(bytes, pos),
+                b'<' if options & ENABLE_MDX != 0 => self.mdx_tag(bytes, pos),
                 b'{' => self.mdx_expression(bytes, pos),
                 b'<' => {
                     if let Some((close, email)) = scan_autolink(bytes, pos + 1) {

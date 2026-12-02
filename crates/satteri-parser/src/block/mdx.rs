@@ -1,4 +1,4 @@
-use super::{Kind, Leaf, LeafKind, Parser, TAB_STOP, is_space_or_tab};
+use super::{Kind, Leaf, LeafKind, MDX_HOLD, Parser, TAB_STOP, is_space_or_tab};
 use crate::inline::mdx::{BANG, NOT_A_TAG};
 use crate::mdx::{
     ContainerLineCheck, Esm, is_jsx_name_start, scan_mdx_esm, scan_mdx_expression_block,
@@ -132,7 +132,10 @@ impl Parser<'_, '_> {
             if let Some(message) = error {
                 self.out.mdx_errors.push((start, message.to_string()));
             }
-            self.mdx_hold = hold;
+            if hold > 0 {
+                self.mdx_hold = hold;
+                self.line_pending |= MDX_HOLD;
+            }
             return false;
         };
         self.mdx_leaf(depth, FLOW, start, start + len);
@@ -166,29 +169,41 @@ impl Parser<'_, '_> {
     }
 
     #[inline(never)]
-    pub(super) fn mdx_held(&mut self, start: usize, end: usize) -> bool {
-        let paragraph = matches!(
-            self.leaf,
-            Some(Leaf {
+    pub(super) fn mdx_hold_paragraph(&mut self) {
+        self.line_pending &= !MDX_HOLD;
+        if let Some(leaf) = self.leaf.as_mut()
+            && leaf.kind == LeafKind::Paragraph
+        {
+            leaf.kind = LeafKind::Mdx(self.mdx_hold as u32);
+        }
+    }
+
+    /// Whether the line belonged to the leaf; a held paragraph gives back blank and later lines.
+    #[inline(never)]
+    pub(super) fn mdx_continue(&mut self, end: u32) -> bool {
+        let Some(leaf) = self.leaf else { return false };
+        let held = self.out.items[leaf.record as usize].kind == Kind::Paragraph;
+        if held && (self.blank || self.line_start >= end as usize) {
+            self.leaf = Some(Leaf {
                 kind: LeafKind::Paragraph,
-                ..
-            })
-        );
-        if !paragraph || self.src[start..end].iter().all(|&b| is_space_or_tab(b)) {
+                ..leaf
+            });
             return false;
         }
         self.add_leaf_line(self.offset);
-        true
-    }
-
-    #[inline(never)]
-    pub(super) fn mdx_continue(&mut self, end: u32) {
-        self.add_leaf_line(self.offset);
         let depth = self.open.len();
         self.set_blank_flags(depth, false);
-        if self.line_end >= end as usize {
+        if held {
+            if self.line_end >= end as usize {
+                self.leaf = Some(Leaf {
+                    kind: LeafKind::Paragraph,
+                    ..leaf
+                });
+            }
+        } else if self.line_end >= end as usize {
             self.close_leaf();
         }
+        true
     }
 
     /// `None` when the line does not continue the first `depth` containers.

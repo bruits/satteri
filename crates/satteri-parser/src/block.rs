@@ -20,11 +20,11 @@ pub(crate) mod mdx {
             false
         }
 
-        pub(super) fn mdx_continue(&mut self, _: u32) {}
-
-        pub(super) fn mdx_held(&mut self, _: usize, _: usize) -> bool {
+        pub(super) fn mdx_continue(&mut self, _: u32) -> bool {
             false
         }
+
+        pub(super) fn mdx_hold_paragraph(&mut self) {}
     }
 }
 
@@ -38,6 +38,8 @@ use crate::{
 use alert::ALERT_BODY;
 
 const TAB_STOP: u32 = 4;
+const EMPTY_ITEM: u8 = 1;
+const MDX_HOLD: u8 = 2;
 const CODE_INDENT: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,7 +226,8 @@ struct Parser<'a, 'd> {
     leaf: Option<Leaf>,
     table_cells: Vec<Cell>,
     pending_task: Option<(u32, u8, u32)>,
-    empty_item_closed: bool,
+    /// Line-start work for the next line: [`EMPTY_ITEM`] and [`MDX_HOLD`] bits.
+    line_pending: u8,
     one_line_code: Option<u32>,
     leaf_settled: bool,
     at_eof: bool,
@@ -233,7 +236,7 @@ struct Parser<'a, 'd> {
     closed_description_list: Option<(u32, u32)>,
     /// Indent that makes indented code; MDX has none, so any indent may start a block.
     code_indent: u32,
-    /// Lines that start before this offset continue the paragraph, without opening containers.
+    /// The paragraph continues through the lines that start before this offset, without opening containers.
     mdx_hold: usize,
 }
 
@@ -280,7 +283,7 @@ pub(crate) fn parse_blocks(
         leaf: None,
         table_cells: Vec::new(),
         pending_task: None,
-        empty_item_closed: false,
+        line_pending: 0,
         one_line_code: None,
         leaf_settled: false,
         at_eof: false,
@@ -735,14 +738,20 @@ fn is_space_or_tab(b: u8) -> bool {
     b == b' ' || b == b'\t'
 }
 
-static MAY_START: [bool; 256] = {
-    let mut t = [false; 256];
+const MAY_START: u8 = 1;
+const MAY_START_ESM: u8 = 2;
+
+/// Line-start byte classes; the ESM bit lets plain Markdown skip the MDX `import`/`export` test.
+static START: [u8; 256] = {
+    let mut t = [0; 256];
     let starts = b">#`~<-_*+=0123456789|:[${";
     let mut i = 0;
     while i < starts.len() {
-        t[starts[i] as usize] = true;
+        t[starts[i] as usize] = MAY_START;
         i += 1;
     }
+    t[b'i' as usize] = MAY_START_ESM;
+    t[b'e' as usize] = MAY_START_ESM;
     t
 };
 
@@ -834,7 +843,9 @@ impl<'a> Parser<'a, '_> {
                 ..
             }) => {
                 if (i < end && bytes[i] == b'\t')
-                    || ((i - start) < self.code_indent as usize && i < end && bytes[i] == ch)
+                    || (i < end
+                        && bytes[i] == ch
+                        && (i - start <= 3 || (i - start) < self.code_indent as usize))
                 {
                     return false;
                 }
@@ -861,7 +872,8 @@ impl<'a> Parser<'a, '_> {
             self.root.last_line_blank = true;
             return true;
         }
-        if MAY_START[bytes[i] as usize] {
+        let class = START[bytes[i] as usize];
+        if class & MAY_START != 0 {
             return false;
         }
         self.root.last_line_blank = false;
@@ -872,7 +884,11 @@ impl<'a> Parser<'a, '_> {
                 l.record as usize
             }
             None => {
-                if self.options & ENABLE_MDX != 0 && i == start && mdx::esm_start(&bytes[i..]) {
+                if class & MAY_START_ESM != 0
+                    && i == start
+                    && self.options & ENABLE_MDX != 0
+                    && mdx::esm_start(&bytes[i..])
+                {
                     return false;
                 }
                 self.root.has_child = true;
@@ -900,10 +916,15 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn process_line(&mut self, start: usize, end: usize) {
-        let after_empty_item =
-            self.empty_item_closed && !self.src[start..end].iter().all(|&b| is_space_or_tab(b));
+        let after_empty_item = self.line_pending != 0 && {
+            if self.line_pending & MDX_HOLD != 0 {
+                self.mdx_hold_paragraph();
+            }
+            self.line_pending & EMPTY_ITEM != 0
+                && !self.src[start..end].iter().all(|&b| is_space_or_tab(b))
+        };
         if after_empty_item {
-            self.empty_item_closed = false;
+            self.line_pending &= !EMPTY_ITEM;
         }
         if self.open.is_empty() && self.root_fast_line(start, end) {
             return;
@@ -924,7 +945,9 @@ impl<'a> Parser<'a, '_> {
             let c = self.open[matched];
             let ok = match c.kind {
                 Kind::Blockquote => {
-                    if self.indent < self.code_indent && self.peek(self.first_nonspace) == b'>' {
+                    if (self.indent <= 3 || self.indent < self.code_indent)
+                        && self.peek(self.first_nonspace) == b'>'
+                    {
                         self.advance_to(self.first_nonspace + 1);
                         if is_space_or_tab(self.peek(self.offset)) {
                             self.advance_offset(1, true);
@@ -969,15 +992,12 @@ impl<'a> Parser<'a, '_> {
         }
 
         self.after_prefixes = self.offset;
-        if self.mdx_hold > start && self.mdx_held(start, end) {
-            return;
-        }
         let mut leaf_matched = false;
         if all_matched && let Some(leaf) = self.leaf {
             self.find_first_nonspace();
             match leaf.kind {
                 LeafKind::Fenced { ch, len, indent } => {
-                    if self.indent < self.code_indent
+                    if (self.indent <= 3 || self.indent < self.code_indent)
                         && self.peek(self.first_nonspace) == ch
                         && self.closing_fence(ch, len)
                     {
@@ -1017,7 +1037,12 @@ impl<'a> Parser<'a, '_> {
                     }
                 }
                 LeafKind::Paragraph | LeafKind::Table => leaf_matched = !self.blank,
-                LeafKind::Mdx(end) => return self.mdx_continue(end),
+                LeafKind::Mdx(end) => {
+                    if self.mdx_continue(end) {
+                        return;
+                    }
+                    leaf_matched = !self.blank;
+                }
             }
         }
 
@@ -1050,11 +1075,12 @@ impl<'a> Parser<'a, '_> {
                 break;
             }
             self.find_first_nonspace();
-            let indented = self.indent >= self.code_indent;
+            let indented = self.indent >= CODE_INDENT && self.indent >= self.code_indent;
             let c = self.peek(self.first_nonspace);
-            if !indented && !MAY_START[c as usize] {
-                if self.options & ENABLE_MDX != 0
-                    && matches!(c, b'i' | b'e')
+            let class = START[c as usize];
+            if !indented && class & MAY_START == 0 {
+                if class & MAY_START_ESM != 0
+                    && self.options & ENABLE_MDX != 0
                     && self.mdx_esm(&mut depth)
                 {
                     return;
@@ -1114,8 +1140,8 @@ impl<'a> Parser<'a, '_> {
                 self.set_blank_flags(depth, false);
                 return;
             }
-            if self.options & ENABLE_MDX != 0 {
-                if matches!(c, b'<' | b'{') && self.mdx_flow(&mut depth, c) {
+            if matches!(c, b'<' | b'{') && self.options & ENABLE_MDX != 0 {
+                if self.mdx_flow(&mut depth, c) {
                     return;
                 }
             } else if !indented
@@ -1169,7 +1195,7 @@ impl<'a> Parser<'a, '_> {
                 interrupt = false;
                 continue;
             }
-            if self.indent < self.code_indent
+            if (self.indent < 4 || self.indent < self.code_indent)
                 && let Some((width, marker, start_num)) = self.list_marker(interrupting)
             {
                 self.open_list_item(&mut depth, width, marker, start_num);
@@ -1348,7 +1374,7 @@ impl<'a> Parser<'a, '_> {
             return;
         }
         self.close_leaf();
-        let flagged = self.empty_item_closed;
+        let flagged = self.line_pending & EMPTY_ITEM != 0;
         let outermost_empty_item = self.open.get(depth).is_some_and(|c| {
             matches!(c.kind, Kind::ListItem | Kind::DescriptionDetails) && !c.has_child
         });
@@ -1356,7 +1382,11 @@ impl<'a> Parser<'a, '_> {
             self.close_container();
         }
         // An empty item closed along with an enclosing container leaves nothing for the next line to exit.
-        self.empty_item_closed = flagged || outermost_empty_item;
+        if flagged || outermost_empty_item {
+            self.line_pending |= EMPTY_ITEM;
+        } else {
+            self.line_pending &= !EMPTY_ITEM;
+        }
     }
 
     fn ensure_can_contain(&mut self, depth: &mut usize, kind: Kind) {
@@ -1481,6 +1511,9 @@ impl<'a> Parser<'a, '_> {
         let record = leaf.record as usize;
         match leaf.kind {
             LeafKind::Paragraph => self.finish_paragraph(record),
+            LeafKind::Mdx(_) if self.out.items[record].kind == Kind::Paragraph => {
+                self.finish_paragraph(record);
+            }
             LeafKind::Fenced { ch: b'$', .. } => return self.close_math(record),
             LeafKind::Indented => {
                 let b = &mut self.out.items[record];
@@ -1541,7 +1574,7 @@ impl<'a> Parser<'a, '_> {
     fn close_container(&mut self) {
         let Some(c) = self.open.pop() else { return };
         if matches!(c.kind, Kind::ListItem | Kind::DescriptionDetails) && !c.has_child {
-            self.empty_item_closed = true;
+            self.line_pending |= EMPTY_ITEM;
         }
         let record = c.record as usize;
         let start = self.out.items[record].start;
@@ -1903,14 +1936,18 @@ impl<'a> Parser<'a, '_> {
         let save_offset = self.offset;
         let save_column = self.column;
         let save_partial = self.partial_tab;
-        let max = self.code_indent;
-        while self.column - save_column <= max.saturating_add(1)
-            && is_space_or_tab(self.peek(self.offset))
-        {
+        while self.column - save_column <= 5 && is_space_or_tab(self.peek(self.offset)) {
             self.advance_offset(1, true);
         }
-        let i = self.column - save_column;
-        let padding = if !(1..=max).contains(&i) || self.offset >= self.line_end {
+        let mut i = self.column - save_column;
+        let wide = i > 4 && self.code_indent != CODE_INDENT;
+        if wide {
+            while is_space_or_tab(self.peek(self.offset)) {
+                self.advance_offset(1, true);
+            }
+            i = self.column - save_column;
+        }
+        let padding = if (!wide && !(1..5).contains(&i)) || self.offset >= self.line_end {
             self.offset = save_offset;
             self.column = save_column;
             self.partial_tab = save_partial;
