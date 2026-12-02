@@ -33,16 +33,19 @@ pub fn html(doc: &Document<'_, Mdast>) -> String {
 
 const INLINE_PARENTS: [u8; 3] = [1, 2, 23];
 
-fn is_block(t: u8) -> bool {
-    matches!(t, 0..=9 | 19 | 21..=23 | 25..=27 | 30 | 31 | 35..=37)
-}
-
-fn preorder_types(doc: &Document<'_, Mdast>) -> Vec<u8> {
+fn preorder_types(doc: &Document<'_, Mdast>) -> Vec<(u8, bool)> {
     let mut out = Vec::new();
-    let mut stack = vec![0u32];
-    while let Some(id) = stack.pop() {
-        out.push(doc.get_node(id).node_type);
-        stack.extend(doc.get_children(id).iter().rev());
+    let mut stack = vec![(0u32, false)];
+    while let Some((id, inline)) = stack.pop() {
+        let t = doc.get_node(id).node_type;
+        out.push((t, inline));
+        let child_inline = inline || INLINE_PARENTS.contains(&t);
+        stack.extend(
+            doc.get_children(id)
+                .iter()
+                .rev()
+                .map(|&c| (c, child_inline)),
+        );
     }
     out
 }
@@ -53,8 +56,8 @@ pub fn canonical_blocks(doc: Document<'_, Mdast>, keep_positions: bool) -> Vec<V
     types
         .iter()
         .zip(blobs)
-        .filter(|(t, _)| is_block(**t))
-        .map(|(t, mut blob)| {
+        .filter(|((_, inline), _)| !inline)
+        .map(|((t, _), mut blob)| {
             let data_len = u32::from_le_bytes(blob[0..4].try_into().unwrap()) as usize;
             if INLINE_PARENTS.contains(t) {
                 blob.truncate(4 + data_len + 24);
@@ -87,11 +90,14 @@ pub fn canonical(doc: Document<'_, Mdast>, keep_positions: bool) -> Vec<Vec<u8>>
                 wire.len()
             };
             let mut blob = wire[start..end].to_vec();
+            let data_len = u32::from_le_bytes(blob[0..4].try_into().unwrap()) as usize;
+            let pos = 4 + data_len;
             if !keep_positions {
-                let data_len = u32::from_le_bytes(blob[0..4].try_into().unwrap()) as usize;
-                let pos = 4 + data_len;
                 blob[pos..pos + 24].fill(0);
             }
+            let children =
+                u32::from_le_bytes(blob[pos + 24..pos + 28].try_into().unwrap()) as usize;
+            blob[pos + 28..pos + 28 + children * 4].fill(0);
             blob
         })
         .collect()

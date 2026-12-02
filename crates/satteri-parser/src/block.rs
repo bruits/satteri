@@ -1,5 +1,8 @@
-use crate::Span;
 use crate::defs::{Definition, Definitions, take_definitions};
+use crate::{ENABLE_FOOTNOTES, ENABLE_TABLES, ENABLE_TASKLISTS, Span};
+
+const TAB_STOP: u32 = 4;
+const CODE_INDENT: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -18,6 +21,11 @@ pub(crate) enum Kind {
     TableCell,
     Close,
 }
+
+pub(crate) const SPREAD: u8 = 1;
+pub(crate) const ORDERED: u8 = 2;
+pub(crate) const FENCED: u8 = 1;
+pub(crate) const UNCHECKED: u8 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -57,112 +65,1602 @@ pub(crate) struct Blocks {
     pub items: Vec<Block>,
     pub lines: Vec<Span>,
     pub definitions: Vec<Definition>,
+    pub infos: Vec<Span>,
+    pub aligns: Vec<u8>,
+    /// Virtual spaces from partially consumed tabs, as (line index, count).
+    pub pads: Vec<(u32, u8)>,
 }
 
-pub(crate) fn parse_blocks(source: &str, _options: u32, definitions: &mut Definitions) -> Blocks {
+#[derive(Clone, Copy)]
+struct Open {
+    kind: Kind,
+    record: u32,
+    marker: u8,
+    content_indent: u32,
+    start_line: u32,
+    has_child: bool,
+    last_line_blank: bool,
+    last_child_blank: bool,
+    last_child_inner_blank: bool,
+}
+
+impl Open {
+    fn new(kind: Kind, record: usize, line: u32) -> Self {
+        Self {
+            kind,
+            record: record as u32,
+            marker: 0,
+            content_indent: 0,
+            start_line: line,
+            has_child: false,
+            last_line_blank: false,
+            last_child_blank: false,
+            last_child_inner_blank: false,
+        }
+    }
+
+    fn ends_with_blank(&self) -> bool {
+        self.last_line_blank
+            || (matches!(self.kind, Kind::List | Kind::ListItem) && self.last_child_ends_blank())
+    }
+
+    fn last_child_ends_blank(&self) -> bool {
+        self.last_child_blank || self.last_child_inner_blank
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeafKind {
+    Paragraph,
+    Fenced { ch: u8, len: u32, indent: u32 },
+    Indented,
+    Html(u8),
+    Table,
+}
+
+#[derive(Clone, Copy)]
+struct Leaf {
+    kind: LeafKind,
+    record: u32,
+    last_line_blank: bool,
+}
+
+struct Parser<'a, 'd> {
+    text: &'a str,
+    src: &'a [u8],
+    options: u32,
+    defs: &'d mut Definitions,
+    out: Blocks,
+    line_start: usize,
+    line_end: usize,
+    offset: usize,
+    column: u32,
+    partial_tab: bool,
+    first_nonspace: usize,
+    first_nonspace_column: u32,
+    indent: u32,
+    blank: bool,
+    line_number: u32,
+    open: Vec<Open>,
+    root: Open,
+    leaf: Option<Leaf>,
+    table_cells: Vec<Span>,
+}
+
+pub(crate) fn parse_blocks(source: &str, options: u32, definitions: &mut Definitions) -> Blocks {
+    let mut p = Parser {
+        text: source,
+        src: source.as_bytes(),
+        options,
+        defs: definitions,
+        out: Blocks::default(),
+        line_start: 0,
+        line_end: 0,
+        offset: 0,
+        column: 0,
+        partial_tab: false,
+        first_nonspace: 0,
+        first_nonspace_column: 0,
+        indent: 0,
+        blank: false,
+        line_number: 0,
+        open: Vec::new(),
+        root: Open::new(Kind::Close, 0, 0),
+        leaf: None,
+        table_cells: Vec::new(),
+    };
+    p.out.items.reserve(source.len() / 40 + 4);
+    p.out.lines.reserve(source.len() / 30 + 4);
     let bytes = source.as_bytes();
-    let mut blocks = Blocks::default();
-    let mut paragraph: Option<usize> = None;
+    let has_cr = memchr::memchr(b'\r', bytes).is_some();
+    let mut newlines = NewlineScanner::new(bytes);
     let mut pos = 0;
     while pos < bytes.len() {
-        let line_end =
-            memchr::memchr2(b'\n', b'\r', &bytes[pos..]).map_or(bytes.len(), |i| pos + i);
+        let line_end = if has_cr {
+            memchr::memchr2(b'\n', b'\r', &bytes[pos..]).map_or(bytes.len(), |i| pos + i)
+        } else {
+            newlines.next(pos)
+        };
         let next = match bytes.get(line_end) {
             Some(b'\r') if bytes.get(line_end + 1) == Some(&b'\n') => line_end + 2,
             Some(_) => line_end + 1,
             None => line_end,
         };
-        let mut first = pos;
-        while first < line_end && matches!(bytes[first], b' ' | b'\t') {
-            first += 1;
-        }
-        if first == line_end {
-            close_paragraph(source, &mut blocks, &mut paragraph, definitions);
-        } else if let Some((depth, content)) = atx_heading(bytes, first, line_end) {
-            close_paragraph(source, &mut blocks, &mut paragraph, definitions);
-            let mut heading = Block::new(Kind::Heading, first);
-            heading.end = line_end as u32;
-            heading.tag = depth;
-            heading.first_line = blocks.lines.len() as u32;
-            heading.line_count = 1;
-            blocks.lines.push(content);
-            blocks.items.push(heading);
-        } else {
-            let index = *paragraph.get_or_insert_with(|| {
-                let mut p = Block::new(Kind::Paragraph, first);
-                p.first_line = blocks.lines.len() as u32;
-                blocks.items.push(p);
-                blocks.items.len() - 1
-            });
-            let p = &mut blocks.items[index];
-            p.line_count += 1;
-            p.end = line_end as u32;
-            blocks.lines.push(Span::new(first, line_end));
-        }
+        p.line_number += 1;
+        p.process_line(pos, line_end);
         pos = next;
     }
-    close_paragraph(source, &mut blocks, &mut paragraph, definitions);
-    blocks
+    p.close_leaf();
+    while !p.open.is_empty() {
+        p.close_container();
+    }
+    p.out
 }
 
-fn close_paragraph(
-    source: &str,
-    blocks: &mut Blocks,
-    paragraph: &mut Option<usize>,
-    definitions: &mut Definitions,
-) {
-    let Some(index) = paragraph.take() else {
-        return;
-    };
-    let p = blocks.items[index];
-    let found_from = blocks.definitions.len();
-    let lines = &blocks.lines[p.first_line as usize..(p.first_line + p.line_count) as usize];
-    let consumed = take_definitions(source, lines, definitions, &mut blocks.definitions);
-    if consumed == 0 {
-        return;
-    }
-    blocks.items.truncate(index);
-    for i in found_from..blocks.definitions.len() {
-        let d = &blocks.definitions[i];
-        let mut def = Block::new(Kind::Definition, d.start as usize);
-        def.end = d.end;
-        def.aux = i as u32;
-        blocks.items.push(def);
-    }
-    if consumed < p.line_count as usize {
-        let mut rest = p;
-        rest.first_line += consumed as u32;
-        rest.line_count -= consumed as u32;
-        rest.start = blocks.lines[rest.first_line as usize].start;
-        blocks.items.push(rest);
-    }
+/// Finds `\n` through a 64-byte bitmask, so a short line costs a mask lookup rather than a search setup.
+struct NewlineScanner<'a> {
+    bytes: &'a [u8],
+    base: usize,
+    mask: u64,
 }
 
-fn atx_heading(bytes: &[u8], first: usize, line_end: usize) -> Option<(u8, Span)> {
-    let mut i = first;
-    while i < line_end && bytes[i] == b'#' {
-        i += 1;
-    }
-    let depth = i - first;
-    if depth == 0 || depth > 6 || (i < line_end && !matches!(bytes[i], b' ' | b'\t')) {
-        return None;
-    }
-    while i < line_end && matches!(bytes[i], b' ' | b'\t') {
-        i += 1;
-    }
-    let mut end = line_end;
-    while end > i && matches!(bytes[end - 1], b' ' | b'\t') {
-        end -= 1;
-    }
-    let mut closing = end;
-    while closing > i && bytes[closing - 1] == b'#' {
-        closing -= 1;
-    }
-    if closing == i || matches!(bytes[closing - 1], b' ' | b'\t') {
-        end = closing;
-        while end > i && matches!(bytes[end - 1], b' ' | b'\t') {
-            end -= 1;
+impl<'a> NewlineScanner<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            base: 0,
+            mask: newline_mask(bytes, 0),
         }
     }
-    Some((depth as u8, Span::new(i, end)))
+
+    #[inline]
+    fn next(&mut self, from: usize) -> usize {
+        if from >= self.base + 64 {
+            self.base = from & !63;
+            self.mask = newline_mask(self.bytes, self.base);
+        }
+        let mut m = self.mask & (!0u64 << (from - self.base));
+        loop {
+            if m != 0 {
+                return self.base + m.trailing_zeros() as usize;
+            }
+            self.base += 64;
+            if self.base >= self.bytes.len() {
+                return self.bytes.len();
+            }
+            self.mask = newline_mask(self.bytes, self.base);
+            m = self.mask;
+        }
+    }
+}
+
+fn newline_mask(bytes: &[u8], base: usize) -> u64 {
+    let block = &bytes[base.min(bytes.len())..(base + 64).min(bytes.len())];
+    if let Some(words) = block.first_chunk::<64>() {
+        let mut mask = 0u64;
+        for (k, chunk) in words.chunks_exact(8).enumerate() {
+            let x = u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8])) ^ 0x0a0a_0a0a_0a0a_0a0a;
+            let zero = !(((x & 0x7f7f_7f7f_7f7f_7f7f).wrapping_add(0x7f7f_7f7f_7f7f_7f7f))
+                | x
+                | 0x7f7f_7f7f_7f7f_7f7f);
+            mask |= ((zero >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56) << (k * 8);
+        }
+        mask
+    } else {
+        block
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (i, &b)| mask | (u64::from(b == b'\n') << i))
+    }
+}
+
+#[inline]
+fn is_space_or_tab(b: u8) -> bool {
+    b == b' ' || b == b'\t'
+}
+
+static MAY_START: [bool; 256] = {
+    let mut t = [false; 256];
+    let starts = b">#`~<-_*+=0123456789|:[";
+    let mut i = 0;
+    while i < starts.len() {
+        t[starts[i] as usize] = true;
+        i += 1;
+    }
+    t
+};
+
+impl<'a> Parser<'a, '_> {
+    #[inline]
+    fn peek(&self, at: usize) -> u8 {
+        if at < self.line_end {
+            self.src[at]
+        } else {
+            b'\n'
+        }
+    }
+
+    fn find_first_nonspace(&mut self) {
+        let mut chars_to_tab = TAB_STOP - (self.column % TAB_STOP);
+        if self.first_nonspace <= self.offset {
+            self.first_nonspace = self.offset;
+            self.first_nonspace_column = self.column;
+            loop {
+                match self.peek(self.first_nonspace) {
+                    b' ' => {
+                        self.first_nonspace += 1;
+                        self.first_nonspace_column += 1;
+                        chars_to_tab -= 1;
+                        if chars_to_tab == 0 {
+                            chars_to_tab = TAB_STOP;
+                        }
+                    }
+                    b'\t' => {
+                        self.first_nonspace += 1;
+                        self.first_nonspace_column += chars_to_tab;
+                        chars_to_tab = TAB_STOP;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        self.indent = self.first_nonspace_column - self.column;
+        self.blank = self.first_nonspace >= self.line_end;
+    }
+
+    fn advance_offset(&mut self, mut count: u32, columns: bool) {
+        while count > 0 && self.offset < self.line_end {
+            if self.src[self.offset] == b'\t' {
+                let chars_to_tab = TAB_STOP - (self.column % TAB_STOP);
+                if columns {
+                    self.partial_tab = chars_to_tab > count;
+                    let advance = count.min(chars_to_tab);
+                    self.column += advance;
+                    if !self.partial_tab {
+                        self.offset += 1;
+                    }
+                    count -= advance;
+                } else {
+                    self.partial_tab = false;
+                    self.column += chars_to_tab;
+                    self.offset += 1;
+                    count -= 1;
+                }
+            } else {
+                self.partial_tab = false;
+                self.offset += 1;
+                self.column += 1;
+                count -= 1;
+            }
+        }
+    }
+
+    fn advance_to(&mut self, target: usize) {
+        if target > self.offset {
+            self.advance_offset((target - self.offset) as u32, false);
+        }
+    }
+
+    #[inline]
+    fn root_fast_line(&mut self, start: usize, end: usize) -> bool {
+        let bytes = self.src;
+        let mut i = start;
+        while i < end && bytes[i] == b' ' {
+            i += 1;
+        }
+        let leaf = match self.leaf {
+            None => None,
+            Some(l) if l.kind == LeafKind::Paragraph => Some(l),
+            Some(Leaf {
+                kind: LeafKind::Fenced { ch, indent, .. },
+                record,
+                ..
+            }) => {
+                if (i < end && bytes[i] == b'\t') || (i - start <= 3 && i < end && bytes[i] == ch) {
+                    return false;
+                }
+                let from = start + (i - start).min(indent as usize);
+                self.out.lines.push(Span::new(from, end));
+                self.root.last_line_blank = false;
+                let b = &mut self.out.items[record as usize];
+                b.line_count += 1;
+                b.end = end as u32;
+                return true;
+            }
+            Some(_) => return false,
+        };
+        if i - start >= CODE_INDENT as usize || (i < end && bytes[i] == b'\t') {
+            return false;
+        }
+        if i >= end {
+            if leaf.is_some() {
+                self.close_leaf();
+            }
+            if self.root.has_child {
+                self.root.last_child_blank = true;
+            }
+            self.root.last_line_blank = true;
+            return true;
+        }
+        if MAY_START[bytes[i] as usize] {
+            return false;
+        }
+        self.root.last_line_blank = false;
+        let record = match leaf {
+            Some(mut l) => {
+                l.last_line_blank = false;
+                self.leaf = Some(l);
+                l.record as usize
+            }
+            None => {
+                self.root.has_child = true;
+                self.root.last_child_blank = false;
+                self.root.last_child_inner_blank = false;
+                let mut b = Block::new(Kind::Paragraph, i);
+                b.first_line = self.out.lines.len() as u32;
+                self.out.items.push(b);
+                let record = self.out.items.len() - 1;
+                self.leaf = Some(Leaf {
+                    kind: LeafKind::Paragraph,
+                    record: record as u32,
+                    last_line_blank: false,
+                });
+                record
+            }
+        };
+        self.out.lines.push(Span::new(i, end));
+        let b = &mut self.out.items[record];
+        b.line_count += 1;
+        b.end = end as u32;
+        true
+    }
+
+    fn process_line(&mut self, start: usize, end: usize) {
+        if self.open.is_empty() && self.root_fast_line(start, end) {
+            return;
+        }
+        self.line_start = start;
+        self.line_end = end;
+        self.offset = start;
+        self.column = 0;
+        self.partial_tab = false;
+        self.first_nonspace = start;
+        self.first_nonspace_column = 0;
+        self.blank = false;
+
+        let mut matched = 0;
+        let mut all_matched = true;
+        while matched < self.open.len() {
+            self.find_first_nonspace();
+            let c = self.open[matched];
+            let ok = match c.kind {
+                Kind::Blockquote => {
+                    if self.indent <= 3 && self.peek(self.first_nonspace) == b'>' {
+                        self.advance_to(self.first_nonspace + 1);
+                        if is_space_or_tab(self.peek(self.offset)) {
+                            self.advance_offset(1, true);
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Kind::ListItem => {
+                    if self.indent >= c.content_indent {
+                        self.advance_offset(c.content_indent, true);
+                        true
+                    } else if self.blank && c.has_child {
+                        self.advance_to(self.first_nonspace);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Kind::FootnoteDefinition => {
+                    if self.indent >= CODE_INDENT {
+                        self.advance_offset(CODE_INDENT, true);
+                        true
+                    } else if self.blank {
+                        self.advance_to(self.first_nonspace);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => true,
+            };
+            if !ok {
+                all_matched = false;
+                break;
+            }
+            matched += 1;
+        }
+
+        let mut leaf_matched = false;
+        if all_matched && let Some(leaf) = self.leaf {
+            self.find_first_nonspace();
+            match leaf.kind {
+                LeafKind::Fenced { ch, len, indent } => {
+                    if self.indent <= 3
+                        && self.peek(self.first_nonspace) == ch
+                        && self.closing_fence(ch, len)
+                    {
+                        self.leaf_end(self.line_end);
+                        self.close_leaf();
+                        return;
+                    }
+                    let mut i = indent;
+                    while i > 0 && is_space_or_tab(self.peek(self.offset)) {
+                        self.advance_offset(1, true);
+                        i -= 1;
+                    }
+                    self.add_leaf_line(self.offset);
+                    self.set_blank_flags(self.open.len(), true);
+                    return;
+                }
+                LeafKind::Indented => {
+                    if self.indent >= CODE_INDENT {
+                        self.advance_offset(CODE_INDENT, true);
+                        leaf_matched = true;
+                    } else if self.blank {
+                        self.advance_to(self.first_nonspace);
+                        leaf_matched = true;
+                    }
+                }
+                LeafKind::Html(t) => leaf_matched = !(self.blank && (t == 6 || t == 7)),
+                LeafKind::Paragraph | LeafKind::Table => leaf_matched = !self.blank,
+            }
+            if !leaf_matched {
+                all_matched = false;
+            }
+        }
+
+        let mut depth = matched;
+        let mut leaf_is_container = leaf_matched;
+        let mut opened = false;
+        let maybe_lazy = matches!(
+            self.leaf,
+            Some(Leaf {
+                kind: LeafKind::Paragraph,
+                ..
+            })
+        );
+
+        loop {
+            if leaf_is_container
+                && let Some(leaf) = self.leaf
+                && matches!(
+                    leaf.kind,
+                    LeafKind::Fenced { .. } | LeafKind::Indented | LeafKind::Html(_)
+                )
+            {
+                break;
+            }
+            self.find_first_nonspace();
+            let indented = self.indent >= CODE_INDENT;
+            let c = self.peek(self.first_nonspace);
+            if !indented && !MAY_START[c as usize] {
+                break;
+            }
+            let in_paragraph = leaf_is_container
+                && matches!(
+                    self.leaf,
+                    Some(Leaf {
+                        kind: LeafKind::Paragraph,
+                        ..
+                    })
+                );
+            if !indented && c == b'>' {
+                self.advance_to(self.first_nonspace + 1);
+                if is_space_or_tab(self.peek(self.offset)) {
+                    self.advance_offset(1, true);
+                }
+                let start = self.first_nonspace;
+                self.add_container(&mut depth, Kind::Blockquote, start);
+                leaf_is_container = false;
+                opened = true;
+                continue;
+            }
+            if !indented
+                && c == b'#'
+                && let Some(level) = self.atx_start()
+            {
+                let start = self.first_nonspace;
+                self.add_heading(&mut depth, level, start);
+                self.set_blank_flags(depth, false);
+                return;
+            }
+            if !indented
+                && (c == b'`' || c == b'~')
+                && let Some(len) = self.open_fence(c)
+            {
+                let start = self.first_nonspace;
+                let indent = self.indent;
+                self.add_fenced_code(&mut depth, c, len, indent, start);
+                self.set_blank_flags(depth, false);
+                return;
+            }
+            if !indented
+                && c == b'<'
+                && let Some(kind) = self.html_start(!in_paragraph)
+            {
+                self.add_leaf(
+                    &mut depth,
+                    LeafKind::Html(kind),
+                    Kind::Html,
+                    self.first_nonspace,
+                );
+                leaf_is_container = true;
+                opened = true;
+                break;
+            }
+            if !indented
+                && in_paragraph
+                && (c == b'=' || c == b'-')
+                && let Some(level) = self.setext_level(c)
+            {
+                if self.make_setext(level) {
+                    self.set_blank_flags(depth, false);
+                    return;
+                }
+                leaf_is_container = false;
+            }
+            if !indented && matches!(c, b'*' | b'-' | b'_') && self.thematic_break() {
+                let start = self.first_nonspace;
+                self.close_unmatched(depth);
+                self.close_leaf();
+                self.ensure_can_contain(&mut depth, Kind::ThematicBreak);
+                let mut b = Block::new(Kind::ThematicBreak, start);
+                b.end = self.trimmed_line_end() as u32;
+                self.push_child(depth, b);
+                self.set_blank_flags(depth, false);
+                return;
+            }
+            if self.indent < 4
+                && let Some((width, marker, start_num)) = self.list_marker(in_paragraph)
+            {
+                self.open_list_item(&mut depth, width, marker, start_num);
+                leaf_is_container = false;
+                opened = true;
+                continue;
+            }
+            if indented && !maybe_lazy && !self.blank {
+                self.advance_offset(CODE_INDENT, true);
+                let start = self.offset;
+                self.add_leaf(&mut depth, LeafKind::Indented, Kind::Code, start);
+                let b = self.leaf_block_mut();
+                b.tag = b' ';
+                leaf_is_container = true;
+                opened = true;
+                break;
+            }
+            if !indented
+                && in_paragraph
+                && self.options & ENABLE_TABLES != 0
+                && matches!(c, b'|' | b'-' | b':')
+                && self.try_table()
+            {
+                self.set_blank_flags(depth, false);
+                return;
+            }
+            if !indented
+                && c == b'['
+                && self.options & ENABLE_FOOTNOTES != 0
+                && let Some(after) = self.footnote_definition_start()
+            {
+                let start = self.first_nonspace;
+                let label = Span::new(start + 2, after - 2);
+                self.advance_to(after);
+                self.add_container(&mut depth, Kind::FootnoteDefinition, start);
+                let record = self.open.last().unwrap().record as usize;
+                self.out.items[record].aux = self.out.infos.len() as u32;
+                self.out.infos.push(label);
+                leaf_is_container = false;
+                opened = true;
+                continue;
+            }
+            break;
+        }
+
+        self.find_first_nonspace();
+        let blank = self.blank;
+
+        if !opened
+            && !leaf_is_container
+            && depth == matched
+            && !blank
+            && matches!(
+                self.leaf,
+                Some(Leaf {
+                    kind: LeafKind::Paragraph,
+                    ..
+                })
+            )
+        {
+            self.add_leaf_line(self.first_nonspace);
+            return;
+        }
+
+        if !leaf_is_container {
+            self.close_leaf();
+        }
+        self.close_unmatched(depth);
+
+        if leaf_is_container && let Some(leaf) = self.leaf {
+            self.set_blank_flags(depth, blank);
+            match leaf.kind {
+                LeafKind::Paragraph => self.add_leaf_line(self.first_nonspace),
+                LeafKind::Indented => self.add_leaf_line(self.offset),
+                LeafKind::Fenced { .. } => self.add_leaf_line(self.offset),
+                LeafKind::Html(t) => {
+                    self.add_leaf_line(self.offset);
+                    if self.html_ends(t) {
+                        self.close_leaf();
+                    }
+                }
+                LeafKind::Table => self.add_table_row(),
+            }
+            return;
+        }
+        self.set_blank_flags(depth, blank);
+        if blank {
+            return;
+        }
+        let start = self.first_nonspace;
+        self.add_leaf(&mut depth, LeafKind::Paragraph, Kind::Paragraph, start);
+        if self.options & ENABLE_TASKLISTS != 0 {
+            self.task_marker(depth);
+        }
+        self.add_leaf_line(self.first_nonspace);
+    }
+
+    fn set_blank_flags(&mut self, depth: usize, blank: bool) {
+        let line = self.line_number;
+        if let Some(leaf) = self.leaf.as_mut()
+            && self.open.len() == depth
+        {
+            leaf.last_line_blank = blank && !matches!(leaf.kind, LeafKind::Fenced { .. });
+            for c in self.open.iter_mut() {
+                c.last_line_blank = false;
+            }
+            self.root.last_line_blank = false;
+            return;
+        }
+        let container = if depth == 0 {
+            &mut self.root
+        } else {
+            &mut self.open[depth - 1]
+        };
+        if blank && container.has_child {
+            container.last_child_blank = true;
+        }
+        container.last_line_blank = blank
+            && container.kind != Kind::Blockquote
+            && !(container.kind == Kind::ListItem
+                && !container.has_child
+                && container.start_line == line);
+        if depth > 0 {
+            for c in self.open[..depth - 1].iter_mut() {
+                c.last_line_blank = false;
+            }
+            self.root.last_line_blank = false;
+        }
+    }
+
+    fn container_mut(&mut self, depth: usize) -> &mut Open {
+        if depth == 0 {
+            &mut self.root
+        } else {
+            &mut self.open[depth - 1]
+        }
+    }
+
+    fn close_unmatched(&mut self, depth: usize) {
+        if self.open.len() > depth {
+            self.close_leaf();
+        }
+        while self.open.len() > depth {
+            self.close_container();
+        }
+    }
+
+    fn ensure_can_contain(&mut self, depth: &mut usize, kind: Kind) {
+        loop {
+            let parent = if *depth == 0 {
+                None
+            } else {
+                Some(self.open[*depth - 1].kind)
+            };
+            let ok = match parent {
+                Some(Kind::List) => kind == Kind::ListItem,
+                _ => kind != Kind::ListItem,
+            };
+            if ok {
+                return;
+            }
+            self.close_unmatched(*depth - 1);
+            *depth -= 1;
+        }
+    }
+
+    fn note_child(&mut self, depth: usize) {
+        let parent = self.container_mut(depth);
+        if parent.has_child && parent.last_child_ends_blank() {
+            match parent.kind {
+                Kind::ListItem | Kind::List => {
+                    let record = parent.record as usize;
+                    self.out.items[record].flags |= SPREAD;
+                }
+                _ => {}
+            }
+        }
+        let parent = self.container_mut(depth);
+        parent.has_child = true;
+        parent.last_child_blank = false;
+        parent.last_child_inner_blank = false;
+    }
+
+    fn push_child(&mut self, depth: usize, block: Block) -> usize {
+        self.note_child(depth);
+        self.out.items.push(block);
+        self.out.items.len() - 1
+    }
+
+    fn add_container(&mut self, depth: &mut usize, kind: Kind, start: usize) {
+        self.close_unmatched(*depth);
+        self.close_leaf();
+        self.ensure_can_contain(depth, kind);
+        let record = self.push_child(*depth, Block::new(kind, start));
+        self.open.push(Open::new(kind, record, self.line_number));
+        *depth = self.open.len();
+    }
+
+    fn add_leaf(&mut self, depth: &mut usize, kind: LeafKind, block_kind: Kind, start: usize) {
+        self.close_unmatched(*depth);
+        self.close_leaf();
+        self.ensure_can_contain(depth, block_kind);
+        let mut b = Block::new(block_kind, start);
+        b.first_line = self.out.lines.len() as u32;
+        let record = self.push_child(*depth, b);
+        self.leaf = Some(Leaf {
+            kind,
+            record: record as u32,
+            last_line_blank: false,
+        });
+    }
+
+    fn leaf_block_mut(&mut self) -> &mut Block {
+        let record = self.leaf.as_ref().map_or(0, |l| l.record as usize);
+        &mut self.out.items[record]
+    }
+
+    fn leaf_end(&mut self, end: usize) {
+        self.leaf_block_mut().end = end as u32;
+    }
+
+    fn add_leaf_line(&mut self, from: usize) {
+        if self.partial_tab && from == self.offset {
+            let pad = TAB_STOP - (self.column % TAB_STOP);
+            self.out.pads.push((self.out.lines.len() as u32, pad as u8));
+        }
+        let start = if self.partial_tab && from == self.offset {
+            from + 1
+        } else {
+            from
+        };
+        let start = start.min(self.line_end);
+        self.out.lines.push(Span::new(start, self.line_end));
+        let end = self.line_end as u32;
+        let b = self.leaf_block_mut();
+        b.line_count += 1;
+        b.end = end;
+    }
+
+    fn close_leaf(&mut self) {
+        let Some(leaf) = self.leaf.take() else { return };
+        let depth = self.open.len();
+        let record = leaf.record as usize;
+        match leaf.kind {
+            LeafKind::Paragraph => self.finish_paragraph(record),
+            LeafKind::Indented => {
+                let b = &mut self.out.items[record];
+                while b.line_count > 0 {
+                    let line = self.out.lines[(b.first_line + b.line_count - 1) as usize];
+                    if self.src[line.start as usize..line.end as usize]
+                        .iter()
+                        .all(|&c| is_space_or_tab(c))
+                    {
+                        b.line_count -= 1;
+                    } else {
+                        b.end = line.end;
+                        break;
+                    }
+                }
+            }
+            LeafKind::Table => {
+                self.out.items.push(Block::new(Kind::Close, 0));
+            }
+            _ => {}
+        }
+        let parent = self.container_mut(depth);
+        parent.last_child_blank = leaf.last_line_blank;
+        parent.last_child_inner_blank = false;
+    }
+
+    fn close_container(&mut self) {
+        let Some(c) = self.open.pop() else { return };
+        let record = c.record as usize;
+        let end = self
+            .out
+            .items
+            .last()
+            .map_or(self.out.items[record].start, |b| {
+                b.end.max(self.out.items[record].start)
+            });
+        self.out.items[record].end = end;
+        self.out.items.push(Block::new(Kind::Close, 0));
+        let depth = self.open.len();
+        let ends_blank = c.ends_with_blank();
+        let inner = c.last_child_ends_blank();
+        let parent = self.container_mut(depth);
+        parent.last_child_blank = c.last_line_blank;
+        parent.last_child_inner_blank = matches!(c.kind, Kind::List | Kind::ListItem) && inner;
+        let _ = ends_blank;
+    }
+
+    fn finish_paragraph(&mut self, record: usize) {
+        let p = self.out.items[record];
+        let lines = &self.out.lines[p.first_line as usize..(p.first_line + p.line_count) as usize];
+        let found_from = self.out.definitions.len();
+        let consumed = take_definitions(self.text, lines, self.defs, &mut self.out.definitions);
+        if consumed == 0 {
+            return;
+        }
+        self.out.items.truncate(record);
+        for i in found_from..self.out.definitions.len() {
+            let d = &self.out.definitions[i];
+            let mut def = Block::new(Kind::Definition, d.start as usize);
+            def.end = d.end;
+            def.aux = i as u32;
+            self.out.items.push(def);
+        }
+        if consumed < p.line_count as usize {
+            let mut rest = p;
+            rest.first_line += consumed as u32;
+            rest.line_count -= consumed as u32;
+            rest.start = self.out.lines[rest.first_line as usize].start;
+            self.out.items.push(rest);
+        }
+    }
+
+    fn trimmed_line_end(&self) -> usize {
+        let mut end = self.line_end;
+        while end > self.first_nonspace && is_space_or_tab(self.src[end - 1]) {
+            end -= 1;
+        }
+        end
+    }
+
+    fn atx_start(&self) -> Option<u8> {
+        let mut i = self.first_nonspace;
+        while i < self.line_end && self.src[i] == b'#' {
+            i += 1;
+        }
+        let level = i - self.first_nonspace;
+        if level == 0 || level > 6 || !(i >= self.line_end || is_space_or_tab(self.src[i])) {
+            return None;
+        }
+        Some(level as u8)
+    }
+
+    fn add_heading(&mut self, depth: &mut usize, level: u8, start: usize) {
+        let bytes = self.src;
+        let mut i = start + level as usize;
+        while i < self.line_end && is_space_or_tab(bytes[i]) {
+            i += 1;
+        }
+        let mut end = self.trimmed_line_end().max(i);
+        let mut closing = end;
+        while closing > i && bytes[closing - 1] == b'#' {
+            closing -= 1;
+        }
+        if closing == i || is_space_or_tab(bytes[closing - 1]) {
+            end = closing;
+            while end > i && is_space_or_tab(bytes[end - 1]) {
+                end -= 1;
+            }
+        }
+        self.close_unmatched(*depth);
+        self.close_leaf();
+        self.ensure_can_contain(depth, Kind::Heading);
+        let mut b = Block::new(Kind::Heading, start);
+        b.tag = level;
+        b.end = self.trimmed_line_end() as u32;
+        b.first_line = self.out.lines.len() as u32;
+        if end > i {
+            b.line_count = 1;
+            self.out.lines.push(Span::new(i, end));
+        }
+        self.push_child(*depth, b);
+    }
+
+    fn open_fence(&self, ch: u8) -> Option<u32> {
+        let mut i = self.first_nonspace;
+        while i < self.line_end && self.src[i] == ch {
+            i += 1;
+        }
+        let len = i - self.first_nonspace;
+        if len < 3 {
+            return None;
+        }
+        if ch == b'`' && memchr::memchr(b'`', &self.src[i..self.line_end]).is_some() {
+            return None;
+        }
+        Some(len as u32)
+    }
+
+    fn closing_fence(&self, ch: u8, len: u32) -> bool {
+        let mut i = self.first_nonspace;
+        while i < self.line_end && self.src[i] == ch {
+            i += 1;
+        }
+        if ((i - self.first_nonspace) as u32) < len {
+            return false;
+        }
+        self.src[i..self.line_end]
+            .iter()
+            .all(|&c| is_space_or_tab(c))
+    }
+
+    fn add_fenced_code(&mut self, depth: &mut usize, ch: u8, len: u32, indent: u32, start: usize) {
+        let info_start = {
+            let mut i = start + len as usize;
+            while i < self.line_end && is_space_or_tab(self.src[i]) {
+                i += 1;
+            }
+            i
+        };
+        let info_end = self.trimmed_line_end().max(info_start);
+        self.add_leaf(
+            depth,
+            LeafKind::Fenced { ch, len, indent },
+            Kind::Code,
+            start,
+        );
+        let info = self.out.infos.len() as u32;
+        self.out.infos.push(Span::new(info_start, info_end));
+        let end = self.line_end as u32;
+        let b = self.leaf_block_mut();
+        b.tag = ch;
+        b.flags = FENCED;
+        b.aux = info;
+        b.end = end;
+    }
+
+    fn setext_level(&self, c: u8) -> Option<u8> {
+        let mut i = self.first_nonspace;
+        while i < self.line_end && self.src[i] == c {
+            i += 1;
+        }
+        if !self.src[i..self.line_end]
+            .iter()
+            .all(|&b| is_space_or_tab(b))
+        {
+            return None;
+        }
+        Some(if c == b'=' { 1 } else { 2 })
+    }
+
+    fn make_setext(&mut self, level: u8) -> bool {
+        let Some(leaf) = self.leaf else { return false };
+        let record = leaf.record as usize;
+        let before = self.out.items.len();
+        self.finish_paragraph(record);
+        let still_paragraph = self
+            .out
+            .items
+            .last()
+            .is_some_and(|b| b.kind == Kind::Paragraph)
+            && self.out.items.len() >= before.min(record + 1);
+        if !still_paragraph
+            || self.out.items.len() < before
+                && self.out.items.last().map(|b| b.kind) != Some(Kind::Paragraph)
+        {
+            self.leaf = None;
+            return false;
+        }
+        let last = self.out.items.len() - 1;
+        let end = self.trimmed_line_end() as u32;
+        let b = &mut self.out.items[last];
+        b.kind = Kind::Heading;
+        b.tag = level;
+        b.end = end;
+        self.leaf = None;
+        let depth = self.open.len();
+        let parent = self.container_mut(depth);
+        parent.last_child_blank = false;
+        parent.last_child_inner_blank = false;
+        true
+    }
+
+    fn thematic_break(&self) -> bool {
+        let c = self.src[self.first_nonspace];
+        let mut count = 0;
+        for &b in &self.src[self.first_nonspace..self.line_end] {
+            if b == c {
+                count += 1;
+            } else if !is_space_or_tab(b) {
+                return false;
+            }
+        }
+        count >= 3
+    }
+
+    fn list_marker(&self, interrupts_paragraph: bool) -> Option<(usize, u8, u32)> {
+        let start = self.first_nonspace;
+        let mut pos = start;
+        let c = self.peek(pos);
+        let (marker, num) = if matches!(c, b'*' | b'-' | b'+') {
+            pos += 1;
+            (c, 0)
+        } else if c.is_ascii_digit() {
+            let mut num: u32 = 0;
+            let mut digits = 0;
+            while digits < 9 && self.peek(pos).is_ascii_digit() {
+                num = num * 10 + (self.peek(pos) - b'0') as u32;
+                pos += 1;
+                digits += 1;
+            }
+            if interrupts_paragraph && num != 1 {
+                return None;
+            }
+            let d = self.peek(pos);
+            if d != b'.' && d != b')' {
+                return None;
+            }
+            pos += 1;
+            (d, num)
+        } else {
+            return None;
+        };
+        let next = self.peek(pos);
+        if !(is_space_or_tab(next) || next == b'\n') {
+            return None;
+        }
+        if interrupts_paragraph {
+            let mut i = pos;
+            while is_space_or_tab(self.peek(i)) {
+                i += 1;
+            }
+            if i >= self.line_end {
+                return None;
+            }
+        }
+        Some((pos - start, marker, num))
+    }
+
+    fn open_list_item(&mut self, depth: &mut usize, width: usize, marker: u8, start_num: u32) {
+        let marker_offset = self.indent;
+        let item_start = self.first_nonspace;
+        self.advance_to(self.first_nonspace + width);
+        let save_offset = self.offset;
+        let save_column = self.column;
+        let save_partial = self.partial_tab;
+        while self.column - save_column <= 5 && is_space_or_tab(self.peek(self.offset)) {
+            self.advance_offset(1, true);
+        }
+        let i = self.column - save_column;
+        let padding = if i >= 5 || i < 1 || self.offset >= self.line_end {
+            self.offset = save_offset;
+            self.column = save_column;
+            self.partial_tab = save_partial;
+            if i > 0 {
+                self.advance_offset(1, true);
+            }
+            width as u32 + 1
+        } else {
+            width as u32 + i
+        };
+        let ordered = !matches!(marker, b'*' | b'-' | b'+');
+        let continues = *depth > 0 && {
+            let c = self.open[*depth - 1];
+            c.kind == Kind::List && c.marker == marker
+        };
+        if !continues {
+            self.add_container(depth, Kind::List, item_start);
+            let list = self.open.last_mut().unwrap();
+            list.marker = marker;
+            let record = list.record as usize;
+            let b = &mut self.out.items[record];
+            b.aux = start_num;
+            if ordered {
+                b.flags |= ORDERED;
+            }
+        }
+        self.add_container(depth, Kind::ListItem, item_start);
+        let item = self.open.last_mut().unwrap();
+        item.content_indent = marker_offset + padding;
+        let record = item.record as usize;
+        self.out.items[record].tag = UNCHECKED;
+    }
+
+    fn task_marker(&mut self, depth: usize) {
+        if depth == 0 {
+            return;
+        }
+        let item = self.open[depth - 1];
+        if item.kind != Kind::ListItem
+            || item.start_line != self.line_number
+            || self.out.items.len() != item.record as usize + 2
+        {
+            return;
+        }
+        let s = self.first_nonspace;
+        if s + 3 >= self.line_end || self.src[s] != b'[' || self.src[s + 2] != b']' {
+            return;
+        }
+        let checked = match self.src[s + 1] {
+            b' ' => 0,
+            b'x' | b'X' => 1,
+            _ => return,
+        };
+        if !is_space_or_tab(self.src[s + 3]) {
+            return;
+        }
+        if self.src[s + 4..self.line_end]
+            .iter()
+            .all(|&b| is_space_or_tab(b))
+        {
+            return;
+        }
+        self.out.items[item.record as usize].tag = checked;
+        self.first_nonspace = s + 4;
+        let start = s as u32 + 4;
+        self.leaf_block_mut().start = start;
+    }
+
+    fn footnote_definition_start(&self) -> Option<usize> {
+        let s = self.first_nonspace;
+        if self.peek(s + 1) != b'^' {
+            return None;
+        }
+        let mut i = s + 2;
+        while i < self.line_end && self.src[i] != b']' {
+            if self.src[i] == b'[' || (self.src[i] == b'\\' && i + 1 < self.line_end) && false {
+                return None;
+            }
+            i += 1;
+        }
+        if i >= self.line_end || i == s + 2 || self.peek(i + 1) != b':' {
+            return None;
+        }
+        if self.src[s + 2..i].iter().all(|b| b.is_ascii_whitespace()) {
+            return None;
+        }
+        let mut after = i + 2;
+        while after < self.line_end && is_space_or_tab(self.src[after]) {
+            after += 1;
+        }
+        Some(after.min(i + 2).max(i + 2))
+    }
+
+    fn html_start(&self, allow_type7: bool) -> Option<u8> {
+        let rest = &self.src[self.first_nonspace..self.line_end];
+        html_block_start(rest, allow_type7)
+    }
+
+    fn html_ends(&self, t: u8) -> bool {
+        let line = &self.src[self.line_start..self.line_end];
+        match t {
+            1 => {
+                contains_ci(line, b"</script>")
+                    || contains_ci(line, b"</pre>")
+                    || contains_ci(line, b"</style>")
+                    || contains_ci(line, b"</textarea>")
+            }
+            2 => memchr::memmem::find(line, b"-->").is_some(),
+            3 => memchr::memmem::find(line, b"?>").is_some(),
+            4 => memchr::memchr(b'>', line).is_some(),
+            5 => memchr::memmem::find(line, b"]]>").is_some(),
+            _ => false,
+        }
+    }
+
+    fn try_table(&mut self) -> bool {
+        let Some(leaf) = self.leaf else { return false };
+        let record = leaf.record as usize;
+        let p = self.out.items[record];
+        if p.line_count == 0 {
+            return false;
+        }
+        let Some(aligns) = parse_delimiter_row(&self.src[self.first_nonspace..self.line_end])
+        else {
+            return false;
+        };
+        let header_line = self.out.lines[(p.first_line + p.line_count - 1) as usize];
+        self.table_cells.clear();
+        split_row(
+            self.src,
+            header_line.start as usize,
+            header_line.end as usize,
+            &mut self.table_cells,
+        );
+        if self.table_cells.len() != aligns.len() {
+            return false;
+        }
+        let header_cells = std::mem::take(&mut self.table_cells);
+        if p.line_count > 1 {
+            let b = &mut self.out.items[record];
+            b.line_count -= 1;
+            b.end = self.out.lines[(b.first_line + b.line_count - 1) as usize].end;
+            self.close_leaf();
+        } else {
+            self.out.items.truncate(record);
+            self.out.lines.truncate(p.first_line as usize);
+            self.leaf = None;
+        }
+        let depth = self.open.len();
+        let mut table = Block::new(Kind::Table, header_line.start as usize);
+        table.aux = self.out.aligns.len() as u32;
+        table.line_count = aligns.len() as u32;
+        table.end = self.line_end as u32;
+        self.out.aligns.extend_from_slice(&aligns);
+        let record = self.push_child(depth, table);
+        self.leaf = Some(Leaf {
+            kind: LeafKind::Table,
+            record: record as u32,
+            last_line_blank: false,
+        });
+        self.push_row(
+            header_line.start as usize,
+            header_line.end as usize,
+            &header_cells,
+        );
+        self.table_cells = header_cells;
+        true
+    }
+
+    fn add_table_row(&mut self) {
+        let start = self.first_nonspace;
+        let end = self.line_end;
+        let mut cells = std::mem::take(&mut self.table_cells);
+        cells.clear();
+        split_row(self.src, start, end, &mut cells);
+        let columns = self.leaf_block_mut().line_count as usize;
+        cells.truncate(columns);
+        self.push_row(start, end, &cells);
+        self.table_cells = cells;
+        self.leaf_end(end);
+    }
+
+    fn push_row(&mut self, start: usize, end: usize, cells: &[Span]) {
+        let mut row = Block::new(Kind::TableRow, start);
+        row.end = end as u32;
+        self.out.items.push(row);
+        for cell in cells {
+            let mut b = Block::new(Kind::TableCell, cell.start as usize);
+            b.end = cell.end;
+            b.first_line = self.out.lines.len() as u32;
+            if cell.end > cell.start {
+                b.line_count = 1;
+                self.out.lines.push(*cell);
+            }
+            self.out.items.push(b);
+        }
+        self.out.items.push(Block::new(Kind::Close, 0));
+    }
+}
+
+fn contains_ci(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn parse_delimiter_row(row: &[u8]) -> Option<Vec<u8>> {
+    let mut aligns = Vec::new();
+    let mut i = 0;
+    let n = {
+        let mut n = row.len();
+        while n > 0 && is_space_or_tab(row[n - 1]) {
+            n -= 1;
+        }
+        n
+    };
+    let row = &row[..n];
+    let mut leading_pipe = false;
+    if row.first() == Some(&b'|') {
+        leading_pipe = true;
+        i = 1;
+    }
+    let mut saw_pipe = leading_pipe;
+    loop {
+        while i < row.len() && is_space_or_tab(row[i]) {
+            i += 1;
+        }
+        if i >= row.len() {
+            break;
+        }
+        let left = row[i] == b':';
+        if left {
+            i += 1;
+        }
+        let dashes = i;
+        while i < row.len() && row[i] == b'-' {
+            i += 1;
+        }
+        if i == dashes {
+            return None;
+        }
+        let right = i < row.len() && row[i] == b':';
+        if right {
+            i += 1;
+        }
+        while i < row.len() && is_space_or_tab(row[i]) {
+            i += 1;
+        }
+        aligns.push(match (left, right) {
+            (true, true) => 3,
+            (true, false) => 1,
+            (false, true) => 2,
+            (false, false) => 0,
+        });
+        if i >= row.len() {
+            break;
+        }
+        if row[i] != b'|' {
+            return None;
+        }
+        saw_pipe = true;
+        i += 1;
+    }
+    if aligns.is_empty() || (!saw_pipe && aligns.len() == 1 && !leading_pipe) {
+        return None;
+    }
+    Some(aligns)
+}
+
+fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Span>) {
+    let mut i = start;
+    let mut end = end;
+    while end > i && is_space_or_tab(src[end - 1]) {
+        end -= 1;
+    }
+    if i < end && src[i] == b'|' {
+        i += 1;
+    }
+    let mut cell_start = i;
+    let mut in_code = 0usize;
+    while i < end {
+        match src[i] {
+            b'\\' if i + 1 < end => {
+                i += 2;
+                continue;
+            }
+            b'`' => {
+                let run = src[i..end].iter().take_while(|&&b| b == b'`').count();
+                if in_code == 0 {
+                    in_code = run;
+                } else if in_code == run {
+                    in_code = 0;
+                }
+                i += run;
+                continue;
+            }
+            b'|' if in_code == 0 || true => {
+                push_cell(src, cell_start, i, out);
+                cell_start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if cell_start < end || (cell_start == end && end > start && src[end - 1] != b'|') {
+        push_cell(src, cell_start, end, out);
+    }
+}
+
+fn push_cell(src: &[u8], mut start: usize, mut end: usize, out: &mut Vec<Span>) {
+    while start < end && is_space_or_tab(src[start]) {
+        start += 1;
+    }
+    while end > start && is_space_or_tab(src[end - 1]) {
+        end -= 1;
+    }
+    out.push(Span::new(start, end));
+}
+
+const BLOCK_TAGS: &[&[u8]] = &[
+    b"address",
+    b"article",
+    b"aside",
+    b"base",
+    b"basefont",
+    b"blockquote",
+    b"body",
+    b"caption",
+    b"center",
+    b"col",
+    b"colgroup",
+    b"dd",
+    b"details",
+    b"dialog",
+    b"dir",
+    b"div",
+    b"dl",
+    b"dt",
+    b"fieldset",
+    b"figcaption",
+    b"figure",
+    b"footer",
+    b"form",
+    b"frame",
+    b"frameset",
+    b"h1",
+    b"h2",
+    b"h3",
+    b"h4",
+    b"h5",
+    b"h6",
+    b"head",
+    b"header",
+    b"hr",
+    b"html",
+    b"iframe",
+    b"legend",
+    b"li",
+    b"link",
+    b"main",
+    b"menu",
+    b"menuitem",
+    b"nav",
+    b"noframes",
+    b"ol",
+    b"optgroup",
+    b"option",
+    b"p",
+    b"param",
+    b"search",
+    b"section",
+    b"summary",
+    b"table",
+    b"tbody",
+    b"td",
+    b"tfoot",
+    b"th",
+    b"thead",
+    b"title",
+    b"tr",
+    b"track",
+    b"ul",
+];
+
+fn html_block_start(s: &[u8], allow_type7: bool) -> Option<u8> {
+    if s.len() < 2 || s[0] != b'<' {
+        return None;
+    }
+    let lower_starts =
+        |prefix: &[u8]| s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix);
+    for tag in [&b"<script"[..], b"<pre", b"<style", b"<textarea"] {
+        if lower_starts(tag) {
+            let next = s.get(tag.len()).copied();
+            if matches!(next, None | Some(b' ' | b'\t' | b'>')) {
+                return Some(1);
+            }
+        }
+    }
+    if s.starts_with(b"<!--") {
+        return Some(2);
+    }
+    if s.starts_with(b"<?") {
+        return Some(3);
+    }
+    if s.len() >= 3 && s[1] == b'!' && s[2].is_ascii_alphabetic() {
+        return Some(4);
+    }
+    if s.starts_with(b"<![CDATA[") {
+        return Some(5);
+    }
+    let (closing, name_start) = if s[1] == b'/' { (true, 2) } else { (false, 1) };
+    let mut i = name_start;
+    while i < s.len() && s[i].is_ascii_alphanumeric() {
+        i += 1;
+    }
+    let name = &s[name_start..i];
+    if !name.is_empty() && BLOCK_TAGS.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+        let next = s.get(i).copied();
+        if matches!(next, None | Some(b' ' | b'\t' | b'>'))
+            || (next == Some(b'/') && s.get(i + 1) == Some(&b'>'))
+        {
+            return Some(6);
+        }
+    }
+    let _ = closing;
+    if allow_type7 && is_complete_tag_line(s) {
+        return Some(7);
+    }
+    None
+}
+
+fn is_complete_tag_line(s: &[u8]) -> bool {
+    let Some(end) = scan_tag(s) else { return false };
+    s[end..].iter().all(|&b| is_space_or_tab(b))
+}
+
+fn scan_tag(s: &[u8]) -> Option<usize> {
+    if s.first() != Some(&b'<') {
+        return None;
+    }
+    let mut i = 1;
+    if s.get(1) == Some(&b'/') {
+        i = 2;
+        let name_start = i;
+        if !s.get(i).is_some_and(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        while i < s.len() && (s[i].is_ascii_alphanumeric() || s[i] == b'-') {
+            i += 1;
+        }
+        if i == name_start {
+            return None;
+        }
+        while i < s.len() && s[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        return (s.get(i) == Some(&b'>')).then_some(i + 1);
+    }
+    if !s.get(i).is_some_and(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    while i < s.len() && (s[i].is_ascii_alphanumeric() || s[i] == b'-') {
+        i += 1;
+    }
+    loop {
+        let ws_start = i;
+        while i < s.len() && s[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        match s.get(i) {
+            Some(b'>') => return Some(i + 1),
+            Some(b'/') => return (s.get(i + 1) == Some(&b'>')).then_some(i + 2),
+            Some(c) if (c.is_ascii_alphabetic() || *c == b'_' || *c == b':') && i > ws_start => {
+                while i < s.len()
+                    && (s[i].is_ascii_alphanumeric() || matches!(s[i], b'_' | b'.' | b':' | b'-'))
+                {
+                    i += 1;
+                }
+                let before_eq = i;
+                while i < s.len() && s[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if s.get(i) == Some(&b'=') {
+                    i += 1;
+                    while i < s.len() && s[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    match s.get(i) {
+                        Some(&q @ (b'"' | b'\'')) => {
+                            let close = memchr::memchr(q, &s[i + 1..])?;
+                            i += close + 2;
+                        }
+                        Some(_) => {
+                            let st = i;
+                            while i < s.len()
+                                && !s[i].is_ascii_whitespace()
+                                && !matches!(s[i], b'"' | b'\'' | b'=' | b'<' | b'>' | b'`')
+                            {
+                                i += 1;
+                            }
+                            if i == st {
+                                return None;
+                            }
+                        }
+                        None => return None,
+                    }
+                } else {
+                    i = before_eq;
+                }
+            }
+            _ => return None,
+        }
+    }
 }

@@ -149,6 +149,17 @@ fn run_suite(
                     if html_same { "same" } else { "differs" }
                 );
                 println!("{}", src.escape_debug());
+                match old_canon.iter().zip(&new_canon).position(|(a, b)| a != b) {
+                    Some(i) => println!(
+                        "node #{i}: old {:?}\n         new {:?}",
+                        old_canon[i], new_canon[i]
+                    ),
+                    None => println!(
+                        "node counts: old {} new {}",
+                        old_canon.len(),
+                        new_canon.len()
+                    ),
+                }
                 println!("--- old\n{old_tree}--- new\n{new_tree}");
             }
         }

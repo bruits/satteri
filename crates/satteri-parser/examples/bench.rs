@@ -47,16 +47,27 @@ fn median_ns(parse: ParseFn, src: &str, options: u32, html: bool) -> f64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = if args.iter().any(|a| a == "--cm") { common::COMMONMARK } else { common::GFM };
+    let options = if args.iter().any(|a| a == "--cm") {
+        common::COMMONMARK
+    } else {
+        common::GFM
+    };
     let html = args.iter().any(|a| a == "--html");
     let rest: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     if rest.first().map(|s| s.as_str()) == Some("loop") {
-        let parse: ParseFn = if rest[1] == "old" { common::old_parse_reusing } else { new_parse };
+        let parse: ParseFn = if rest[1] == "old" {
+            common::old_parse_reusing
+        } else {
+            new_parse
+        };
         let src = std::fs::read_to_string(rest[2]).unwrap();
         run(parse, &src, options, html, rest[3].parse().unwrap());
         return;
     }
-    println!("{:<40} {:>10} {:>10} {:>7}", "file", "old us", "new us", "old/new");
+    println!(
+        "{:<40} {:>10} {:>10} {:>7}",
+        "file", "old us", "new us", "old/new"
+    );
     for path in rest {
         let src = std::fs::read_to_string(path).unwrap();
         let old = median_ns(common::old_parse_reusing, &src, options, html) / 1e3;
