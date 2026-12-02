@@ -9,6 +9,11 @@ impl Inlines {
     pub(crate) fn set_attributes(&mut self, options: u32) {
         self.inline_attributes =
             options & (ENABLE_ATTRIBUTES | crate::ENABLE_MDX) == ENABLE_ATTRIBUTES;
+        self.simd_min = if options & crate::ENABLE_MDX != 0 {
+            usize::MAX
+        } else {
+            16
+        };
         self.keep_final_break = false;
         self.kept.clear();
         self.deferred = None;

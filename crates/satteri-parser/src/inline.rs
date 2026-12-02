@@ -274,6 +274,7 @@ pub(crate) struct Inlines {
     #[cfg(feature = "mdx")]
     pub(crate) mdx: crate::mdx::Mdx,
     mdx_pending: Vec<(u32, &'static str)>,
+    simd_min: usize,
 }
 
 struct Ctx<'t> {
@@ -452,7 +453,7 @@ impl Inlines {
         let tildes = gfm || strikethrough;
         let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
         let mut base = start;
-        let mut mask = candidates64(bytes, start, options & ENABLE_MDX != 0);
+        let mut mask = candidates64(bytes, start, self.simd_min);
         let mut pos = start;
         loop {
             if pos >= base + 64 {
@@ -460,7 +461,7 @@ impl Inlines {
                     break;
                 }
                 base = pos;
-                mask = candidates64(bytes, pos, options & ENABLE_MDX != 0);
+                mask = candidates64(bytes, pos, self.simd_min);
             }
             let pending = mask & (u64::MAX << (pos - base));
             if pending == 0 {
@@ -468,7 +469,7 @@ impl Inlines {
                 if base >= n {
                     break;
                 }
-                mask = candidates64(bytes, base, options & ENABLE_MDX != 0);
+                mask = candidates64(bytes, base, self.simd_min);
                 pos = base;
                 continue;
             }
@@ -2250,6 +2251,7 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
     }
 }
 
+const SIMD_MIN: usize = 16;
 static CANDIDATES: [bool; 256] = candidate_table(false);
 static MDX_CANDIDATES: [bool; 256] = candidate_table(true);
 
@@ -2265,17 +2267,17 @@ const fn candidate_table(mdx: bool) -> [bool; 256] {
     table
 }
 
+/// MDX text takes the scalar path, whose table adds `{`, so plain Markdown keeps the vector set as is.
 #[inline(always)]
-fn candidates64(bytes: &[u8], start: usize, mdx: bool) -> u64 {
-    if bytes.len() >= 16 && crate::simd::enabled() {
-        let mask = crate::simd::candidates64(bytes, start);
-        return if mdx {
-            mask | crate::simd::braces64(bytes, start)
-        } else {
-            mask
-        };
+fn candidates64(bytes: &[u8], start: usize, simd_min: usize) -> u64 {
+    if bytes.len() >= simd_min && crate::simd::enabled() {
+        return crate::simd::candidates64(bytes, start);
     }
-    let table = if mdx { &MDX_CANDIDATES } else { &CANDIDATES };
+    let table = if simd_min == SIMD_MIN {
+        &CANDIDATES
+    } else {
+        &MDX_CANDIDATES
+    };
     let mut mask = 0u64;
     for (i, &b) in bytes[start..].iter().take(64).enumerate() {
         if table[b as usize] {
