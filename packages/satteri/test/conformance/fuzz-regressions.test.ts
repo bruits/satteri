@@ -1623,15 +1623,15 @@ describe("GFM autolink fires during inline tokenization, not as post-pass", () =
 });
 
 describe("email autolink after a backslash escape", () => {
-  test.fails("escaped backslash before a non-alphanumeric local part", () => {
+  test("escaped backslash before a non-alphanumeric local part", () => {
     assertMdastConformance("\\\\+@.a\n");
   });
 
-  test.fails("escaped `+` still starts an email in satteri", () => {
+  test("escaped `+` does not start an email", () => {
     assertMdastConformance("\\+_@.a\n");
   });
 
-  test.fails("escaped backslash after a soft break before an email", () => {
+  test("escaped backslash after a soft break before an email", () => {
     assertMdastConformance("text\n\\\\+@.9a);\n");
   });
 });
@@ -1643,7 +1643,7 @@ describe("Markdown structural divergences", () => {
     );
   });
 
-  test.fails("link label with backslash-newline hard break", () => {
+  test("link label with backslash-newline hard break", () => {
     assertMdastConformance("[\\\n](3*foo)\n");
   });
 
@@ -1651,15 +1651,15 @@ describe("Markdown structural divergences", () => {
     assertMdastConformance("`[)4p$[g`https://foo.bar.`baz>`\n");
   });
 
-  test.fails("4-tick fence in listitem, then root setext", () => {
+  test("4-tick fence in listitem, then root setext", () => {
     assertMdastConformance("* !!f~````\naaa\n```\n``````\n    Foo\n    ---\n\n    Foo\n---");
   });
 
-  test.fails("multi-line refdef label inside listitem resolves outer reference", () => {
+  test("multi-line refdef label inside listitem resolves outer reference", () => {
     assertMdastConformance("* [Foo\n  bar]: /url\n\n[Baz][Foo bar]\n");
   });
 
-  test.fails("link label with hard break (variant)", () => {
+  test("link label with hard break (variant)", () => {
     assertMdastConformance("\nd[37r\\\n]()\n");
   });
 });
@@ -1672,7 +1672,7 @@ describe("MDX structural divergences", () => {
     );
   });
 
-  test.fails("empty bullet then indent-stepped ordered items stay siblings", async () => {
+  test("empty bullet then indent-stepped ordered items stay siblings", async () => {
     const { satteriMdxMdast, referenceMdxMdast } = await import("./fuzz/shared.js");
     expect(satteriMdxMdast("-\n\n  2. b\n\n    3. c\n")).toEqual(
       referenceMdxMdast("-\n\n  2. b\n\n    3. c\n"),
