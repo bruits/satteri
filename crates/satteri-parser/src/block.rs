@@ -1237,9 +1237,16 @@ impl<'a> Parser<'a, '_> {
         if self.open.len() > depth {
             self.close_leaf();
         }
+        let flagged = self.empty_item_closed;
+        let outermost_empty_item = self
+            .open
+            .get(depth)
+            .is_some_and(|c| c.kind == Kind::ListItem && !c.has_child);
         while self.open.len() > depth {
             self.close_container();
         }
+        // An empty item closed along with an enclosing container leaves nothing for the next line to exit.
+        self.empty_item_closed = flagged || outermost_empty_item;
     }
 
     fn ensure_can_contain(&mut self, depth: &mut usize, kind: Kind) {
@@ -1489,7 +1496,7 @@ impl<'a> Parser<'a, '_> {
         let keep_eol = if after_blanks {
             !in_quote
         } else if self.at_eof {
-            true
+            !in_quote
         } else {
             let rest = &self.src
                 [skip_spaces(self.src, self.after_prefixes as u32) as usize..self.line_end];

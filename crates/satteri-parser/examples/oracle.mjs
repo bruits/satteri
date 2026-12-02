@@ -10,6 +10,7 @@ const remarkParse = await load("remark-parse");
 const remarkGfm = await load("remark-gfm");
 const remarkMath = await load("remark-math");
 const remarkFrontmatter = await load("remark-frontmatter");
+const remarkDirective = await load("remark-directive");
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -35,6 +36,7 @@ function processor(options) {
   if (options & (1 << 7)) matters.push("yaml");
   if (options & (1 << 8)) matters.push("toml");
   if (matters.length) p = p.use(remarkFrontmatter, matters);
+  if (options & (1 << 16)) p = p.use(remarkDirective);
   return p;
 }
 
@@ -80,6 +82,15 @@ function fields(node) {
     case "footnoteReference":
     case "footnoteDefinition":
       return { identifier: node.identifier, label: node.label };
+    case "containerDirective":
+    case "leafDirective":
+    case "textDirective":
+      return {
+        name: node.name,
+        attributes: Object.entries(node.attributes ?? {})
+          .map(([k, v]) => [k, v ?? ""])
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      };
     default:
       return {};
   }

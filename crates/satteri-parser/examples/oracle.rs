@@ -55,6 +55,14 @@ fn walk(doc: &Document<'_, Mdast>, id: u32, depth: usize, out: &mut Vec<Value>) 
         "footnoteReference" | "footnoteDefinition" => {
             json!({ "identifier": s(0), "label": s(8) })
         }
+        "containerDirective" | "leafDirective" | "textDirective" => {
+            let count = u32::from_le_bytes([data[8], data[9], data[10], data[11]]) as usize;
+            let mut attributes: Vec<(String, String)> = (0..count)
+                .map(|i| (s(16 + i * 16), s(24 + i * 16)))
+                .collect();
+            attributes.sort();
+            json!({ "name": s(0), "attributes": attributes })
+        }
         _ => json!({}),
     };
     out.push(json!([
