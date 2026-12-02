@@ -130,7 +130,6 @@ pub(crate) fn emit<'a>(
             Kind::Definition => {
                 emit_definition(&mut b, definitions, &blocks.definitions[block.aux as usize]);
             }
-            _ => {}
         }
     }
     b.close_node();
