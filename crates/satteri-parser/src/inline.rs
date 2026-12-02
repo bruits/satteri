@@ -535,7 +535,7 @@ impl Inlines {
             return pos + run;
         }
         let mut i = pos + run;
-        while let Some(off) = memchr::memchr(b'`', &bytes[i..]) {
+        while let Some(off) = scan::find1(&bytes[i..], b'`') {
             let q = i + off;
             let len = scan::scan_while(&bytes[q..], |c| c == b'`');
             if len == run {
@@ -1272,7 +1272,8 @@ impl Inlines {
                     acc.raw(text, text_from, m.pos);
                     acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
                     text_from = m.end;
-                    if let Some((child, from, end)) = self.emit_construct(ctx, b, &m) {
+                    let autolinks = gfm && link_depth == 0;
+                    if let Some((child, from, end)) = self.emit_construct(ctx, b, &m, autolinks) {
                         let link = m.kind == K::Link;
                         frames.push((m.next, text_from, content_end, link));
                         link_depth += u32::from(link);
@@ -1295,6 +1296,7 @@ impl Inlines {
         ctx: &Ctx<'_>,
         b: &mut DocumentBuilder<'a, Mdast>,
         m: &Mark,
+        autolinks: bool,
     ) -> Option<(u32, u32, u32)> {
         let text = ctx.text;
         let pos = ctx.position(&self.segs, m.pos, m.end);
@@ -1368,8 +1370,14 @@ impl Inlines {
                     K::Strong => MdastNodeType::Strong,
                     _ => MdastNodeType::Delete,
                 };
+                let (from, to) = (m.pos + m.count, m.end - m.count);
+                if !autolinks && self.inert(m.child) {
+                    let id = b.add_leaf_with_position(ty as u8, pos, &[]);
+                    self.only_text_child(ctx, b, id, from, to);
+                    return None;
+                }
                 b.open_node_with_position(ty as u8, pos, &[]);
-                Some((m.child, m.pos + m.count, m.end - m.count))
+                Some((m.child, from, to))
             }
             K::FootnoteRef => {
                 let info = self.links[m.data as usize];
@@ -1429,35 +1437,73 @@ impl Inlines {
                     }
                     return None;
                 }
-                match info.reference {
+                let leaf = self.inert(m.child);
+                let id = match info.reference {
                     Some(kind) => {
                         let identifier = self.val_ref(ctx, b, info.identifier);
                         let label = self.val_ref(ctx, b, info.label);
-                        b.open_node_with_position(
-                            MdastNodeType::LinkReference as u8,
-                            pos,
-                            &ReferenceData {
-                                identifier,
-                                label,
-                                reference_kind: kind,
-                                _pad: [0; 3],
-                            }
-                            .to_bytes(),
-                        );
+                        let data = ReferenceData {
+                            identifier,
+                            label,
+                            reference_kind: kind,
+                            _pad: [0; 3],
+                        }
+                        .to_bytes();
+                        if leaf {
+                            b.add_leaf_with_position(MdastNodeType::LinkReference as u8, pos, &data)
+                        } else {
+                            b.open_node_with_position(MdastNodeType::LinkReference as u8, pos, &data)
+                        }
                     }
                     None => {
                         let url = self.val_ref(ctx, b, info.url);
                         let title = self.val_ref(ctx, b, info.title);
-                        b.open_node_with_position(
-                            MdastNodeType::Link as u8,
-                            pos,
-                            &LinkData { url, title }.to_bytes(),
-                        );
+                        let data = LinkData { url, title }.to_bytes();
+                        if leaf {
+                            b.add_leaf_with_position(MdastNodeType::Link as u8, pos, &data)
+                        } else {
+                            b.open_node_with_position(MdastNodeType::Link as u8, pos, &data)
+                        }
                     }
+                };
+                if leaf {
+                    self.only_text_child(ctx, b, id, content_start, info.content_end);
+                    return None;
                 }
                 Some((m.child, content_start, info.content_end))
             }
             _ => None,
+        }
+    }
+
+    /// Whether a child chain leaves its content as one untouched source range.
+    fn inert(&self, mut cur: u32) -> bool {
+        while cur != NONE {
+            let m = &self.marks[cur as usize];
+            if !matches!(m.kind, K::Text | K::Delim | K::Bracket) {
+                return false;
+            }
+            cur = m.next;
+        }
+        true
+    }
+
+    fn only_text_child<'a>(
+        &self,
+        ctx: &Ctx<'_>,
+        b: &mut DocumentBuilder<'a, Mdast>,
+        parent: u32,
+        from: u32,
+        to: u32,
+    ) {
+        if from < to {
+            let value = ctx.str_ref(&self.segs, b, from, to);
+            b.add_only_child_with_position(
+                parent,
+                MdastNodeType::Text as u8,
+                ctx.position(&self.segs, from, to),
+                &value.as_bytes(),
+            );
         }
     }
 
@@ -1627,6 +1673,7 @@ impl TextAcc {
         }
     }
 
+    #[inline]
     fn flush<'a>(
         &mut self,
         ctx: &Ctx<'_>,
@@ -1638,6 +1685,28 @@ impl TextAcc {
             return;
         }
         self.active = false;
+        if autolinks && self.flush_autolinks(ctx, segs, b) {
+            return;
+        }
+        if self.clean && !ctx.segmented {
+            let start = ctx.base + self.start;
+            let end = ctx.base + self.end;
+            b.add_leaf_with_position(
+                MdastNodeType::Text as u8,
+                NodePosition {
+                    start_offset: start,
+                    end_offset: end,
+                    ..NodePosition::default()
+                },
+                &StringRef::new(start, end - start).as_bytes(),
+            );
+            return;
+        }
+        self.flush_slow(ctx, segs, b);
+    }
+
+    #[inline(never)]
+    fn flush_slow<'a>(&mut self, ctx: &Ctx<'_>, segs: &[Seg], b: &mut DocumentBuilder<'a, Mdast>) {
         let len = if self.clean {
             self.end - self.start
         } else {
@@ -1646,46 +1715,56 @@ impl TextAcc {
         if len == 0 {
             return;
         }
-        if autolinks && self.find_autolinks(ctx.text) {
-            let items = std::mem::take(&mut self.items);
-            for &(a, e, prefix) in &items {
-                let pos = ctx.position(segs, self.map(a, false), self.map(e, true));
-                let value = self.value_ref(ctx, segs, b, a, e);
-                if prefix == TEXT_ITEM {
-                    b.add_leaf_with_position(MdastNodeType::Text as u8, pos, &value.as_bytes());
-                    continue;
-                }
-                let url = if prefix == URL_PREFIX {
-                    value
-                } else {
-                    let prefix_ref = b.alloc_string(prefix);
-                    let raw = if self.clean {
-                        &ctx.text[(self.start + a) as usize..(self.start + e) as usize]
-                    } else {
-                        &self.buf[a as usize..e as usize]
-                    };
-                    b.arena_mut().append_string(prefix_ref, raw)
-                };
-                let link = b.add_leaf_with_position(
-                    MdastNodeType::Link as u8,
-                    pos,
-                    &LinkData {
-                        url,
-                        title: StringRef::empty(),
-                    }
-                    .to_bytes(),
-                );
-                b.add_only_child_with_position(link, MdastNodeType::Text as u8, pos, &value.as_bytes());
-            }
-            self.items = items;
-            return;
-        }
         let value = self.value_ref(ctx, segs, b, 0, len);
         b.add_leaf_with_position(
             MdastNodeType::Text as u8,
             ctx.position(segs, self.map(0, false), self.map(len, true)),
             &value.as_bytes(),
         );
+    }
+
+    #[inline(never)]
+    fn flush_autolinks<'a>(
+        &mut self,
+        ctx: &Ctx<'_>,
+        segs: &[Seg],
+        b: &mut DocumentBuilder<'a, Mdast>,
+    ) -> bool {
+        if !self.find_autolinks(ctx.text) {
+            return false;
+        }
+        let items = std::mem::take(&mut self.items);
+        for &(a, e, prefix) in &items {
+            let pos = ctx.position(segs, self.map(a, false), self.map(e, true));
+            let value = self.value_ref(ctx, segs, b, a, e);
+            if prefix == TEXT_ITEM {
+                b.add_leaf_with_position(MdastNodeType::Text as u8, pos, &value.as_bytes());
+                continue;
+            }
+            let url = if prefix == URL_PREFIX {
+                value
+            } else {
+                let prefix_ref = b.alloc_string(prefix);
+                let raw = if self.clean {
+                    &ctx.text[(self.start + a) as usize..(self.start + e) as usize]
+                } else {
+                    &self.buf[a as usize..e as usize]
+                };
+                b.arena_mut().append_string(prefix_ref, raw)
+            };
+            let link = b.add_leaf_with_position(
+                MdastNodeType::Link as u8,
+                pos,
+                &LinkData {
+                    url,
+                    title: StringRef::empty(),
+                }
+                .to_bytes(),
+            );
+            b.add_only_child_with_position(link, MdastNodeType::Text as u8, pos, &value.as_bytes());
+        }
+        self.items = items;
+        true
     }
 
     /// Splits the pending text with the find-and-replace stage; false when nothing matched.

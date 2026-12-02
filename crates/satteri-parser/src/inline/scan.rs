@@ -5,6 +5,25 @@ pub(crate) use super::punct::{is_ascii_punctuation, is_punctuation};
 
 pub(crate) const LINK_MAX_NESTED_PARENS: usize = 32;
 
+/// memchr's dispatch costs more than a short scalar scan, and inline inputs are mostly short.
+#[inline]
+pub(crate) fn find1(bytes: &[u8], a: u8) -> Option<usize> {
+    if bytes.len() < 32 {
+        bytes.iter().position(|&b| b == a)
+    } else {
+        memchr::memchr(a, bytes)
+    }
+}
+
+#[inline]
+pub(crate) fn find2(bytes: &[u8], a: u8, b: u8) -> Option<usize> {
+    if bytes.len() < 32 {
+        bytes.iter().position(|&c| c == a || c == b)
+    } else {
+        memchr::memchr2(a, b, bytes)
+    }
+}
+
 pub(crate) fn is_space_or_tab(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
@@ -98,7 +117,7 @@ pub(crate) fn scan_entity(bytes: &[u8]) -> Option<(usize, Decoded)> {
 
 pub(crate) fn unescape(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
-    let Some(first) = memchr::memchr2(b'\\', b'&', bytes) else {
+    let Some(first) = find2(bytes, b'\\', b'&') else {
         return Cow::Borrowed(input);
     };
     let mut result = String::new();
@@ -122,7 +141,7 @@ pub(crate) fn unescape(input: &str) -> Cow<'_, str> {
             },
             _ => i += 1,
         }
-        match memchr::memchr2(b'\\', b'&', &bytes[i.min(bytes.len())..]) {
+        match find2(&bytes[i.min(bytes.len())..], b'\\', b'&') {
             Some(rel) => i += rel,
             None => break,
         }
