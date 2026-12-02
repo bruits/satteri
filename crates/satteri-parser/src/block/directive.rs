@@ -25,10 +25,14 @@ impl Parser<'_, '_> {
                 .open
                 .iter()
                 .any(|c| c.kind == Kind::ContainerDirective && run >= c.content_indent);
-        if self.indent < 4 && (interrupts(&self.src[s..self.line_end]) || closes_from_lazy_line) {
+        if self.indent < self.code_indent
+            && (interrupts(&self.src[s..self.line_end]) || closes_from_lazy_line)
+        {
             return true;
         }
-        paragraph && self.indent < 4 && self.fence_closes(self.open.len(), run).is_some()
+        paragraph
+            && self.indent < self.code_indent
+            && self.fence_closes(self.open.len(), run).is_some()
     }
 
     pub(super) fn directive_line(
@@ -123,7 +127,10 @@ impl Parser<'_, '_> {
     pub(super) fn close_directive_fence(&mut self, depth: usize) -> bool {
         let mut at = self.offset;
         let mut column = self.column;
-        while at < self.line_end && column - self.column < 3 && is_space_or_tab(self.src[at]) {
+        while at < self.line_end
+            && column - self.column < self.code_indent - 1
+            && is_space_or_tab(self.src[at])
+        {
             column += if self.src[at] == b'\t' {
                 4 - column % 4
             } else {

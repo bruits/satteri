@@ -70,6 +70,7 @@ function byteOffsets(src) {
   return map;
 }
 
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const nullIfEmpty = (v) => (v === undefined || v === null || v === "" ? null : v);
 
 function fields(node) {
@@ -114,7 +115,7 @@ function fields(node) {
                   ? [1, a.name, a.value]
                   : [2, a.name, a.value.value],
           )
-          .sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : JSON.stringify(x) > JSON.stringify(y) ? 1 : 0)),
+          .sort((x, y) => x[0] - y[0] || compare(x[1], y[1]) || compare(x[2], y[2])),
       };
     case "mdxFlowExpression":
     case "mdxTextExpression":

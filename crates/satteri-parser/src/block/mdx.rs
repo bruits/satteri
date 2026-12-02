@@ -11,6 +11,8 @@ pub(crate) const FLOW: u8 = b'<';
 
 const UNCLOSED_EXPRESSION: &str =
     "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
+const LAZY_TAG: &str = "Unexpected lazy line in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
+const LAZY_EXPRESSION: &str = "Unexpected lazy line in expression in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
 
 #[inline(never)]
 pub(crate) fn esm_start(line: &[u8]) -> bool {
@@ -104,14 +106,24 @@ impl Parser<'_, '_> {
         } else {
             scan_mdx_expression_block(rest, check)
         };
+        // A paragraph's lazy line keeps every container open, so the construct's next lines are lazy too.
+        let lazy_context = at < self.open.len()
+            && matches!(
+                self.leaf,
+                Some(Leaf {
+                    kind: LeafKind::Paragraph,
+                    ..
+                })
+            );
+        let all = if lazy_context { self.open.len() } else { at };
+        let check_all = |rest: &[u8]| self.mdx_prefix(all, self.src.len() - rest.len());
         let Some(len) = len else {
             let mut error = None;
             let mut hold = 0;
             if c == b'{' {
                 // A flow expression cannot continue on a lazy line, which micromark rejects outright.
-                let lazy = check.is_some_and(|check| {
-                    scan_mdx_inline_expression_in_container(rest, check, false).is_none()
-                });
+                let lazy = all > 0
+                    && scan_mdx_inline_expression_in_container(rest, &check_all, false).is_none();
                 if lazy || scan_mdx_inline_expression(rest).is_none() {
                     error = Some(UNCLOSED_EXPRESSION);
                 }
@@ -127,10 +139,32 @@ impl Parser<'_, '_> {
                     && start + tag > self.line_end
                 {
                     hold = start + tag;
+                    if lazy_context && let Some(line) = self.mdx_lazy_line(all, start + tag) {
+                        self.out.mdx_errors.push((line, LAZY_TAG.to_string()));
+                    }
+                } else if all > 0 {
+                    let lazy = std::cell::Cell::new(None);
+                    let lenient = |rest: &[u8]| {
+                        let line = self.src.len() - rest.len();
+                        Some(self.mdx_prefix(all, line).unwrap_or_else(|| {
+                            lazy.set(lazy.get().or(Some(line)));
+                            0
+                        }))
+                    };
+                    if scan_mdx_jsx_tag_end_in(rest, Some(&lenient)).is_some()
+                        && let Some(line) = lazy.get()
+                    {
+                        error = Some(LAZY_TAG);
+                        hold = line;
+                    }
                 }
             }
             if let Some(message) = error {
-                self.out.mdx_errors.push((start, message.to_string()));
+                let at = if message == LAZY_TAG { hold } else { start };
+                self.out.mdx_errors.push((at, message.to_string()));
+                if message == LAZY_TAG {
+                    hold = 0;
+                }
             }
             if hold > 0 {
                 self.mdx_hold = hold;
@@ -138,8 +172,24 @@ impl Parser<'_, '_> {
             }
             return false;
         };
+        if lazy_context && let Some(line) = self.mdx_lazy_line(all, start + len) {
+            let message = if c == b'<' { LAZY_TAG } else { LAZY_EXPRESSION };
+            self.out.mdx_errors.push((line, message.to_string()));
+        }
         self.mdx_leaf(depth, FLOW, start, start + len);
         true
+    }
+
+    /// The first line after this one and before `end` that does not continue the first `depth` containers.
+    fn mdx_lazy_line(&self, depth: usize, end: usize) -> Option<usize> {
+        let mut line = next_line(self.src, self.line_end);
+        while line < end {
+            if self.mdx_prefix(depth, line).is_none() {
+                return Some(line);
+            }
+            line = next_line(self.src, line);
+        }
+        None
     }
 
     fn mdx_leaf(&mut self, depth: &mut usize, tag: u8, start: usize, end: usize) {
