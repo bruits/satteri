@@ -214,7 +214,217 @@ pub(crate) fn parse_blocks(source: &str, options: u32, definitions: &mut Definit
     while !p.open.is_empty() {
         p.close_container();
     }
+    extend_quoted_container_ends(bytes, &mut p.out.items);
     p.out
+}
+
+#[derive(Clone, Copy)]
+struct QuirkFrame {
+    record: usize,
+    kind: Kind,
+    blockquotes_above: u32,
+    list_item_above: bool,
+}
+
+/// Remark ends a list inside blockquotes, and a last nested blockquote, after trailing
+/// marker-only lines its ancestors still claim.
+fn extend_quoted_container_ends(src: &[u8], items: &mut [Block]) {
+    let mut stack: Vec<QuirkFrame> = Vec::new();
+    let mut marker_lines = MarkerLineCache::default();
+    for idx in 0..items.len() {
+        let kind = items[idx].kind;
+        if matches!(
+            kind,
+            Kind::Blockquote
+                | Kind::List
+                | Kind::ListItem
+                | Kind::FootnoteDefinition
+                | Kind::Table
+                | Kind::TableRow
+        ) {
+            let (blockquotes_above, list_item_above) = stack.last().map_or((0, false), |f| {
+                (
+                    f.blockquotes_above + u32::from(f.kind == Kind::Blockquote),
+                    f.list_item_above || f.kind == Kind::ListItem,
+                )
+            });
+            stack.push(QuirkFrame {
+                record: idx,
+                kind,
+                blockquotes_above,
+                list_item_above,
+            });
+            continue;
+        }
+        if kind != Kind::Close {
+            continue;
+        }
+        let Some(frame) = stack.pop() else { continue };
+        let next = items
+            .get(idx + 1)
+            .filter(|b| b.kind != Kind::Close)
+            .map(|b| b.start as usize);
+        let end = items[frame.record].end as usize;
+        let extended = match frame.kind {
+            Kind::List if frame.blockquotes_above > 0 && !frame.list_item_above => extend_list_end(
+                src,
+                end,
+                next.unwrap_or(src.len()),
+                frame.blockquotes_above as usize,
+            ),
+            Kind::Blockquote if frame.blockquotes_above > 0 && next.is_none() => {
+                extend_blockquote_end(
+                    src,
+                    end,
+                    frame.blockquotes_above as usize,
+                    &mut marker_lines,
+                )
+            }
+            _ => None,
+        };
+        if let Some(new_end) = extended {
+            items[frame.record].end = new_end as u32;
+        }
+        if next.is_none()
+            && let Some(parent) = stack.last()
+        {
+            let child_end = items[frame.record].end;
+            let parent_end = &mut items[parent.record].end;
+            *parent_end = (*parent_end).max(child_end);
+        }
+    }
+}
+
+fn skip_line_ending(src: &[u8], mut pos: usize) -> usize {
+    if src.get(pos) == Some(&b'\r') {
+        pos += 1;
+        if src.get(pos) == Some(&b'\n') {
+            pos += 1;
+        }
+    } else if src.get(pos) == Some(&b'\n') {
+        pos += 1;
+    }
+    pos
+}
+
+fn extend_list_end(src: &[u8], end: usize, next_start: usize, markers: usize) -> Option<usize> {
+    if next_start <= end {
+        return None;
+    }
+    let mut pos = end;
+    let mut new_end = end;
+    let mut saw_blank = false;
+    while pos < next_start {
+        pos = skip_line_ending(src, pos);
+        if pos >= next_start {
+            break;
+        }
+        let mut cols = 0;
+        let mut ws = pos;
+        while ws < src.len() && is_space_or_tab(src[ws]) && cols < 4 {
+            cols += if src[ws] == b'\t' { 4 - (cols % 4) } else { 1 };
+            ws += 1;
+        }
+        if cols >= 4 {
+            break;
+        }
+        let mut found = 0;
+        let mut scan = pos;
+        while found < markers && scan < src.len() {
+            while scan < src.len() && is_space_or_tab(src[scan]) {
+                scan += 1;
+            }
+            if src.get(scan) != Some(&b'>') {
+                break;
+            }
+            scan += 1;
+            found += 1;
+        }
+        if found < markers {
+            break;
+        }
+        let mut p = scan;
+        while p < src.len() && is_space_or_tab(src[p]) {
+            p += 1;
+        }
+        if src.get(p).is_none_or(|&b| b == b'\n' || b == b'\r') {
+            new_end = p;
+            saw_blank = true;
+            pos = p;
+        } else {
+            if !saw_blank && src[p] == b'>' {
+                new_end = scan;
+            }
+            break;
+        }
+    }
+    (new_end > end).then_some(new_end)
+}
+
+fn extend_blockquote_end(
+    src: &[u8],
+    end: usize,
+    markers: usize,
+    cache: &mut MarkerLineCache,
+) -> Option<usize> {
+    let mut pos = end;
+    let mut new_end = None;
+    while pos < src.len() {
+        pos = skip_line_ending(src, pos);
+        if pos >= src.len() {
+            break;
+        }
+        let line = cache.measure(src, pos);
+        let blank_after = src.get(line.rest).is_none_or(|&b| b == b'\n' || b == b'\r');
+        if line.markers != markers || !blank_after {
+            break;
+        }
+        new_end = Some(line.after_markers);
+        pos = line.rest;
+    }
+    new_end
+}
+
+/// Nested blockquotes that end together all test the same next line, so it is measured once.
+#[derive(Default)]
+struct MarkerLineCache {
+    last: Option<(usize, MarkerLine)>,
+}
+
+#[derive(Clone, Copy)]
+struct MarkerLine {
+    markers: usize,
+    after_markers: usize,
+    rest: usize,
+}
+
+impl MarkerLineCache {
+    fn measure(&mut self, src: &[u8], start: usize) -> MarkerLine {
+        if let Some((cached, line)) = self.last
+            && cached == start
+        {
+            return line;
+        }
+        let mut line = MarkerLine {
+            markers: 0,
+            after_markers: start,
+            rest: start,
+        };
+        loop {
+            let mut p = line.after_markers;
+            while p < src.len() && is_space_or_tab(src[p]) {
+                p += 1;
+            }
+            line.rest = p;
+            if src.get(p) != Some(&b'>') {
+                break;
+            }
+            line.markers += 1;
+            line.after_markers = p + 1;
+        }
+        self.last = Some((start, line));
+        line
+    }
 }
 
 /// Finds `\n` through a 64-byte bitmask, so a short line costs a mask lookup rather than a search setup.
