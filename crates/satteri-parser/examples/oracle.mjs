@@ -1,4 +1,4 @@
-// Usage: node oracle.mjs cases.jsonl trees.jsonl [--show N] [--class NAME]
+// Usage: node oracle.mjs cases.jsonl trees.jsonl [--show N] [--class NAME] [--strict]
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ const flag = (name, fallback) => {
 };
 const show = Number(flag("--show", 3));
 const only = flag("--class", null);
+const strict = args.includes("--strict");
 const cases = readFileSync(args[0], "utf8").trim().split("\n").map(JSON.parse);
 const trees = readFileSync(args[1], "utf8").trim().split("\n").map(JSON.parse);
 
@@ -103,15 +104,16 @@ function firstDiff(a, b) {
   return -1;
 }
 
-const classes = { same: [], new_ok: [], old_ok: [], neither: [], panic: [] };
+const classes = { same: [], both_wrong: [], new_ok: [], old_ok: [], neither: [], panic: [] };
 cases.forEach((c, i) => {
   const { old, new: neu } = trees[i];
   if (neu === null) return classes.panic.push({ c });
   const o = JSON.stringify(old);
   const n = JSON.stringify(neu);
-  if (o === n) return classes.same.push({ c });
+  if (o === n && !strict) return classes.same.push({ c });
   const remark = flatten(processor(c.options ?? DEFAULT_OPTIONS).parse(c.md), byteOffsets(c.md));
   const r = JSON.stringify(remark);
+  if (o === n) return classes[n === r ? "same" : "both_wrong"].push({ c, old, neu, remark });
   const cls = n === r ? "new_ok" : o === r ? "old_ok" : "neither";
   classes[cls].push({ c, old, neu, remark });
 });

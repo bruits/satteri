@@ -34,6 +34,8 @@ pub(crate) const FENCED: u8 = 1;
 pub(crate) const UNCHECKED: u8 = 2;
 pub(crate) const KEEPS_FINAL_EOL: u8 = 2;
 pub(crate) const KEEP_FIRST_INDENT: u8 = 4;
+/// The paragraph follows a task marker, so its text cannot start with a definition.
+const AFTER_TASK_MARKER: u8 = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -1309,6 +1311,7 @@ impl<'a> Parser<'a, '_> {
             b.first_line += 1;
             b.line_count -= 1;
             b.start = skip_spaces(self.src, second.start);
+            b.flags |= AFTER_TASK_MARKER;
             self.out.items[item as usize].tag = checked;
         }
     }
@@ -1371,7 +1374,11 @@ impl<'a> Parser<'a, '_> {
                 } else if b.line_count > 0 {
                     let last = b.first_line + b.line_count - 1;
                     let line = self.out.lines[last as usize];
-                    let padded = self.out.pads.binary_search_by_key(&last, |&(l, _)| l).is_ok();
+                    let padded = self
+                        .out
+                        .pads
+                        .binary_search_by_key(&last, |&(l, _)| l)
+                        .is_ok();
                     if line.start == line.end && !padded {
                         b.line_count -= 1;
                     }
@@ -1415,6 +1422,9 @@ impl<'a> Parser<'a, '_> {
 
     fn finish_paragraph(&mut self, record: usize) {
         let p = self.out.items[record];
+        if p.flags & AFTER_TASK_MARKER != 0 {
+            return;
+        }
         let lines = &self.out.lines[p.first_line as usize..(p.first_line + p.line_count) as usize];
         let found_from = self.out.definitions.len();
         let consumed = take_definitions(self.text, lines, self.defs, &mut self.out.definitions);
@@ -1779,7 +1789,7 @@ impl<'a> Parser<'a, '_> {
         let start = s as u32 + 4;
         let b = self.leaf_block_mut();
         b.start = start;
-        b.flags |= KEEP_FIRST_INDENT;
+        b.flags |= KEEP_FIRST_INDENT | AFTER_TASK_MARKER;
     }
 
     fn footnote_definition_start(&self) -> Option<usize> {
