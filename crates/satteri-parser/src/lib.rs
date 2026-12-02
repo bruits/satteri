@@ -152,8 +152,22 @@ fn fill_line_columns(source: &str, document: &mut Document<'_, Mdast>) {
     let index = LineIndex::from_source(source);
     let mut starts = index.cursor();
     let mut ends = index.cursor();
+    // Serializers read UTF-16 offsets from this cache instead of searching per node.
+    let cache_utf16 = !(source.is_ascii() && document.string_pool().is_ascii());
+    let mut utf16_offsets = std::mem::take(&mut document.utf16_offsets);
+    utf16_offsets.clear();
+    if cache_utf16 {
+        utf16_offsets.reserve(document.nodes.len());
+    }
     for node in &mut document.nodes {
         (node.start_line, node.start_column) = starts.offset_to_line_col(node.start_offset);
         (node.end_line, node.end_column) = ends.offset_to_line_col(node.end_offset);
+        if cache_utf16 {
+            utf16_offsets.push((
+                index.utf16_offset_at(node.start_line, node.start_column),
+                index.utf16_offset_at(node.end_line, node.end_column),
+            ));
+        }
     }
+    document.utf16_offsets = utf16_offsets;
 }
