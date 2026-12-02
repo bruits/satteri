@@ -7,6 +7,7 @@ description = "Single-pass Markdown parser writing Sätteri's MDAST arena direct
 publish = false
 
 [dependencies]
+fearless_simd = { workspace = true }
 memchr = { workspace = true, features = ["std"] }
 rustc-hash = { workspace = true }
 satteri-arena = { workspace = true }

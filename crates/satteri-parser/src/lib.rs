@@ -1,9 +1,11 @@
 //! Single-pass Markdown parser that writes Sätteri's MDAST arena directly.
+#![forbid(unsafe_code)]
 
 mod block;
 mod defs;
 mod emit;
 mod inline;
+mod simd;
 
 use std::cell::RefCell;
 

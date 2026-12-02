@@ -2019,9 +2019,8 @@ static CANDIDATES: [bool; 256] = {
 
 #[inline(always)]
 fn candidates64(bytes: &[u8], start: usize) -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    if bytes.len() >= 16 {
-        return sse2::candidates64(bytes, start);
+    if bytes.len() >= 16 && crate::simd::enabled() {
+        return crate::simd::candidates64(bytes, start);
     }
     let mut mask = 0u64;
     for (i, &b) in bytes[start..].iter().take(64).enumerate() {
@@ -2030,58 +2029,6 @@ fn candidates64(bytes: &[u8], start: usize) -> u64 {
         }
     }
     mask
-}
-
-#[cfg(target_arch = "x86_64")]
-mod sse2 {
-    use std::arch::x86_64::{
-        __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_max_epu8, _mm_movemask_epi8, _mm_or_si128,
-        _mm_set1_epi8, _mm_sub_epi8,
-    };
-
-    #[inline(always)]
-    fn chunk_mask(chunk: __m128i) -> u64 {
-        // SAFETY: SSE2 is part of the x86_64 baseline.
-        unsafe {
-            let eq = |b: u8| _mm_cmpeq_epi8(chunk, _mm_set1_epi8(b as i8));
-            let shifted = _mm_sub_epi8(chunk, _mm_set1_epi8(0x5B));
-            let range = _mm_cmpeq_epi8(_mm_max_epu8(shifted, _mm_set1_epi8(5)), _mm_set1_epi8(5));
-            let a = _mm_or_si128(
-                _mm_or_si128(eq(b'!'), eq(b'&')),
-                _mm_or_si128(eq(b'*'), eq(b'.')),
-            );
-            let c = _mm_or_si128(
-                _mm_or_si128(eq(b':'), eq(b'<')),
-                _mm_or_si128(eq(b'@'), eq(b'~')),
-            );
-            let d = _mm_or_si128(eq(b'\n'), eq(b'\r'));
-            let all = _mm_or_si128(_mm_or_si128(a, c), _mm_or_si128(d, range));
-            _mm_movemask_epi8(all) as u32 as u64
-        }
-    }
-
-    /// `bytes` must be at least 16 long; the tail chunk is read as the last 16 bytes.
-    #[inline(always)]
-    pub(super) fn candidates64(bytes: &[u8], start: usize) -> u64 {
-        let mut mask = 0u64;
-        for k in 0..4 {
-            let off = start + 16 * k;
-            if off + 16 <= bytes.len() {
-                // SAFETY: `off + 16 <= bytes.len()`.
-                let chunk = unsafe { _mm_loadu_si128(bytes.as_ptr().add(off).cast()) };
-                mask |= chunk_mask(chunk) << (16 * k);
-            } else {
-                if off < bytes.len() {
-                    let last = bytes.len() - 16;
-                    // SAFETY: callers guarantee `bytes.len() >= 16`.
-                    let chunk = unsafe { _mm_loadu_si128(bytes.as_ptr().add(last).cast()) };
-                    mask |= (chunk_mask(chunk) >> (off - last)) << (16 * k);
-                }
-                break;
-            }
-        }
-        mask
-    }
 }
 
 /// micromark drops up to three columns of indent from each continuation line of inline HTML.

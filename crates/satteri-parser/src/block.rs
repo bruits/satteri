@@ -518,42 +518,14 @@ impl<'a> NewlineScanner<'a> {
 
 fn newline_mask(bytes: &[u8], base: usize) -> u64 {
     let block = &bytes[base.min(bytes.len())..(base + 64).min(bytes.len())];
-    if let Some(words) = block.first_chunk::<64>() {
-        #[cfg(target_arch = "x86_64")]
-        return newline_mask_sse2(words);
-        #[cfg(not(target_arch = "x86_64"))]
-        let mut mask = 0u64;
-        #[cfg(not(target_arch = "x86_64"))]
-        for (k, chunk) in words.chunks_exact(8).enumerate() {
-            let x = u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8])) ^ 0x0a0a_0a0a_0a0a_0a0a;
-            let zero = !(((x & 0x7f7f_7f7f_7f7f_7f7f).wrapping_add(0x7f7f_7f7f_7f7f_7f7f))
-                | x
-                | 0x7f7f_7f7f_7f7f_7f7f);
-            mask |= ((zero >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56) << (k * 8);
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        return mask;
-    } else {
-        block
+    match block.first_chunk::<64>() {
+        Some(words) if crate::simd::enabled() => crate::simd::newlines64(words),
+        Some(words) => newline_mask_swar(words),
+        None => block
             .iter()
             .enumerate()
-            .fold(0, |mask, (i, &b)| mask | (u64::from(b == b'\n') << i))
+            .fold(0, |mask, (i, &b)| mask | (u64::from(b == b'\n') << i)),
     }
-}
-
-#[cfg(target_arch = "x86_64")]
-fn newline_mask_sse2(words: &[u8; 64]) -> u64 {
-    use std::arch::x86_64::{_mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_set1_epi8};
-    let mut mask = 0u64;
-    for (k, chunk) in words.chunks_exact(16).enumerate() {
-        // SAFETY: SSE2 is part of the x86_64 baseline and `chunk` holds exactly 16 readable bytes.
-        let bits = unsafe {
-            let v = _mm_loadu_si128(chunk.as_ptr().cast());
-            _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'\n' as i8)))
-        };
-        mask |= u64::from(bits as u16) << (k * 16);
-    }
-    mask
 }
 
 fn line_bounds(src: &[u8], start: usize) -> (usize, usize) {
@@ -630,6 +602,18 @@ fn skip_spaces(src: &[u8], mut at: u32) -> u32 {
         at += 1;
     }
     at
+}
+
+fn newline_mask_swar(words: &[u8; 64]) -> u64 {
+    let mut mask = 0u64;
+    for (k, chunk) in words.chunks_exact(8).enumerate() {
+        let x = u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8])) ^ 0x0a0a_0a0a_0a0a_0a0a;
+        let zero = !(((x & 0x7f7f_7f7f_7f7f_7f7f).wrapping_add(0x7f7f_7f7f_7f7f_7f7f))
+            | x
+            | 0x7f7f_7f7f_7f7f_7f7f);
+        mask |= ((zero >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56) << (k * 8);
+    }
+    mask
 }
 
 #[inline]
