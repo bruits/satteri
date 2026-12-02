@@ -47,11 +47,15 @@ fn median_ns(parse: ParseFn, src: &str, options: u32, html: bool) -> f64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = if args.iter().any(|a| a == "--cm") {
+    let base = if args.iter().any(|a| a == "--cm") {
         common::COMMONMARK
     } else {
         common::GFM
     };
+    let options = args
+        .iter()
+        .filter_map(|a| a.strip_prefix("--opts="))
+        .fold(base, |o, n| o | n.parse::<u32>().unwrap());
     let html = args.iter().any(|a| a == "--html");
     let rest: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     if rest.first().map(|s| s.as_str()) == Some("loop") {
