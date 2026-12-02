@@ -214,7 +214,10 @@ impl Inlines {
         while end > last.start as usize && is_space_or_tab(bytes[end - 1]) {
             end -= 1;
         }
-        let start = skip_indent(bytes, lines[0].start as usize).min(lines[0].end as usize);
+        let mut start = lines[0].start as usize;
+        if bytes.get(start).is_some_and(|&b| is_space_or_tab(b)) {
+            start = skip_indent(bytes, start).min(lines[0].end as usize);
+        }
         if start >= end && lines.len() == 1 {
             return;
         }
@@ -421,14 +424,26 @@ impl Inlines {
                     }
                 }
                 b']' => self.close_bracket(text, pos, options, definitions),
-                b'.' => self.www(bytes, pos).unwrap_or_else(|| {
-                    self.fnr |= pos >= 3 && bytes[pos - 3..pos].iter().all(|&b| b | 0x20 == b'w');
-                    pos + 1
-                }),
-                b':' => self.protocol(bytes, pos).unwrap_or_else(|| {
-                    self.fnr |= bytes.get(pos + 1..pos + 3) == Some(b"//");
-                    pos + 1
-                }),
+                b'.' => {
+                    if pos >= 3 && bytes[pos - 3..pos].iter().all(|&b| b | 0x20 == b'w') {
+                        self.www(bytes, pos).unwrap_or_else(|| {
+                            self.fnr = true;
+                            pos + 1
+                        })
+                    } else {
+                        pos + 1
+                    }
+                }
+                b':' => {
+                    if bytes.get(pos + 1..pos + 3) == Some(b"//") {
+                        self.protocol(bytes, pos).unwrap_or_else(|| {
+                            self.fnr = true;
+                            pos + 1
+                        })
+                    } else {
+                        pos + 1
+                    }
+                }
                 b'@' => self.email(bytes, pos).unwrap_or_else(|| {
                     self.fnr = true;
                     pos + 1
@@ -477,12 +492,10 @@ impl Inlines {
         Some(end)
     }
 
+    #[inline(never)]
     fn www(&mut self, bytes: &[u8], dot: usize) -> Option<usize> {
-        let s = dot.checked_sub(3)?;
-        if s < self.floor as usize
-            || !bytes[s..dot].iter().all(|&b| b | 0x20 == b'w')
-            || !self.brackets.is_empty()
-        {
+        let s = dot - 3;
+        if s < self.floor as usize || !self.brackets.is_empty() {
             return None;
         }
         let prev = autolink::char_before(bytes, s);
@@ -504,10 +517,8 @@ impl Inlines {
         self.literal(s, end, LITERAL_WWW)
     }
 
+    #[inline(never)]
     fn protocol(&mut self, bytes: &[u8], colon: usize) -> Option<usize> {
-        if bytes.get(colon + 1..colon + 3) != Some(b"//") {
-            return None;
-        }
         let s = if colon >= 5 && bytes[colon - 5..colon].eq_ignore_ascii_case(b"https") {
             colon - 5
         } else if colon >= 4 && bytes[colon - 4..colon].eq_ignore_ascii_case(b"http") {
@@ -525,6 +536,7 @@ impl Inlines {
         self.literal(s, end, LITERAL_URL)
     }
 
+    #[inline(never)]
     fn email(&mut self, bytes: &[u8], at: usize) -> Option<usize> {
         let mut s = at;
         while s > 0 && autolink::is_atext(bytes[s - 1]) {
@@ -541,6 +553,7 @@ impl Inlines {
         self.literal(s, end, LITERAL_EMAIL)
     }
 
+    #[inline(never)]
     fn email_through(&mut self, bytes: &[u8], from: usize) -> Option<usize> {
         let mut at = from;
         while at < bytes.len() && autolink::is_atext(bytes[at]) {
