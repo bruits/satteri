@@ -3,7 +3,7 @@ use satteri_ast::mdast::{CodeData, FootnoteDefinitionData, ListData, ListItemDat
 
 use crate::Span;
 use crate::block::{Block, Blocks, FENCED, KEEPS_FINAL_EOL, Kind, ORDERED, SPREAD};
-use crate::defs::Definitions;
+use crate::defs::{Definitions, emit_definition};
 use crate::inline::Inlines;
 
 fn position(start: u32, end: u32) -> NodePosition {
@@ -124,6 +124,9 @@ pub(crate) fn emit<'a>(
             }
             Kind::Close => {
                 b.close_node();
+            }
+            Kind::Definition => {
+                emit_definition(&mut b, definitions, &blocks.definitions[block.aux as usize]);
             }
             _ => {}
         }
