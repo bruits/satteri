@@ -1,4 +1,4 @@
-use super::{FENCED, Kind, LeafKind, Parser, is_space_or_tab};
+use super::{FENCED, Kind, LeafKind, Parser, is_space_or_tab, skip_spaces, starts_list_item};
 use crate::Span;
 
 impl Parser<'_, '_> {
@@ -36,7 +36,7 @@ impl Parser<'_, '_> {
     pub(super) fn close_math(&mut self, record: usize) {
         let settled = std::mem::take(&mut self.leaf_settled);
         let parent = self.open.last().map(|c| c.kind);
-        let mut blank_dropped = false;
+        let mut gap_is_blank = false;
         if self.at_eof {
             let b = &mut self.out.items[record];
             if b.line_count > 0 {
@@ -53,13 +53,11 @@ impl Parser<'_, '_> {
         } else if !settled {
             let b = &mut self.out.items[record];
             let mut raw_end = self.line_start;
+            let mut blank_dropped = false;
             if b.line_count > 0 {
                 let last_ix = b.first_line + b.line_count - 1;
                 let last = self.out.lines[last_ix as usize];
-                if last.start == last.end
-                    && eol_len(self.src, last.end as usize) == 1
-                    && !has_pad(&self.out.pads, last_ix)
-                {
+                if last.start == last.end && eol_len(self.src, last.end as usize) == 1 {
                     b.line_count -= 1;
                     blank_dropped = true;
                     raw_end = last.start as usize;
@@ -68,13 +66,22 @@ impl Parser<'_, '_> {
                     }
                 }
             }
-            b.end = math_end(self.src, raw_end, parent);
+            let end = math_end(self.src, raw_end, parent);
+            b.end = end;
+            // Remark measures looseness from the source gap after the item, which an extended item end skips.
+            let rest = &self.src
+                [skip_spaces(self.src, self.after_prefixes as u32) as usize..self.line_end];
+            let item_end_extends = parent == Some(Kind::ListItem)
+                && end > 0
+                && matches!(self.src[end as usize - 1], b'\n' | b'\r')
+                && item_with_content(rest);
+            gap_is_blank = blank_dropped && (end as usize) < raw_end && !item_end_extends;
         }
         let depth = self.open.len();
         let container = self.container_mut(depth);
-        container.last_child_blank = blank_dropped;
+        container.last_child_blank = gap_is_blank;
         container.last_child_inner_blank = false;
-        if blank_dropped {
+        if gap_is_blank {
             container.last_line_blank = container.kind != Kind::Blockquote;
         }
     }
@@ -117,4 +124,9 @@ fn eol_len(src: &[u8], at: usize) -> usize {
         Some(b'\n' | b'\r') => 1,
         _ => 0,
     }
+}
+
+fn item_with_content(rest: &[u8]) -> bool {
+    let marker = rest.iter().take_while(|b| b.is_ascii_digit()).count() + 1;
+    starts_list_item(rest) && rest[marker..].iter().any(|&b| !is_space_or_tab(b))
 }
