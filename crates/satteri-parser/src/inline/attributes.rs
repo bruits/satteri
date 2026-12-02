@@ -22,10 +22,10 @@ impl Inlines {
         b: &mut DocumentBuilder<'_, Mdast>,
         next: u32,
         content_end: u32,
-        text_from: &mut u32,
-    ) {
+        text_from: u32,
+    ) -> u32 {
         let Some(node) = b.last_sibling_id() else {
-            return;
+            return text_from;
         };
         let node_type = b.arena_ref().get_node(node).node_type;
         let eligible = [
@@ -39,7 +39,7 @@ impl Inlines {
             MdastNodeType::ImageReference,
         ];
         if !eligible.iter().any(|&t| t as u8 == node_type) {
-            return;
+            return text_from;
         }
         let text = ctx.text;
         let mut limit = content_end;
@@ -55,7 +55,7 @@ impl Inlines {
             }
             cur = m.next;
         }
-        let mut pos = *text_from as usize;
+        let mut pos = text_from as usize;
         let mut merged: Option<Attributes<'_>> = None;
         while let Some(len) = block_len(&text.as_bytes()[pos..limit as usize])
             && let Some(attributes) = Attributes::parse(&text[pos + 1..pos + len - 1])
@@ -71,10 +71,10 @@ impl Inlines {
             self.deferred = None;
         }
         let Some(attributes) = merged else {
-            return;
+            return text_from;
         };
         b.arena_mut().set_node_data(node, attributes.encode());
-        *text_from = pos as u32;
+        pos as u32
     }
 
     /// A deferred block no element took goes on its paragraph if it is still plain text, which the text then ends before.

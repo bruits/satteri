@@ -1355,7 +1355,7 @@ impl Inlines {
                 text_from = from;
                 content_end = end;
                 if self.inline_attributes {
-                    self.read_attributes(ctx, b, next, end, &mut text_from);
+                    text_from = self.read_attributes(ctx, b, next, end, text_from);
                 }
                 continue;
             }
@@ -1408,7 +1408,7 @@ impl Inlines {
                         continue;
                     }
                     if self.inline_attributes && m.kind != K::Literal {
-                        self.read_attributes(ctx, b, m.next, content_end, &mut text_from);
+                        text_from = self.read_attributes(ctx, b, m.next, content_end, text_from);
                     }
                 }
             }
