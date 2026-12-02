@@ -235,6 +235,8 @@ fn run_suite(
                 "md": src,
                 "options": opts,
                 "positions": positions,
+                "old_html": old_html,
+                "new_html": new_html,
             }));
             if t.failures.len() <= show {
                 println!(
