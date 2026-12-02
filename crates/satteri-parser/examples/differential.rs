@@ -275,6 +275,7 @@ fn run() {
         match arg.as_str() {
             "--cm" => options = common::COMMONMARK,
             "--fm" => options |= (1 << 7) | (1 << 8),
+            "--opts" => options |= args.next().unwrap().parse::<u32>().unwrap(),
             "--positions" => keep_positions = true,
             "--blocks" => blocks = true,
             "--linecol" => linecol = true,
