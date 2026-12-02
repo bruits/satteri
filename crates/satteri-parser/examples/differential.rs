@@ -140,6 +140,7 @@ struct Tally {
     html_same: usize,
     panics: usize,
     failures: Vec<String>,
+    failed_cases: Vec<serde_json::Value>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -214,6 +215,11 @@ fn run_suite(
         t.html_same += html_same as usize;
         if !tree_same {
             t.failures.push(case.name.clone());
+            t.failed_cases.push(serde_json::json!({
+                "md": src,
+                "options": opts,
+                "positions": positions,
+            }));
             if t.failures.len() <= show {
                 println!(
                     "=== {} (html {})",
@@ -248,6 +254,10 @@ fn run_suite(
     );
     if std::env::var_os("LIST").is_some() {
         println!("  failing: {}", t.failures.join(", "));
+    }
+    if let Some(path) = std::env::var_os("FAILS") {
+        let lines: String = t.failed_cases.iter().map(|c| format!("{c}\n")).collect();
+        std::fs::write(path, lines).unwrap();
     }
 }
 
