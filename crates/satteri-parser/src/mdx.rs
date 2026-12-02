@@ -11,6 +11,7 @@ use satteri_ast::mdast::{
     MDX_ATTR_SPREAD, MdastNodeType, encode_mdx_jsx_element_data,
 };
 
+use crate::ENABLE_BREAKS;
 use crate::block::mdx::ESM;
 use crate::block::{Block, Blocks};
 
@@ -60,8 +61,7 @@ impl Mdx {
         !self.open.is_empty()
     }
 
-    #[inline(never)]
-    pub(crate) fn take_errors(&mut self, block_errors: &[(usize, String)]) -> Vec<(usize, String)> {
+    fn take_errors(&mut self, block_errors: &[(usize, String)]) -> Vec<(usize, String)> {
         if self.pairing.is_empty() && self.errors.is_empty() && block_errors.is_empty() {
             return Vec::new();
         }
@@ -390,6 +390,20 @@ fn encode_tag(tag: &JsxTag<'_>, b: &mut DocumentBuilder<'_, Mdast>) -> Vec<u8> {
         })
         .collect();
     encode_mdx_jsx_element_data(name, &attrs, true)
+}
+
+#[inline(never)]
+pub(crate) fn finish_document(
+    document: &mut Document<'_, Mdast>,
+    options: u32,
+    mdx: &mut Mdx,
+    block_errors: &[(usize, String)],
+) -> Vec<(usize, String)> {
+    document.mdx = true;
+    if memchr::memchr2(b'<', b'{', document.source().as_bytes()).is_some() {
+        mark_and_unravel(document, options & ENABLE_BREAKS != 0);
+    }
+    mdx.take_errors(block_errors)
 }
 
 /// mdx-js unravels a paragraph that holds only JSX, expressions and whitespace.

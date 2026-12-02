@@ -112,11 +112,12 @@ pub fn parse_with_errors<'a>(
     );
     #[cfg(feature = "mdx")]
     let errors = if options & ENABLE_MDX != 0 {
-        document.mdx = true;
-        if memchr::memchr2(b'<', b'{', source.as_bytes()).is_some() {
-            mdx::mark_and_unravel(&mut document, options & ENABLE_BREAKS != 0);
-        }
-        scratch.inlines.mdx.take_errors(&blocks.mdx_errors)
+        mdx::finish_document(
+            &mut document,
+            options,
+            &mut scratch.inlines.mdx,
+            &blocks.mdx_errors,
+        )
     } else {
         Vec::new()
     };
