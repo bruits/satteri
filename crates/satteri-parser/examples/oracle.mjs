@@ -1,4 +1,4 @@
-// Usage: node oracle.mjs cases.jsonl trees.jsonl [--show N] [--class NAME] [--strict]
+// Usage: node oracle.mjs cases.jsonl trees.jsonl [--show N] [--class NAME] [--strict] [--per-case]
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ const flag = (name, fallback) => {
 const show = Number(flag("--show", 3));
 const only = flag("--class", null);
 const strict = args.includes("--strict");
+const perCase = args.includes("--per-case");
 const cases = readFileSync(args[0], "utf8").trim().split("\n").map(JSON.parse);
 const trees = readFileSync(args[1], "utf8").trim().split("\n").map(JSON.parse);
 
@@ -143,6 +144,12 @@ cases.forEach((c, i) => {
   classes[cls].push({ c, old, neu, remark });
 });
 
+if (perCase) {
+  const byCase = new Map();
+  for (const [name, list] of Object.entries(classes)) for (const { c } of list) byCase.set(c, name);
+  for (const c of cases) console.log(byCase.get(c));
+  process.exit(0);
+}
 for (const [name, list] of Object.entries(classes)) console.log(`${name}: ${list.length}`);
 for (const [name, list] of Object.entries(classes)) {
   if (["same", "unmappable", "remark_error"].includes(name) || (only && only !== name)) continue;
