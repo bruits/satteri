@@ -608,7 +608,7 @@ impl<'a> Parser<'a, '_> {
                 self.close_leaf();
                 self.ensure_can_contain(&mut depth, Kind::ThematicBreak);
                 let mut b = Block::new(Kind::ThematicBreak, start);
-                b.end = self.trimmed_line_end() as u32;
+                b.end = self.line_end as u32;
                 self.push_child(depth, b);
                 self.set_blank_flags(depth, false);
                 return;
@@ -622,8 +622,8 @@ impl<'a> Parser<'a, '_> {
                 continue;
             }
             if indented && !maybe_lazy && !self.blank {
-                self.advance_offset(CODE_INDENT, true);
                 let start = self.offset;
+                self.advance_offset(CODE_INDENT, true);
                 self.add_leaf(&mut depth, LeafKind::Indented, Kind::Code, start);
                 let b = self.leaf_block_mut();
                 b.tag = b' ';
@@ -887,13 +887,12 @@ impl<'a> Parser<'a, '_> {
     fn close_container(&mut self) {
         let Some(c) = self.open.pop() else { return };
         let record = c.record as usize;
-        let end = self
-            .out
-            .items
-            .last()
-            .map_or(self.out.items[record].start, |b| {
-                b.end.max(self.out.items[record].start)
-            });
+        let start = self.out.items[record].start;
+        let end = self.out.items[record + 1..]
+            .iter()
+            .rev()
+            .find(|b| b.kind != Kind::Close)
+            .map_or(start, |b| b.end.max(start));
         self.out.items[record].end = end;
         self.out.items.push(Block::new(Kind::Close, 0));
         let depth = self.open.len();
@@ -972,7 +971,7 @@ impl<'a> Parser<'a, '_> {
         self.ensure_can_contain(depth, Kind::Heading);
         let mut b = Block::new(Kind::Heading, start);
         b.tag = level;
-        b.end = self.trimmed_line_end() as u32;
+        b.end = self.line_end as u32;
         b.first_line = self.out.lines.len() as u32;
         if end > i {
             b.line_count = 1;
