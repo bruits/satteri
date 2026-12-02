@@ -1,0 +1,243 @@
+use super::scan::{CLOSE, OPEN, Side, side_at, side_before};
+use super::{IMAGE, Inlines, K, Mark, NONE};
+use crate::{
+    ENABLE_SMART_DASHES, ENABLE_SMART_ELLIPSES, ENABLE_SMART_PUNCTUATION, ENABLE_SMART_QUOTES,
+};
+
+pub(super) const QUOTES: u32 = ENABLE_SMART_PUNCTUATION | ENABLE_SMART_QUOTES;
+const DASHES: u32 = ENABLE_SMART_PUNCTUATION | ENABLE_SMART_DASHES;
+const ELLIPSES: u32 = ENABLE_SMART_PUNCTUATION | ENABLE_SMART_ELLIPSES;
+pub(super) const ANY: u32 = QUOTES | DASHES | ELLIPSES;
+
+const EM_DASH: &str = "\u{2014}";
+const EN_DASH: &str = "\u{2013}";
+
+/// A dash or ellipsis is not atext, so an email cannot reach back across one.
+pub(super) fn splits_email(local: &[u8], options: u32) -> bool {
+    options & DASHES != 0 && local.windows(2).any(|w| w == b"--")
+        || options & ELLIPSES != 0 && local.windows(3).any(|w| w == b"...")
+}
+
+/// Quotes wait for `resolve_quotes` as delimiters, which every scope runs before its emphasis.
+pub(super) fn is_quote(c: u8) -> bool {
+    matches!(c, b'"' | b'\'')
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Head,
+    Next(u32),
+    Child(u32),
+}
+
+impl Inlines {
+    /// Runs after the scan so the scan loop pays nothing for these bytes when the options are off.
+    #[inline(never)]
+    pub(super) fn smart_marks(&mut self, text: &str, options: u32) {
+        let mut frames = Vec::new();
+        let mut cur = self.head;
+        let mut slot = Slot::Head;
+        let mut from = 0usize;
+        let mut end = text.len();
+        let mut label = 0;
+        loop {
+            let gap_end = if cur == NONE {
+                end
+            } else {
+                (self.marks[cur as usize].pos as usize).min(end)
+            };
+            while from < gap_end {
+                match self.smart_mark(text, from, options, label) {
+                    Some((mut m, next)) => {
+                        m.next = cur;
+                        let ix = self.marks.len() as u32;
+                        self.marks.push(m);
+                        self.link(slot, ix);
+                        slot = Slot::Next(ix);
+                        from = next;
+                    }
+                    None => from += 1,
+                }
+            }
+            if cur == NONE {
+                let Some((next, after, outer_end, outer_label, container)) = frames.pop() else {
+                    break;
+                };
+                cur = next;
+                from = after;
+                end = outer_end;
+                label = outer_label;
+                slot = Slot::Next(container);
+                continue;
+            }
+            let m = self.marks[cur as usize];
+            match m.kind {
+                K::Text | K::Delim | K::Bracket => from = from.max(m.end as usize),
+                K::Link | K::Directive => {
+                    let (a, e) = if m.kind == K::Link {
+                        let image = u32::from(m.flags & IMAGE != 0);
+                        (m.pos + 1 + image, self.links[m.data as usize].content_end)
+                    } else {
+                        (m.data, m.count)
+                    };
+                    let inner = if m.kind == K::Directive {
+                        a as usize
+                    } else {
+                        label
+                    };
+                    frames.push((
+                        m.next,
+                        m.end as usize,
+                        end,
+                        std::mem::replace(&mut label, inner),
+                        cur,
+                    ));
+                    slot = Slot::Child(cur);
+                    cur = m.child;
+                    from = a as usize;
+                    end = e as usize;
+                    continue;
+                }
+                _ => from = m.end as usize,
+            }
+            slot = Slot::Next(cur);
+            cur = m.next;
+        }
+    }
+
+    fn link(&mut self, slot: Slot, ix: u32) {
+        match slot {
+            Slot::Head => self.head = ix,
+            Slot::Next(p) => self.marks[p as usize].next = ix,
+            Slot::Child(p) => self.marks[p as usize].child = ix,
+        }
+    }
+
+    /// A quote opening a directive label sees no character before it, as if the label started the text.
+    fn smart_mark(
+        &mut self,
+        text: &str,
+        pos: usize,
+        options: u32,
+        label: usize,
+    ) -> Option<(Mark, usize)> {
+        let bytes = text.as_bytes();
+        match bytes[pos] {
+            b'.' if options & ELLIPSES != 0 && bytes.get(pos + 1..pos + 3) == Some(b"..") => {
+                Some((self.replacement(pos, pos + 3, "\u{2026}"), pos + 3))
+            }
+            b'-' if options & DASHES != 0 => {
+                let mut end = pos + 1;
+                while end < bytes.len() && bytes[end] == b'-' {
+                    end += 1;
+                }
+                let count = end - pos;
+                if count == 1 {
+                    return None;
+                }
+                let (ems, ens) = match count % 6 {
+                    0 | 3 => (count / 3, 0),
+                    2 | 4 => (0, count / 2),
+                    1 => (count / 3 - 1, 2),
+                    _ => (count / 3, 1),
+                };
+                let value = EM_DASH.repeat(ems) + &EN_DASH.repeat(ens);
+                Some((self.replacement(pos, end, &value), end))
+            }
+            b'"' | b'\'' if options & QUOTES != 0 => {
+                self.delim_marks += 1;
+                Some((quote(text, pos, label), pos + 1))
+            }
+            _ => None,
+        }
+    }
+
+    fn replacement(&mut self, pos: usize, end: usize, value: &str) -> Mark {
+        let off = self.synth.len();
+        self.synth.push_str(value);
+        let mut m = Mark::new(K::Entity, pos, end);
+        m.data = off as u32;
+        m.child = value.len() as u32;
+        m
+    }
+
+    /// Pairs quotes left to right within one scope, so a closer never reaches into a nested span.
+    #[inline(never)]
+    pub(super) fn resolve_quotes(&mut self, start: u32) {
+        let mut single = NONE;
+        let mut double = false;
+        let mut cur = start;
+        while cur != NONE {
+            let m = self.marks[cur as usize];
+            if m.kind == K::Delim && is_quote(m.c) {
+                let can_open = m.flags & OPEN != 0;
+                let can_close = m.flags & CLOSE != 0;
+                let glyph = if m.c == b'\'' {
+                    if single != NONE && can_close {
+                        self.curl(single, "\u{2018}");
+                        single = NONE;
+                    } else if can_open {
+                        single = cur;
+                    }
+                    "\u{2019}"
+                } else if can_close && double {
+                    double = false;
+                    "\u{201d}"
+                } else if can_open {
+                    double = true;
+                    "\u{201c}"
+                } else if can_close {
+                    "\u{201d}"
+                } else {
+                    "\u{201c}"
+                };
+                self.curl(cur, glyph);
+            }
+            cur = m.next;
+        }
+    }
+
+    fn curl(&mut self, ix: u32, glyph: &str) {
+        let off = self.synth.len();
+        self.synth.push_str(glyph);
+        let m = &mut self.marks[ix as usize];
+        m.kind = K::Entity;
+        m.data = off as u32;
+        m.child = glyph.len() as u32;
+    }
+
+    #[inline(never)]
+    pub(super) fn resolve_quoted(&mut self, text: &str, options: u32) {
+        self.resolve_with::<true>(text, options);
+    }
+}
+
+fn quote(text: &str, pos: usize, start: usize) -> Mark {
+    let bytes = text.as_bytes();
+    let c = bytes[pos];
+    let prev = if pos == start {
+        Side::Edge
+    } else {
+        side_before(text, pos, false)
+    };
+    let next = side_at(text, pos + 1, false);
+    let punct = |s: Side| matches!(s, Side::Punct | Side::Marker);
+    let can_open = match next {
+        Side::Edge | Side::Space => false,
+        _ if prev == Side::Edge => true,
+        _ if c == b'"' => {
+            !punct(next) && !bytes[pos - 1].is_ascii_digit() || prev == Side::Space || punct(prev)
+        }
+        _ => prev == Side::Space || punct(prev) && !matches!(bytes[pos - 1], b']' | b')'),
+    };
+    let can_close = match prev {
+        Side::Edge | Side::Space => false,
+        _ if next == Side::Edge => true,
+        _ if c == b'"' && !punct(prev) => true,
+        _ => next == Side::Space || punct(next),
+    };
+    let mut m = Mark::new(K::Delim, pos, pos + 1);
+    m.c = c;
+    m.flags = if can_open { OPEN } else { 0 } | if can_close { CLOSE } else { 0 };
+    m
+}

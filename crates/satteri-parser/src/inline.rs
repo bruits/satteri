@@ -5,6 +5,7 @@ mod math;
 mod punct;
 pub(crate) mod scan;
 mod script;
+mod smart;
 
 use std::borrow::Cow;
 
@@ -328,6 +329,9 @@ impl Inlines {
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.segmented = ctx.segmented;
         self.scan(ctx.text, 0, options, definitions);
+        if options & smart::ANY != 0 {
+            self.smart_marks(ctx.text, options);
+        }
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
         }
@@ -499,11 +503,11 @@ impl Inlines {
                         pos + 1
                     }
                 }
-                b'@' if gfm => self.email(bytes, pos).unwrap_or_else(|| {
+                b'@' if gfm => self.email(bytes, pos, pos, options).unwrap_or_else(|| {
                     self.fnr = true;
                     pos + 1
                 }),
-                b'_' if gfm => match self.email_through(bytes, pos) {
+                b'_' if gfm => match self.email_through(bytes, pos, options) {
                     Some(end) => end,
                     None => {
                         self.fnr |= email_follows(bytes, pos);
@@ -612,14 +616,16 @@ impl Inlines {
         self.literal(s, end, LITERAL_URL)
     }
 
+    /// Only smart punctuation before `scanned`, which the scan has passed, splits the address.
     #[inline(never)]
-    fn email(&mut self, bytes: &[u8], at: usize) -> Option<usize> {
+    fn email(&mut self, bytes: &[u8], at: usize, scanned: usize, options: u32) -> Option<usize> {
         let mut s = at;
         while s > 0 && autolink::is_atext(bytes[s - 1]) {
             s -= 1;
         }
         if s == at
             || s < self.floor as usize
+            || options & smart::ANY != 0 && smart::splits_email(&bytes[s..scanned], options)
             || !self.brackets.is_empty()
             || !autolink::previous_email(autolink::char_before(bytes, s))
         {
@@ -630,7 +636,7 @@ impl Inlines {
     }
 
     #[inline(never)]
-    fn email_through(&mut self, bytes: &[u8], from: usize) -> Option<usize> {
+    fn email_through(&mut self, bytes: &[u8], from: usize, options: u32) -> Option<usize> {
         let mut at = from;
         while at < bytes.len() && autolink::is_atext(bytes[at]) {
             at += 1;
@@ -638,7 +644,7 @@ impl Inlines {
         if bytes.get(at) != Some(&b'@') {
             return None;
         }
-        self.email(bytes, at)
+        self.email(bytes, at, from, options)
     }
 
     fn code_span(&mut self, bytes: &[u8], pos: usize) -> usize {
@@ -975,6 +981,15 @@ impl Inlines {
     }
 
     fn resolve(&mut self, text: &str, options: u32) {
+        if options & smart::QUOTES != 0 {
+            self.resolve_quoted(text, options);
+        } else {
+            self.resolve_with::<false>(text, options);
+        }
+    }
+
+    /// Quotes pair within the scopes emphasis resolves, so they resolve just before it.
+    fn resolve_with<const QUOTES: bool>(&mut self, text: &str, options: u32) {
         let st_first = self.tilde_marks > 0
             && self.tilde_marks < self.delim_marks
             && matches!(self.first_marker_char(text, options), Some(b'~' | b'^'));
@@ -1005,9 +1020,15 @@ impl Inlines {
             if tildes && (st || !emphasis) {
                 self.resolve_tildes(start, options);
                 if emphasis {
+                    if QUOTES {
+                        self.resolve_quotes(start);
+                    }
                     self.resolve_emphasis(start, text_end);
                 }
             } else if emphasis {
+                if QUOTES {
+                    self.resolve_quotes(start);
+                }
                 self.resolve_emphasis(start, text_end);
                 if tildes {
                     self.resolve_tildes(start, options);
@@ -1033,6 +1054,8 @@ impl Inlines {
         }
     }
 
+    // Each `resolve_with` copy is a caller; outlined, this costs the emphasis-heavy path.
+    #[inline(always)]
     fn first_marker_char(&self, text: &str, options: u32) -> Option<u8> {
         if self.first_marker_wrapped {
             return self.first_marker_slow(text, options);
@@ -1071,7 +1094,7 @@ impl Inlines {
             }
             let m = self.marks[cur as usize];
             match m.kind {
-                K::Delim => return Some(m.c),
+                K::Delim if !smart::is_quote(m.c) => return Some(m.c),
                 K::Text | K::Bracket => from = from.max(m.pos as usize + 1),
                 _ => from = m.end as usize,
             }
