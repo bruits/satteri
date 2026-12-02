@@ -49,7 +49,6 @@ enum K {
     FootnoteRef,
 }
 
-/// One inline construct, or one delimiter character, in a leaf's logical text.
 #[derive(Clone, Copy, Debug)]
 struct Mark {
     kind: K,
@@ -163,7 +162,6 @@ impl DelimStack {
     }
 }
 
-/// Reusable scratch state for parsing the inline content of leaves.
 #[derive(Default)]
 pub(crate) struct Inlines {
     buf: String,
@@ -174,7 +172,6 @@ pub(crate) struct Inlines {
     tildes: Vec<InlineEl>,
     links: Vec<LinkInfo>,
     synth: String,
-    text: String,
     alt: String,
     work: Vec<(u32, u32)>,
     frames: Vec<(u32, u32, u32, bool)>,
@@ -194,7 +191,6 @@ pub(crate) struct Inlines {
     acc: TextAcc,
 }
 
-/// The leaf's logical text: its lines joined by their line endings, prefixes stripped.
 struct Ctx<'t> {
     text: &'t str,
     base: u32,
@@ -287,8 +283,8 @@ impl Inlines {
         self.first_marker_wrapped = false;
         self.fnr = false;
         self.guard = HtmlGuard::default();
-        self.in_table = b.arena_ref().get_node(b.current_node_id()).node_type
-            == MdastNodeType::TableCell as u8;
+        self.in_table =
+            b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.scan(ctx.text, options, definitions);
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
@@ -813,7 +809,7 @@ impl Inlines {
             Some(full) => full,
             None => match scan_link_label(&text[..=pos], label_open, footnotes) {
                 Some((len, label)) if label_open + len == pos + 1 => match label {
-                    Label::Footnote(_) => {
+                    Label::Footnote => {
                         if footnotes
                             && self.footnote_label_defined(
                                 text,
@@ -1322,7 +1318,6 @@ impl Inlines {
         self.frames = frames;
     }
 
-    /// Emits one construct; returns the child chain to descend into for containers.
     fn emit_construct<'a>(
         &mut self,
         ctx: &Ctx<'_>,
@@ -1397,7 +1392,12 @@ impl Inlines {
                     }
                     .to_bytes(),
                 );
-                b.add_only_child_with_position(link, MdastNodeType::Text as u8, pos, &value.as_bytes());
+                b.add_only_child_with_position(
+                    link,
+                    MdastNodeType::Text as u8,
+                    pos,
+                    &value.as_bytes(),
+                );
                 None
             }
             K::Emphasis | K::Strong | K::Delete => {
@@ -1488,7 +1488,11 @@ impl Inlines {
                         if leaf {
                             b.add_leaf_with_position(MdastNodeType::LinkReference as u8, pos, &data)
                         } else {
-                            b.open_node_with_position(MdastNodeType::LinkReference as u8, pos, &data)
+                            b.open_node_with_position(
+                                MdastNodeType::LinkReference as u8,
+                                pos,
+                                &data,
+                            )
                         }
                     }
                     None => {
@@ -1512,7 +1516,6 @@ impl Inlines {
         }
     }
 
-    /// Whether a child chain leaves its content as one untouched source range.
     fn inert(&self, mut cur: u32) -> bool {
         while cur != NONE {
             let m = &self.marks[cur as usize];
@@ -1686,7 +1689,10 @@ impl TextAcc {
             .partition_point(|p| p.0 <= probe)
             .saturating_sub(1);
         let (v, a, e) = self.pieces[i];
-        let next_v = self.pieces.get(i + 1).map_or(self.buf.len() as u32, |p| p.0);
+        let next_v = self
+            .pieces
+            .get(i + 1)
+            .map_or(self.buf.len() as u32, |p| p.0);
         if next_v - v == e - a {
             a + (off - v)
         } else if is_end {
@@ -1806,7 +1812,6 @@ impl TextAcc {
         true
     }
 
-    /// Splits the pending text with the find-and-replace stage; false when nothing matched.
     fn find_autolinks(&mut self, text: &str) -> bool {
         let value = if self.clean {
             &text.as_bytes()[self.start as usize..self.end as usize]
@@ -1821,8 +1826,11 @@ impl TextAcc {
         let mut from = 0;
         while let Some((found, trail_end)) = autolink::find_url(value, from) {
             push_emails(&mut self.items, value, start, found.start);
-            self.items
-                .push((found.start as u32, found.end as u32, link_prefix(found.prefix)));
+            self.items.push((
+                found.start as u32,
+                found.end as u32,
+                link_prefix(found.prefix),
+            ));
             push_emails(&mut self.items, value, found.end, trail_end);
             start = trail_end;
             from = trail_end;
@@ -1836,7 +1844,11 @@ const TEXT_ITEM: &str = "";
 const URL_PREFIX: &str = "\0";
 
 fn link_prefix(prefix: &'static str) -> &'static str {
-    if prefix.is_empty() { URL_PREFIX } else { prefix }
+    if prefix.is_empty() {
+        URL_PREFIX
+    } else {
+        prefix
+    }
 }
 
 fn push_emails(items: &mut Vec<(u32, u32, &'static str)>, value: &[u8], a: usize, e: usize) {
@@ -1850,7 +1862,11 @@ fn push_emails(items: &mut Vec<(u32, u32, &'static str)>, value: &[u8], a: usize
         if found.start > start {
             items.push(((a + start) as u32, (a + found.start) as u32, TEXT_ITEM));
         }
-        items.push(((a + found.start) as u32, (a + found.end) as u32, found.prefix));
+        items.push((
+            (a + found.start) as u32,
+            (a + found.end) as u32,
+            found.prefix,
+        ));
         start = found.end;
         from = found.end;
     }
@@ -1897,7 +1913,9 @@ impl Ctx<'_> {
         if !self.segmented {
             return StringRef::new(self.base + start, end - start);
         }
-        let i = segs.partition_point(|s| s.logical <= start).saturating_sub(1);
+        let i = segs
+            .partition_point(|s| s.logical <= start)
+            .saturating_sub(1);
         let seg_end = segs.get(i + 1).map_or(u32::MAX, |s| s.logical);
         if end <= seg_end {
             return StringRef::new(segs[i].source + (start - segs[i].logical), end - start);
@@ -1908,10 +1926,9 @@ impl Ctx<'_> {
 
 enum Label<'t> {
     Link(Cow<'t, str>),
-    Footnote(Cow<'t, str>),
+    Footnote,
 }
 
-/// `start` is the `[`; returns the bytes read including both brackets.
 fn scan_link_label(text: &str, start: usize, footnotes: bool) -> Option<(usize, Label<'_>)> {
     let bytes = text.as_bytes();
     if bytes.len() < start + 2 || bytes[start] != b'[' {
@@ -1920,9 +1937,9 @@ fn scan_link_label(text: &str, start: usize, footnotes: bool) -> Option<(usize, 
     if footnotes
         && bytes[start + 1] == b'^'
         && bytes.get(start + 2) != Some(&b']')
-        && let Some((n, label)) = scan_link_label_rest(&text[start + 2..], false)
+        && let Some((n, _)) = scan_link_label_rest(&text[start + 2..], false)
     {
-        return Some((n + 2, Label::Footnote(label)));
+        return Some((n + 2, Label::Footnote));
     }
     let (n, label) = scan_link_label_rest(&text[start + 1..], true)?;
     Some((n + 1, Label::Link(label)))
@@ -2014,7 +2031,6 @@ static SPECIAL_GFM: [bool; 256] = special_table(b"~.:@");
 #[cfg(not(target_arch = "x86_64"))]
 static SPECIAL_ANY: [bool; 256] = special_table(b"~.:@^");
 
-/// Iterates candidate special bytes, classifying 64 bytes per refill.
 #[derive(Default)]
 struct Finder {
     start: usize,
@@ -2086,8 +2102,14 @@ mod sse2 {
             let eq = |b: u8| _mm_cmpeq_epi8(chunk, _mm_set1_epi8(b as i8));
             let shifted = _mm_sub_epi8(chunk, _mm_set1_epi8(0x5B));
             let range = _mm_cmpeq_epi8(_mm_max_epu8(shifted, _mm_set1_epi8(5)), _mm_set1_epi8(5));
-            let a = _mm_or_si128(_mm_or_si128(eq(b'!'), eq(b'&')), _mm_or_si128(eq(b'*'), eq(b'.')));
-            let c = _mm_or_si128(_mm_or_si128(eq(b':'), eq(b'<')), _mm_or_si128(eq(b'@'), eq(b'~')));
+            let a = _mm_or_si128(
+                _mm_or_si128(eq(b'!'), eq(b'&')),
+                _mm_or_si128(eq(b'*'), eq(b'.')),
+            );
+            let c = _mm_or_si128(
+                _mm_or_si128(eq(b':'), eq(b'<')),
+                _mm_or_si128(eq(b'@'), eq(b'~')),
+            );
             let d = _mm_or_si128(eq(b'\n'), eq(b'\r'));
             let all = _mm_or_si128(_mm_or_si128(a, c), _mm_or_si128(d, range));
             _mm_movemask_epi8(all) as u32 as u64

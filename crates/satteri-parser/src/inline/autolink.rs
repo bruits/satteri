@@ -1,6 +1,4 @@
-//! GFM literal autolinks, mirroring remark-gfm's two stages: micromark's
-//! `literalAutolink` construct during tokenizing, then the find-and-replace
-//! transform over finished text nodes.
+//! Mirrors remark-gfm, which links literals both while tokenizing and in a later pass over text nodes.
 
 use super::scan::is_punctuation;
 
@@ -38,7 +36,10 @@ pub(crate) fn char_before(bytes: &[u8], i: usize) -> Option<char> {
     while start > 0 && bytes[start] & 0xC0 == 0x80 {
         start -= 1;
     }
-    std::str::from_utf8(&bytes[start..i]).ok()?.chars().next_back()
+    std::str::from_utf8(&bytes[start..i])
+        .ok()?
+        .chars()
+        .next_back()
 }
 
 pub(crate) fn is_atext(b: u8) -> bool {
@@ -52,7 +53,10 @@ fn is_line_ending_or_space(b: u8) -> bool {
 pub(crate) fn previous_www(prev: Option<char>) -> bool {
     match prev {
         None => true,
-        Some(c) => matches!(c, '(' | '*' | '_' | '[' | ']' | '~' | ' ' | '\t' | '\n' | '\r'),
+        Some(c) => matches!(
+            c,
+            '(' | '*' | '_' | '[' | ']' | '~' | ' ' | '\t' | '\n' | '\r'
+        ),
     }
 }
 
@@ -67,7 +71,6 @@ pub(crate) fn previous_email(prev: Option<char>) -> bool {
     }
 }
 
-/// micromark's `trail` check: is `bytes[i..]` trailing punctuation up to an end?
 fn is_trail(bytes: &[u8], mut i: usize) -> bool {
     loop {
         let Some(&b) = bytes.get(i) else {
@@ -111,8 +114,7 @@ fn domain(bytes: &[u8], mut i: usize) -> Option<usize> {
     let mut underscore_last = false;
     let mut underscore_last_last = false;
     let mut seen = false;
-    loop {
-        let Some(&b) = bytes.get(i) else { break };
+    while let Some(&b) = bytes.get(i) {
         if b == b'.' || b == b'_' {
             if is_trail(bytes, i) {
                 break;
@@ -179,26 +181,27 @@ fn path(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// `s` is the first `w` of `www.`; returns the literal's end.
-pub(crate) fn www_construct(bytes: &[u8], s: usize, source_continues: bool) -> Option<usize> {
-    if bytes.len() <= s + 4 && !source_continues {
+pub(crate) fn www_construct(
+    bytes: &[u8],
+    www_start: usize,
+    source_continues: bool,
+) -> Option<usize> {
+    if bytes.len() <= www_start + 4 && !source_continues {
         return None;
     }
-    let end = domain(bytes, s)?;
+    let end = domain(bytes, www_start)?;
     Some(path(bytes, end))
 }
 
-/// `after` is the byte after `://`; returns the literal's end.
-pub(crate) fn protocol_construct(bytes: &[u8], after: usize) -> Option<usize> {
-    let c = char_at(bytes, after)?;
+pub(crate) fn protocol_construct(bytes: &[u8], after_slashes: usize) -> Option<usize> {
+    let c = char_at(bytes, after_slashes)?;
     if c.is_control() || is_js_whitespace(c) || is_punctuation(c) {
         return None;
     }
-    let end = domain(bytes, after)?;
+    let end = domain(bytes, after_slashes)?;
     Some(path(bytes, end))
 }
 
-/// `s` starts the local part, `at` is its `@`; returns the literal's end.
 pub(crate) fn email_construct(bytes: &[u8], at: usize) -> Option<usize> {
     let mut i = at + 1;
     let mut data = false;
@@ -222,7 +225,6 @@ pub(crate) fn email_construct(bytes: &[u8], at: usize) -> Option<usize> {
     (data && dot && bytes[i - 1].is_ascii_alphabetic()).then_some(i)
 }
 
-/// One replacement found by the find-and-replace stage, as byte ranges of the text value.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Found {
     pub start: usize,
@@ -243,7 +245,8 @@ fn is_correct_domain(domain: &[u8]) -> bool {
     let Some(penultimate) = parts.next() else {
         return false;
     };
-    let ok = |p: &[u8]| p.is_empty() || (!p.contains(&b'_') && p.iter().any(u8::is_ascii_alphanumeric));
+    let ok =
+        |p: &[u8]| p.is_empty() || (!p.contains(&b'_') && p.iter().any(u8::is_ascii_alphanumeric));
     ok(last) && ok(penultimate)
 }
 
@@ -252,8 +255,19 @@ fn split_url(bytes: &[u8], start: usize, end: usize) -> usize {
     while trail > start
         && matches!(
             bytes[trail - 1],
-            b'!' | b'"' | b'&' | b'\'' | b')' | b',' | b'.' | b':' | b';' | b'<' | b'>' | b'?'
-                | b']' | b'}'
+            b'!' | b'"'
+                | b'&'
+                | b'\''
+                | b')'
+                | b','
+                | b'.'
+                | b':'
+                | b';'
+                | b'<'
+                | b'>'
+                | b'?'
+                | b']'
+                | b'}'
         )
     {
         trail -= 1;
@@ -280,8 +294,6 @@ fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// The URL stage of find-and-replace over `value[from..]`: the next accepted
-/// link and the end of its trailing-punctuation text, if any.
 pub(crate) fn find_url(value: &[u8], from: usize) -> Option<(Found, usize)> {
     let mut p = from;
     while p + 3 < value.len() {
@@ -290,27 +302,28 @@ pub(crate) fn find_url(value: &[u8], from: usize) -> Option<(Found, usize)> {
             .position(|&b| matches!(b | 0x20, b'h' | b'w'))?;
         p += rel;
         let rest = &value[p..];
-        let (www, domain_start) = if rest.len() >= 4
-            && rest[..3].iter().all(|&b| b | 0x20 == b'w')
-            && rest[3] == b'.'
-        {
-            (true, p + 3)
-        } else if rest.len() >= 7 && rest[..4].eq_ignore_ascii_case(b"http") {
-            if rest[4..].starts_with(b"://") {
-                (false, p + 7)
-            } else if rest.len() >= 8 && rest[4] | 0x20 == b's' && rest[5..].starts_with(b"://") {
-                (false, p + 8)
+        let (www, domain_start) =
+            if rest.len() >= 4 && rest[..3].iter().all(|&b| b | 0x20 == b'w') && rest[3] == b'.' {
+                (true, p + 3)
+            } else if rest.len() >= 7 && rest[..4].eq_ignore_ascii_case(b"http") {
+                if rest[4..].starts_with(b"://") {
+                    (false, p + 7)
+                } else if rest.len() >= 8 && rest[4] | 0x20 == b's' && rest[5..].starts_with(b"://")
+                {
+                    (false, p + 8)
+                } else {
+                    p += 1;
+                    continue;
+                }
             } else {
                 p += 1;
                 continue;
-            }
-        } else {
-            p += 1;
-            continue;
-        };
+            };
         let mut domain_end = domain_start;
         while domain_end < value.len()
-            && (value[domain_end] == b'-' || value[domain_end] == b'.' || is_word(value[domain_end]))
+            && (value[domain_end] == b'-'
+                || value[domain_end] == b'.'
+                || is_word(value[domain_end]))
         {
             domain_end += 1;
         }
@@ -344,7 +357,6 @@ pub(crate) fn find_url(value: &[u8], from: usize) -> Option<(Found, usize)> {
     None
 }
 
-/// The email stage of find-and-replace over `value[from..]`.
 pub(crate) fn find_email(value: &[u8], from: usize) -> Option<Found> {
     let mut last = from;
     let mut search = from;
@@ -352,7 +364,8 @@ pub(crate) fn find_email(value: &[u8], from: usize) -> Option<Found> {
         let at = search + rel;
         search = at + 1;
         let mut run = at;
-        while run > last && (is_word(value[run - 1]) || matches!(value[run - 1], b'-' | b'.' | b'+'))
+        while run > last
+            && (is_word(value[run - 1]) || matches!(value[run - 1], b'-' | b'.' | b'+'))
         {
             run -= 1;
         }
@@ -390,7 +403,8 @@ pub(crate) fn find_email(value: &[u8], from: usize) -> Option<Found> {
         if !ok || segments < 2 {
             continue;
         }
-        let label_bad = matches!(value[label_end - 1], b'-' | b'_') || value[label_end - 1].is_ascii_digit();
+        let label_bad =
+            matches!(value[label_end - 1], b'-' | b'_') || value[label_end - 1].is_ascii_digit();
         let mut p = run;
         while p < at {
             let boundary = p == 0
@@ -414,7 +428,6 @@ pub(crate) fn find_email(value: &[u8], from: usize) -> Option<Found> {
     None
 }
 
-/// Cheap prefilter: could find-and-replace match anything in `value`?
 pub(crate) fn may_autolink(value: &[u8]) -> bool {
     for i in memchr::memchr3_iter(b'@', b':', b'.', value) {
         match value[i] {

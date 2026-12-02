@@ -638,7 +638,6 @@ pub(crate) fn scan_inline_html(bytes: &[u8], ix: usize, guard: &mut HtmlGuard) -
     }
 }
 
-/// What borders a delimiter run on one side, for the flanking rules.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
     Edge,

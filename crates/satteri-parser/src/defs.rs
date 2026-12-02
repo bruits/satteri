@@ -43,7 +43,10 @@ impl Definitions {
     }
 
     pub(crate) fn has_footnote(&self, label: &str) -> bool {
-        !self.footnotes.is_empty() && self.footnotes.contains(normalize_identifier(label).as_ref())
+        !self.footnotes.is_empty()
+            && self
+                .footnotes
+                .contains(normalize_identifier(label).as_ref())
     }
 
     /// `label` is the text between `[^` and `]`.
@@ -209,7 +212,9 @@ fn scan_def_title(text: &str) -> Option<(usize, Cow<'_, str>)> {
                     return None;
                 }
                 if j > i {
-                    owned.get_or_insert_with(String::new).push_str(&text[mark..i]);
+                    owned
+                        .get_or_insert_with(String::new)
+                        .push_str(&text[mark..i]);
                     mark = j;
                 }
                 i = j;
