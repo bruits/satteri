@@ -84,10 +84,6 @@ pub(crate) fn emit<'a>(
                     block.lines(blocks),
                     (block.first_line, block.pads(blocks)),
                 );
-                #[cfg(feature = "mdx")]
-                if inlines.mdx.has_open() {
-                    inlines.mdx.drain(source, &mut b);
-                }
                 b.close_node();
             }
             Kind::ThematicBreak => {

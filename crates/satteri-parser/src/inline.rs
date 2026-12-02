@@ -111,6 +111,9 @@ enum K {
     Jsx,
     #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
     Expr,
+    /// Closes the text's JSX elements that are still open.
+    #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
+    JsxEnd,
 }
 
 // A power-of-two stride turns mark indexing into a shift.
@@ -274,6 +277,7 @@ pub(crate) struct Inlines {
     #[cfg(feature = "mdx")]
     pub(crate) mdx: crate::mdx::Mdx,
     mdx_pending: Vec<(u32, &'static str)>,
+    mdx_opened: bool,
     simd_min: usize,
 }
 
@@ -407,6 +411,11 @@ impl Inlines {
             }
             if !self.mdx_pending.is_empty() {
                 self.mdx_flush_errors(ctx);
+            }
+            if self.mdx_opened {
+                self.mdx_opened = false;
+                let end = ctx.text.len();
+                self.push(Mark::new(K::JsxEnd, end, end));
             }
         }
         if self.delim_marks > 0 {
@@ -1699,6 +1708,10 @@ impl Inlines {
             }
             K::Expr => {
                 self.mdx_emit_expression(ctx, b, m, pos);
+                None
+            }
+            K::JsxEnd => {
+                self.mdx_drain(ctx, b);
                 None
             }
             _ => None,

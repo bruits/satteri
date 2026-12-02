@@ -18,6 +18,7 @@ impl Inlines {
     #[inline(never)]
     pub(super) fn mdx_tag(&mut self, bytes: &[u8], pos: usize) -> usize {
         if let Some(len) = scan_mdx_inline_jsx(&bytes[pos..]) {
+            self.mdx_opened |= bytes[pos + 1] != b'/';
             self.push(Mark::new(K::Jsx, pos, pos + len));
             return pos + len;
         }
