@@ -264,13 +264,13 @@ export interface MarkdownHtmlOneShot {
  * path makes (createMdast, getFrontmatter, convertToHast, dropMdast, render,
  * dropHast → just one call).
  */
-export declare function markdownToHtmlFast(source: string, parseOptions: number, convertOptions?: JsConvertOptions | undefined | null): MarkdownHtmlOneShot
+export declare function markdownToHtmlFast(source: string | Uint8Array, parseOptions: number, convertOptions?: JsConvertOptions | undefined | null): MarkdownHtmlOneShot
 
 /**
  * Plain-Markdown variant of [`mdx_to_js_fast`]: MDX syntax stays literal text.
  * Used by `markdownToJs` when the caller didn't configure any plugins.
  */
-export declare function markdownToJsFast(source: string, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
+export declare function markdownToJsFast(source: string | Uint8Array, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
 
 /**
  * Collect the concatenated text content of an MDAST node and all its descendants.
@@ -293,7 +293,7 @@ export interface MdxJsOneShot {
  * single NAPI roundtrip. Used by `mdxToJs` when the caller didn't configure
  * any plugins. Skips 5 of the 6 NAPI crossings the handle-based path makes.
  */
-export declare function mdxToJsFast(source: string, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
+export declare function mdxToJsFast(source: string | Uint8Array, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
 
 /** Parse ESM (import/export statements) and return ESTree-compatible AST as JSON. */
 export declare function parseEsm(source: string): string | null
