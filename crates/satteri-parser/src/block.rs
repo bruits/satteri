@@ -308,6 +308,14 @@ fn extend_quoted_container_ends(src: &[u8], items: &mut [Block]) {
             .map(|b| b.start as usize);
         let end = items[frame.record].end as usize;
         let extended = match frame.kind {
+            Kind::ListItem
+                if end > 0
+                    && matches!(src.get(end - 1), Some(b'\n' | b'\r'))
+                    && items.get(idx + 1).is_some_and(|b| b.kind == Kind::ListItem)
+                    && items.get(idx + 2).is_some_and(|b| b.kind != Kind::Close) =>
+            {
+                Some(items[idx + 2].start as usize).filter(|&child| child > end)
+            }
             Kind::List if frame.blockquotes_above > 0 && !frame.list_item_above => extend_list_end(
                 src,
                 end,
@@ -1301,8 +1309,17 @@ impl<'a> Parser<'a, '_> {
                 }
             }
             LeafKind::Fenced { .. } if !std::mem::take(&mut self.leaf_settled) => {
+                let rest = &self.src
+                    [skip_spaces(self.src, self.after_prefixes as u32) as usize..self.line_end];
                 let b = &mut self.out.items[record];
-                if b.line_count > 0 {
+                if rest.first() == Some(&b'>') || starts_list_item(rest) {
+                    let eol = match self.src.get(b.end as usize) {
+                        Some(b'\r') if self.src.get(b.end as usize + 1) == Some(&b'\n') => 2,
+                        Some(b'\n' | b'\r') => 1,
+                        _ => 0,
+                    };
+                    b.end += eol;
+                } else if b.line_count > 0 {
                     let line = self.out.lines[(b.first_line + b.line_count - 1) as usize];
                     if self.src[line.start as usize..line.end as usize]
                         .iter()
@@ -1541,6 +1558,8 @@ impl<'a> Parser<'a, '_> {
         let Some(leaf) = self.leaf else { return false };
         let record = leaf.record as usize;
         let before = self.out.items.len();
+        let paragraph_start = self.out.items[record].start;
+        let definitions_before = self.out.definitions.len();
         self.finish_paragraph(record);
         let still_paragraph = self
             .out
@@ -1557,10 +1576,14 @@ impl<'a> Parser<'a, '_> {
         }
         let last = self.out.items.len() - 1;
         let end = self.line_end as u32;
+        let took_definitions = self.out.definitions.len() > definitions_before;
         let b = &mut self.out.items[last];
         b.kind = Kind::Heading;
         b.tag = level;
         b.end = end;
+        if took_definitions {
+            b.start = paragraph_start;
+        }
         self.leaf = None;
         let depth = self.open.len();
         let parent = self.container_mut(depth);
