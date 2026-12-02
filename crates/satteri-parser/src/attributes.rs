@@ -1,7 +1,7 @@
 use satteri_arena::{DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::MdastNodeType;
 
-use crate::block::{Blocks, EMPTY_LAST_LINE, HEADING_TAIL};
+use crate::block::{Blocks, DESCRIPTION_TERM, EMPTY_LAST_LINE, HAS_ATTRIBUTES, HEADING_TAIL};
 
 /// Entries keep source order: a key keeps its first place, a later `id` or key replaces the value, later classes join the first.
 #[derive(Default)]
@@ -203,12 +203,19 @@ pub(crate) fn trailing_block(text: &[u8]) -> Option<(usize, usize)> {
 #[inline(never)]
 pub(crate) fn apply(
     source: &str,
+    block_flags: u8,
     blocks: &Blocks,
     cursor: &mut usize,
     node: u32,
     b: &mut DocumentBuilder<'_, Mdast>,
     text_ends: &mut Vec<TextEnd>,
 ) {
+    if block_flags & DESCRIPTION_TERM != 0 {
+        b.arena_mut().nodes[node as usize].node_type = MdastNodeType::DescriptionTerm as u8;
+        if block_flags & HAS_ATTRIBUTES == 0 {
+            return;
+        }
+    }
     let entries = &blocks.attributes;
     let owner = entries[*cursor].0;
     let mut merged: Option<Attributes<'_>> = None;

@@ -1,13 +1,14 @@
 mod alert;
 mod attributes;
+mod deflist;
 mod directive;
 mod math;
 
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
-    ENABLE_ATTRIBUTES, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GITHUB_ALERTS,
-    ENABLE_HEADING_ATTRIBUTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES, ENABLE_TASKLISTS,
-    ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
+    ENABLE_ATTRIBUTES, ENABLE_DEFINITION_LIST, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES,
+    ENABLE_GITHUB_ALERTS, ENABLE_HEADING_ATTRIBUTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES,
+    ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
 };
 use alert::ALERT_BODY;
 
@@ -22,6 +23,8 @@ pub(crate) enum Kind {
     Blockquote,
     List,
     ListItem,
+    DescriptionDetails,
+    DescriptionList,
     Html,
     Code,
     Definition,
@@ -37,6 +40,7 @@ pub(crate) enum Kind {
 }
 
 pub(crate) const SPREAD: u8 = 1;
+pub(crate) const DESCRIPTION_TERM: u8 = 1;
 pub(crate) const ORDERED: u8 = 2;
 pub(crate) const FENCED: u8 = 1;
 pub(crate) const UNCHECKED: u8 = 2;
@@ -187,6 +191,8 @@ struct Parser<'a, 'd> {
     leaf_settled: bool,
     at_eof: bool,
     after_prefixes: usize,
+    /// The last description list closed, as (record, index of its close), which a following term may reopen.
+    closed_description_list: Option<(u32, u32)>,
 }
 
 impl Blocks {
@@ -234,6 +240,7 @@ pub(crate) fn parse_blocks(
         leaf_settled: false,
         at_eof: false,
         after_prefixes: 0,
+        closed_description_list: None,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -336,6 +343,8 @@ fn extend_quoted_container_ends(src: &[u8], items: &mut [Block]) {
                 | Kind::Table
                 | Kind::TableRow
                 | Kind::ContainerDirective
+                | Kind::DescriptionList
+                | Kind::DescriptionDetails
         ) {
             let (blockquotes_above, list_item_above) = stack.last().map_or((0, false), |f| {
                 (
@@ -866,7 +875,7 @@ impl<'a> Parser<'a, '_> {
                         false
                     }
                 }
-                Kind::ListItem => {
+                Kind::ListItem | Kind::DescriptionDetails => {
                     if self.blank && !c.has_child {
                         false
                     } else if self.indent >= c.content_indent {
@@ -1076,6 +1085,16 @@ impl<'a> Parser<'a, '_> {
                 self.set_blank_flags(depth, false);
                 return;
             }
+            if !indented
+                && (c == b':' || c == b'~')
+                && self.options & ENABLE_DEFINITION_LIST != 0
+                && self.open_definition(&mut depth, in_paragraph)
+            {
+                leaf_is_container = false;
+                opened = true;
+                interrupt = false;
+                continue;
+            }
             if self.indent < 4
                 && let Some((width, marker, start_num)) = self.list_marker(interrupting)
             {
@@ -1094,9 +1113,12 @@ impl<'a> Parser<'a, '_> {
             if indented && (opened || !maybe_lazy) && !self.blank {
                 // Micromark rejects lazy lines for indented code right after a closed quote or item.
                 let one_line = after_empty_item
-                    || self.open[depth..]
-                        .iter()
-                        .any(|c| matches!(c.kind, Kind::Blockquote | Kind::ListItem));
+                    || self.open[depth..].iter().any(|c| {
+                        matches!(
+                            c.kind,
+                            Kind::Blockquote | Kind::ListItem | Kind::DescriptionDetails
+                        )
+                    });
                 let start = self.offset + usize::from(self.partial_tab);
                 self.advance_offset(CODE_INDENT, true);
                 self.add_leaf(&mut depth, LeafKind::Indented, Kind::Code, start);
@@ -1227,7 +1249,7 @@ impl<'a> Parser<'a, '_> {
         }
         container.last_line_blank = blank
             && container.kind != Kind::Blockquote
-            && !(container.kind == Kind::ListItem
+            && !(matches!(container.kind, Kind::ListItem | Kind::DescriptionDetails)
                 && !container.has_child
                 && container.start_line == line);
         if depth > 0 {
@@ -1252,10 +1274,9 @@ impl<'a> Parser<'a, '_> {
         }
         self.close_leaf();
         let flagged = self.empty_item_closed;
-        let outermost_empty_item = self
-            .open
-            .get(depth)
-            .is_some_and(|c| c.kind == Kind::ListItem && !c.has_child);
+        let outermost_empty_item = self.open.get(depth).is_some_and(|c| {
+            matches!(c.kind, Kind::ListItem | Kind::DescriptionDetails) && !c.has_child
+        });
         while self.open.len() > depth {
             self.close_container();
         }
@@ -1272,6 +1293,7 @@ impl<'a> Parser<'a, '_> {
             };
             let ok = match parent {
                 Some(Kind::List) => kind == Kind::ListItem,
+                Some(Kind::DescriptionList) => kind == Kind::DescriptionDetails,
                 _ => kind != Kind::ListItem,
             };
             if ok {
@@ -1287,6 +1309,10 @@ impl<'a> Parser<'a, '_> {
         if parent.has_child && parent.last_child_ends_blank() {
             match parent.kind {
                 Kind::ListItem | Kind::List => {
+                    let record = parent.record as usize;
+                    self.out.items[record].flags |= SPREAD;
+                }
+                Kind::DescriptionDetails if parent.last_child_blank => {
                     let record = parent.record as usize;
                     self.out.items[record].flags |= SPREAD;
                 }
@@ -1439,7 +1465,7 @@ impl<'a> Parser<'a, '_> {
 
     fn close_container(&mut self) {
         let Some(c) = self.open.pop() else { return };
-        if c.kind == Kind::ListItem && !c.has_child {
+        if matches!(c.kind, Kind::ListItem | Kind::DescriptionDetails) && !c.has_child {
             self.empty_item_closed = true;
         }
         let record = c.record as usize;
@@ -1454,12 +1480,18 @@ impl<'a> Parser<'a, '_> {
         }
         self.out.items[record].end = end;
         self.out.items.push(Block::new(Kind::Close, 0));
+        if c.kind == Kind::DescriptionList {
+            self.note_closed_description_list(c.record);
+        }
         let depth = self.open.len();
         let ends_blank = c.ends_with_blank();
         let inner = c.last_child_ends_blank();
         let parent = self.container_mut(depth);
         parent.last_child_blank = c.last_line_blank;
-        parent.last_child_inner_blank = matches!(c.kind, Kind::List | Kind::ListItem) && inner;
+        parent.last_child_inner_blank = matches!(
+            c.kind,
+            Kind::List | Kind::ListItem | Kind::DescriptionList | Kind::DescriptionDetails
+        ) && inner;
         let _ = ends_blank;
     }
 

@@ -22,6 +22,7 @@ pub(crate) const ENABLE_YAML_FRONTMATTER: u32 = 1 << 7;
 pub(crate) const ENABLE_TOML_FRONTMATTER: u32 = 1 << 8;
 pub(crate) const ENABLE_MATH: u32 = 1 << 10;
 pub(crate) const ENABLE_GFM: u32 = 1 << 11;
+pub(crate) const ENABLE_DEFINITION_LIST: u32 = 1 << 12;
 pub(crate) const ENABLE_DIRECTIVE: u32 = 1 << 16;
 pub(crate) const ENABLE_GITHUB_ALERTS: u32 = 1 << 21;
 pub(crate) const ENABLE_MATH_SINGLE_DOLLAR: u32 = 1 << 22;

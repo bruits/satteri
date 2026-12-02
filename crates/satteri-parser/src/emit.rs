@@ -2,14 +2,15 @@ use std::borrow::Cow;
 
 use satteri_arena::{Document, DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{
-    CodeData, FootnoteDefinitionData, ListData, ListItemData, MathData, MdastNodeType,
+    CodeData, DescriptionDetailsData, FootnoteDefinitionData, ListData, ListItemData, MathData,
+    MdastNodeType,
 };
 
 use crate::Span;
 use crate::attributes;
 use crate::block::{
-    Block, Blocks, FENCED, HAS_ATTRIBUTES, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, ORDERED,
-    SPREAD,
+    Block, Blocks, DESCRIPTION_TERM, FENCED, HAS_ATTRIBUTES, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL,
+    Kind, ORDERED, SPREAD,
 };
 use crate::defs::{Definitions, emit_definition};
 use crate::directive;
@@ -68,9 +69,10 @@ pub(crate) fn emit<'a>(
                 if block.kind == Kind::DirectiveLabel {
                     directive::mark_label(&mut b, id);
                 }
-                if block.flags & HAS_ATTRIBUTES != 0 {
+                if block.flags & (HAS_ATTRIBUTES | DESCRIPTION_TERM) != 0 {
                     attributes::apply(
                         source,
+                        block.flags,
                         blocks,
                         &mut attribute_cursor,
                         id,
@@ -168,6 +170,19 @@ pub(crate) fn emit<'a>(
             }
             Kind::TableRow => {
                 b.open_node_with_position(MdastNodeType::TableRow as u8, pos, &[]);
+            }
+            Kind::DescriptionList => {
+                b.open_node_with_position(MdastNodeType::DescriptionList as u8, pos, &[]);
+            }
+            Kind::DescriptionDetails => {
+                let data = DescriptionDetailsData {
+                    spread: block.flags & SPREAD != 0,
+                };
+                b.open_node_with_position(
+                    MdastNodeType::DescriptionDetails as u8,
+                    pos,
+                    &data.to_bytes(),
+                );
             }
             Kind::Close => {
                 b.close_node();
