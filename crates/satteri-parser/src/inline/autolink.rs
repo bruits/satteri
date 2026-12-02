@@ -180,8 +180,8 @@ fn path(bytes: &[u8], mut i: usize) -> usize {
 }
 
 /// `s` is the first `w` of `www.`; returns the literal's end.
-pub(crate) fn www_construct(bytes: &[u8], s: usize) -> Option<usize> {
-    if bytes.len() <= s + 4 {
+pub(crate) fn www_construct(bytes: &[u8], s: usize, source_continues: bool) -> Option<usize> {
+    if bytes.len() <= s + 4 && !source_continues {
         return None;
     }
     let end = domain(bytes, s)?;

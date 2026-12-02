@@ -185,6 +185,7 @@ pub(crate) struct Inlines {
     tilde_marks: u32,
     code_failed: u64,
     floor: u32,
+    source_continues: bool,
     guard: HtmlGuard,
     acc: TextAcc,
 }
@@ -264,6 +265,7 @@ impl Inlines {
             }
         };
         if !ctx.text.is_empty() {
+            self.source_continues = end < source.len();
             self.run(&ctx, options, definitions, b);
         }
         self.buf = buf;
@@ -487,7 +489,7 @@ impl Inlines {
                 return self.literal(s, end, LITERAL_EMAIL);
             }
         }
-        let end = autolink::www_construct(bytes, s)?;
+        let end = autolink::www_construct(bytes, s, self.source_continues)?;
         self.literal(s, end, LITERAL_WWW)
     }
 
