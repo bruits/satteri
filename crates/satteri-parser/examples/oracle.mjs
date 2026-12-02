@@ -11,6 +11,7 @@ const remarkGfm = await load("remark-gfm");
 const remarkMath = await load("remark-math");
 const remarkFrontmatter = await load("remark-frontmatter");
 const remarkDirective = await load("remark-directive");
+const { remarkDefinitionList } = await import(require.resolve("remark-definition-list"));
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -38,6 +39,7 @@ function processor(options) {
   if (options & (1 << 8)) matters.push("toml");
   if (matters.length) p = p.use(remarkFrontmatter, matters);
   if (options & (1 << 16)) p = p.use(remarkDirective);
+  if (options & (1 << 12)) p = p.use(remarkDefinitionList);
   return p;
 }
 
@@ -97,12 +99,16 @@ function fields(node) {
   }
 }
 
+// Definition list nodes keep their own source spans in Sätteri, so only their shape is compared.
+const DEFINITION_LIST_TYPES = { defList: "descriptionList", defListTerm: "descriptionTerm", defListDescription: "descriptionDetails" };
+
 function flatten(tree, map) {
   const out = [];
   const walk = (node, depth) => {
-    const start = node.position ? map[node.position.start.offset] : null;
-    const end = node.position ? map[node.position.end.offset] : null;
-    out.push([depth, node.type, start, end, fields(node)]);
+    const deflist = DEFINITION_LIST_TYPES[node.type];
+    const start = node.position && !deflist ? map[node.position.start.offset] : null;
+    const end = node.position && !deflist ? map[node.position.end.offset] : null;
+    out.push([depth, deflist ?? node.type, start, end, fields(node)]);
     for (const child of node.children ?? []) walk(child, depth + 1);
   };
   walk(tree, 0);
