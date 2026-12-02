@@ -96,15 +96,20 @@ fn math_end(src: &[u8], end: usize, parent: Option<Kind>) -> u32 {
     if end == 0 || !matches!(src[end - 1], b'\n' | b'\r') {
         return end as u32;
     }
+    let eol = if end >= 2 && src[end - 2] == b'\r' && src[end - 1] == b'\n' {
+        2
+    } else {
+        1
+    };
     let keeps = if end >= src.len() {
         parent != Some(Kind::Blockquote)
     } else {
-        end > 1
-            && !matches!(src[end - 2], b'\n' | b'\r')
+        end > eol
+            && !matches!(src[end - eol - 1], b'\n' | b'\r')
             && parent == Some(Kind::ListItem)
             && starts_marker(&src[end..])
     };
-    if keeps { end as u32 } else { end as u32 - 1 }
+    if keeps { end as u32 } else { (end - eol) as u32 }
 }
 
 fn starts_marker(rest: &[u8]) -> bool {
