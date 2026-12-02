@@ -1,9 +1,8 @@
 use super::{
-    Block, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, Leaf, LeafKind, Parser, SPREAD,
-    is_space_or_tab, skip_line_ending,
+    Block, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, LeafKind, Parser, SPREAD, is_space_or_tab,
+    skip_line_ending,
 };
 use crate::Span;
-use crate::defs::take_definitions;
 use crate::directive::{colon_run, interrupts, parse};
 
 impl Parser<'_, '_> {
@@ -20,40 +19,16 @@ impl Parser<'_, '_> {
             return false;
         }
         let run = colon_run(&self.src[..self.line_end], s) as u32;
-        if self.indent < 4
-            && (interrupts(&self.src[s..self.line_end])
-                || (paragraph && !all_matched && run >= 3 && !self.lazy_line_continues(leaf)))
-        {
+        let closes_from_lazy_line = paragraph
+            && !all_matched
+            && self
+                .open
+                .iter()
+                .any(|c| c.kind == Kind::ContainerDirective && run >= c.content_indent);
+        if self.indent < 4 && (interrupts(&self.src[s..self.line_end]) || closes_from_lazy_line) {
             return true;
         }
-        paragraph && self.fence_closes(self.open.len(), run).is_some()
-    }
-
-    /// A lazy line still completes a pending task item or an unfinished definition.
-    fn lazy_line_continues(&mut self, leaf: Leaf) -> bool {
-        if self
-            .pending_task
-            .is_some_and(|(_, _, paragraph)| paragraph == leaf.record)
-        {
-            return true;
-        }
-        let p = self.out.items[leaf.record as usize];
-        let first = p.first_line as usize;
-        let lines = &self.out.lines[first..first + p.line_count as usize];
-        if lines.first().is_none_or(|l| {
-            self.src[l.start as usize..l.end as usize]
-                .trim_ascii_start()
-                .first()
-                != Some(&b'[')
-        }) {
-            return false;
-        }
-        let mut lines = lines.to_vec();
-        lines.push(Span::new(self.offset, self.line_end));
-        let found = self.out.definitions.len();
-        let consumed = take_definitions(self.text, &lines, self.defs, &mut self.out.definitions);
-        self.out.definitions.truncate(found);
-        consumed == lines.len()
+        paragraph && self.indent < 4 && self.fence_closes(self.open.len(), run).is_some()
     }
 
     pub(super) fn directive_line(
@@ -80,7 +55,7 @@ impl Parser<'_, '_> {
         let Some(parts) = parse(line, s + colons) else {
             return false;
         };
-        if colons == 2 && !line[parts.end..].iter().all(|&c| is_space_or_tab(c)) {
+        if !line[parts.end..].iter().all(|&c| is_space_or_tab(c)) {
             return false;
         }
         let aux = self.out.infos.len() as u32;

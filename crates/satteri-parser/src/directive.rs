@@ -40,17 +40,9 @@ pub(crate) fn parse(bytes: &[u8], start: usize) -> Option<Parts> {
 /// Only an ASCII name lets a directive interrupt a paragraph.
 pub(crate) fn interrupts(rest: &[u8]) -> bool {
     let colons = colon_run(rest, 0);
-    if colons < 2 || !rest.get(colons).is_some_and(u8::is_ascii_alphanumeric) {
-        return false;
-    }
-    let mut end = colons;
-    while rest
-        .get(end)
-        .is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    {
-        end += 1;
-    }
-    !matches!(rest[end - 1], b'-' | b'_')
+    colons >= 2
+        && parse(rest, colons)
+            .is_some_and(|parts| rest[parts.end..].iter().all(|&c| c == b' ' || c == b'\t'))
 }
 
 pub(crate) fn colon_run(bytes: &[u8], start: usize) -> usize {

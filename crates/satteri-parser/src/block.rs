@@ -1386,10 +1386,16 @@ impl<'a> Parser<'a, '_> {
                 b.end = last_indented;
             }
             LeafKind::Fenced { .. } if !std::mem::take(&mut self.leaf_settled) => {
+                let lead = &self.src[self.after_prefixes..self.line_end];
+                let indent: usize = lead
+                    .iter()
+                    .take_while(|&&c| is_space_or_tab(c))
+                    .map(|&c| if c == b'\t' { 4 } else { 1 })
+                    .sum();
                 let rest = &self.src
                     [skip_spaces(self.src, self.after_prefixes as u32) as usize..self.line_end];
                 let b = &mut self.out.items[record];
-                if rest.first() == Some(&b'>') || starts_list_item(rest) {
+                if indent < 4 && (rest.first() == Some(&b'>') || starts_list_item(rest)) {
                     b.end = self.line_start as u32;
                 } else if b.line_count > 0 {
                     let last = b.first_line + b.line_count - 1;
