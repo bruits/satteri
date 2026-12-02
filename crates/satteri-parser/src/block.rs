@@ -1,11 +1,13 @@
+mod alert;
 mod directive;
 mod math;
 
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
-    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES, ENABLE_TASKLISTS,
-    ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
+    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GITHUB_ALERTS, ENABLE_MATH_MULTI_DOLLAR,
+    ENABLE_TABLES, ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
 };
+use alert::ALERT_BODY;
 
 const TAB_STOP: u32 = 4;
 const CODE_INDENT: u32 = 4;
@@ -990,6 +992,9 @@ impl<'a> Parser<'a, '_> {
                 let start = self.first_nonspace;
                 self.add_container(&mut depth, Kind::Blockquote, start);
                 self.open[depth - 1].marker_line_end = self.line_end as u32;
+                if self.options & ENABLE_GITHUB_ALERTS != 0 && self.open_alert(&mut depth) {
+                    return;
+                }
                 leaf_is_container = false;
                 opened = true;
                 interrupt = interrupting;
@@ -1452,7 +1457,9 @@ impl<'a> Parser<'a, '_> {
 
     fn finish_paragraph(&mut self, record: usize) {
         let p = self.out.items[record];
-        if p.flags & AFTER_TASK_MARKER != 0 {
+        if p.flags & (AFTER_TASK_MARKER | ALERT_BODY) != 0
+            && (p.flags & AFTER_TASK_MARKER != 0 || self.settle_alert_body(record))
+        {
             return;
         }
         let lines = &self.out.lines[p.first_line as usize..(p.first_line + p.line_count) as usize];
@@ -1643,6 +1650,9 @@ impl<'a> Parser<'a, '_> {
     fn make_setext(&mut self, level: u8) -> bool {
         let Some(leaf) = self.leaf else { return false };
         let record = leaf.record as usize;
+        if self.out.items[record].line_count == 0 {
+            return false;
+        }
         let before = self.out.items.len();
         let paragraph_start = self.out.items[record].start;
         let definitions_before = self.out.definitions.len();

@@ -290,6 +290,7 @@ fn parsed_by_v2(options: Options) -> bool {
         | (1 << 10)
         | (1 << 11)
         | (1 << 16)
+        | (1 << 21)
         | (1 << 22)
         | (1 << 23);
     options.bits() & !SUPPORTED == 0
