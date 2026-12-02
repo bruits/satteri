@@ -65,7 +65,18 @@ fn main() {
             new_parse
         };
         let src = std::fs::read_to_string(rest[2]).unwrap();
-        run(parse, &src, options, html, rest[3].parse().unwrap());
+        let iters: usize = rest[3].parse().unwrap();
+        if args.iter().any(|a| a == "--pos") {
+            for _ in 0..iters {
+                black_box(if rest[1] == "old" {
+                    common::old_parse_positions(&src, options)
+                } else {
+                    common::new_parse_positions(&src, options)
+                });
+            }
+            return;
+        }
+        run(parse, &src, options, html, iters);
         return;
     }
     println!(
