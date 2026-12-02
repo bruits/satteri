@@ -762,7 +762,7 @@ static START: [u8; 256] = {
 };
 
 impl<'a> Parser<'a, '_> {
-    #[inline(always)]
+    #[inline]
     fn peek(&self, at: usize) -> u8 {
         if at < self.line_end {
             self.src[at]
@@ -799,7 +799,6 @@ impl<'a> Parser<'a, '_> {
         self.blank = self.first_nonspace >= self.line_end;
     }
 
-    #[inline(always)]
     fn advance_offset(&mut self, mut count: u32, columns: bool) {
         while count > 0 && self.offset < self.line_end {
             if self.src[self.offset] == b'\t' {

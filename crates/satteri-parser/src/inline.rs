@@ -2131,7 +2131,7 @@ impl Ctx<'_> {
         );
     }
 
-    #[inline(always)]
+    #[inline]
     fn offset(&self, segs: &[Seg], o: u32) -> u32 {
         if !self.segmented {
             return self.base + o;
@@ -2140,7 +2140,7 @@ impl Ctx<'_> {
         segs[i].source + (o - segs[i].logical)
     }
 
-    #[inline(always)]
+    #[inline]
     fn position(&self, segs: &[Seg], start: u32, end: u32) -> NodePosition {
         let end_offset = if end > start {
             self.offset(segs, end - 1) + 1
