@@ -1,0 +1,120 @@
+use satteri_arena::{DocumentBuilder, Mdast};
+use satteri_ast::mdast::MdastNodeType;
+
+use super::{Ctx, Inlines, K, NONE};
+use crate::ENABLE_ATTRIBUTES;
+use crate::attributes::{Attributes, block_len};
+
+impl Inlines {
+    pub(crate) fn set_attributes(&mut self, options: u32) {
+        self.inline_attributes = options & ENABLE_ATTRIBUTES != 0;
+        self.keep_final_break = false;
+        self.kept.clear();
+        self.deferred = None;
+    }
+
+    /// A `{...}` written right after an inline element goes on it, with any blocks that follow it directly.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn read_attributes(
+        &mut self,
+        ctx: &Ctx<'_>,
+        b: &mut DocumentBuilder<'_, Mdast>,
+        next: u32,
+        content_end: u32,
+        text_from: &mut u32,
+    ) {
+        let Some(node) = b.last_sibling_id() else {
+            return;
+        };
+        let node_type = b.arena_ref().get_node(node).node_type;
+        let eligible = [
+            MdastNodeType::Emphasis,
+            MdastNodeType::Strong,
+            MdastNodeType::Delete,
+            MdastNodeType::InlineCode,
+            MdastNodeType::Link,
+            MdastNodeType::LinkReference,
+            MdastNodeType::Image,
+            MdastNodeType::ImageReference,
+        ];
+        if !eligible.iter().any(|&t| t as u8 == node_type) {
+            return;
+        }
+        let text = ctx.text;
+        let mut limit = content_end;
+        let mut cur = next;
+        while cur != NONE {
+            let m = &self.marks[cur as usize];
+            if m.pos >= limit {
+                break;
+            }
+            if !matches!(m.kind, K::Text | K::Delim | K::Bracket) {
+                limit = m.pos;
+                break;
+            }
+            cur = m.next;
+        }
+        let mut pos = *text_from as usize;
+        let mut merged: Option<Attributes<'_>> = None;
+        while let Some(len) = block_len(&text.as_bytes()[pos..limit as usize])
+            && let Some(attributes) = Attributes::parse(&text[pos + 1..pos + len - 1])
+        {
+            match &mut merged {
+                Some(m) => m.merge(attributes),
+                None => merged = Some(attributes),
+            }
+            pos += len;
+        }
+        // Reading through the end of the text takes the block deferred there off its paragraph.
+        if pos == text.len() && merged.is_some() {
+            self.deferred = None;
+        }
+        let Some(attributes) = merged else {
+            return;
+        };
+        b.arena_mut().set_node_data(node, attributes.encode());
+        *text_from = pos as u32;
+    }
+
+    /// A deferred block no element took goes on its paragraph if it is still plain text, which the text then ends before.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn settle_deferred(
+        &mut self,
+        ctx: &Ctx<'_>,
+        text_from: u32,
+        content_end: u32,
+    ) -> u32 {
+        let Some(open) = self.deferred.take() else {
+            return content_end;
+        };
+        let Some(mut cut) = self.logical_offset(ctx, open, content_end) else {
+            return content_end;
+        };
+        if text_from > cut {
+            return content_end;
+        }
+        self.kept.push(open);
+        let text = ctx.text.as_bytes();
+        while cut > text_from && matches!(text[cut as usize - 1], b' ' | b'\t') {
+            cut -= 1;
+        }
+        cut
+    }
+
+    /// `None` for an offset outside this text, as a block left by a parse that never reached it is.
+    fn logical_offset(&self, ctx: &Ctx<'_>, source: u32, len: u32) -> Option<u32> {
+        let logical = if ctx.segmented {
+            let i = self
+                .segs
+                .partition_point(|s| s.source <= source)
+                .saturating_sub(1);
+            let seg = self.segs.get(i)?;
+            seg.logical + source.checked_sub(seg.source)?
+        } else {
+            source.checked_sub(ctx.base)?
+        };
+        (logical <= len).then_some(logical)
+    }
+}

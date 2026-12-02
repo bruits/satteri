@@ -4,6 +4,7 @@ mod deflist;
 mod directive;
 mod math;
 
+use crate::attributes::DeferredBlock;
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
     ENABLE_ATTRIBUTES, ENABLE_DEFINITION_LIST, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES,
@@ -45,6 +46,7 @@ pub(crate) const ORDERED: u8 = 2;
 pub(crate) const FENCED: u8 = 1;
 pub(crate) const UNCHECKED: u8 = 2;
 pub(crate) const KEEPS_FINAL_EOL: u8 = 2;
+pub(crate) const DEFERRED_ATTRIBUTES: u8 = 2;
 pub(crate) const KEEP_FIRST_INDENT: u8 = 4;
 /// The paragraph follows a task marker, so its text cannot start with a definition.
 const AFTER_TASK_MARKER: u8 = 8;
@@ -104,6 +106,7 @@ pub(crate) struct Blocks {
     pub pads: Vec<(u32, u8)>,
     /// Attribute block contents by block record, in record order.
     pub attributes: Vec<(u32, Span)>,
+    pub deferred: Vec<DeferredBlock>,
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +207,7 @@ impl Blocks {
         self.aligns.clear();
         self.pads.clear();
         self.attributes.clear();
+        self.deferred.clear();
     }
 }
 
@@ -316,6 +320,9 @@ pub(crate) fn parse_blocks(
         p.close_container();
     }
     extend_quoted_container_ends(bytes, &mut p.out.items);
+    if p.options & ENABLE_ATTRIBUTES != 0 {
+        p.place_block_attributes();
+    }
     p.out
 }
 
@@ -1678,7 +1685,15 @@ impl<'a> Parser<'a, '_> {
             }
             i
         };
-        let info_end = self.line_end.max(info_start);
+        let mut info_end = self.line_end.max(info_start);
+        let attributes = if self.options & ENABLE_ATTRIBUTES != 0 {
+            self.fence_attributes(info_start, info_end)
+        } else {
+            None
+        };
+        if let Some((before, _)) = attributes {
+            info_end = before;
+        }
         self.add_leaf(
             depth,
             LeafKind::Fenced { ch, len, indent },
@@ -1693,6 +1708,10 @@ impl<'a> Parser<'a, '_> {
         b.flags = FENCED;
         b.aux = info;
         b.end = end;
+        if let Some((_, inner)) = attributes {
+            let record = self.leaf.map_or(0, |l| l.record as usize);
+            self.record_attributes(record, inner);
+        }
     }
 
     fn setext_level(&self, c: u8) -> Option<u8> {

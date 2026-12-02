@@ -1,7 +1,13 @@
 use satteri_arena::{DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::MdastNodeType;
 
-use crate::block::{Blocks, DESCRIPTION_TERM, EMPTY_LAST_LINE, HAS_ATTRIBUTES, HEADING_TAIL};
+use crate::Span;
+use crate::block::{
+    Block, Blocks, DEFERRED_ATTRIBUTES, DESCRIPTION_TERM, EMPTY_LAST_LINE, HEADING_TAIL, Kind,
+    UNCHECKED,
+};
+use crate::inline::Inlines;
+use crate::inline::scan::{scan_entity, unescape};
 
 /// Entries keep source order: a key keeps its first place, a later `id` or key replaces the value, later classes join the first.
 #[derive(Default)]
@@ -111,7 +117,7 @@ impl<'a> Attributes<'a> {
         }
     }
 
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64);
         out.extend_from_slice(b"{\"hProperties\":{");
         for (i, entry) in self.entries.iter().enumerate() {
@@ -199,30 +205,132 @@ pub(crate) fn trailing_block(text: &[u8]) -> Option<(usize, usize)> {
     (text[open] == b'{').then_some((open, close))
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn apply(
-    source: &str,
-    block_flags: u8,
-    blocks: &Blocks,
-    cursor: &mut usize,
-    node: u32,
-    b: &mut DocumentBuilder<'_, Mdast>,
-    text_ends: &mut Vec<TextEnd>,
-) {
-    if block_flags & DESCRIPTION_TERM != 0 {
-        b.arena_mut().nodes[node as usize].node_type = MdastNodeType::DescriptionTerm as u8;
-        if block_flags & HAS_ATTRIBUTES == 0 {
-            return;
+/// A block ends at the first `}` outside a quoted value, with no line ending or `{` before it.
+pub(crate) fn block_len(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() != Some(&b'{') {
+        return None;
+    }
+    let mut quote = None;
+    for (i, &b) in bytes.iter().enumerate().skip(1) {
+        match quote {
+            _ if b == b'\n' || b == b'\r' => return None,
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'}' => return Some(i + 1),
+                b'{' => return None,
+                b'"' | b'\'' if bytes[i - 1] == b'=' => quote = Some(b),
+                _ => {}
+            },
         }
     }
-    let entries = &blocks.attributes;
-    let owner = entries[*cursor].0;
-    let mut merged: Option<Attributes<'_>> = None;
-    while let Some(&(record, span)) = entries.get(*cursor)
-        && record == owner
+    None
+}
+
+pub(crate) fn block_open(src: &[u8], end: usize) -> Option<usize> {
+    let line_start = memchr::memrchr2(b'\n', b'\r', &src[..end]).map_or(0, |i| i + 1);
+    memchr::memchr_iter(b'{', &src[line_start..end])
+        .map(|i| line_start + i)
+        .find(|&open| block_len(&src[open..]) == Some(end - open))
+}
+
+/// Of blocks written back to back (`{.a}{.b}`), an element before the first reads them all.
+pub(crate) fn chain_start(text: &str, open: usize) -> usize {
+    let src = text.as_bytes();
+    let mut start = open;
+    while start > 0
+        && src[start - 1] == b'}'
+        && let Some(earlier) = block_open(src, start)
+        && Attributes::parse(&text[earlier + 1..start - 1]).is_some()
     {
-        *cursor += 1;
+        start = earlier;
+    }
+    start
+}
+
+/// A block is read only from text no inline construct forms in: no escape, entity, code span, HTML, math or directive.
+pub(crate) fn plain(bytes: &[u8], math: bool, directives: bool) -> bool {
+    let backticks = bytes.iter().filter(|&&c| c == b'`').count();
+    bytes.iter().enumerate().all(|(i, &c)| match c {
+        b'\\' => !bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation),
+        b'`' => backticks < 2,
+        b'<' => !bytes
+            .get(i + 1)
+            .is_some_and(|&n| n.is_ascii_alphabetic() || matches!(n, b'/' | b'!' | b'?')),
+        b'&' => scan_entity(&bytes[i..]).is_none(),
+        b'$' => !math,
+        b':' => !directives || crate::directive::parse(bytes, i + 1).is_none(),
+        _ => true,
+    })
+}
+
+/// An inline element ending right before `at` reads a block there before its paragraph can.
+pub(crate) fn may_end_inline_element(src: &[u8], at: usize) -> bool {
+    at > 0 && matches!(src[at - 1], b'*' | b'_' | b'~' | b'`' | b')' | b']' | b'>')
+}
+
+/// A block read off the end of a paragraph, heading, cell or term after the inline element that may take it first.
+#[derive(Clone, Copy)]
+pub(crate) struct DeferredBlock {
+    pub owner: u32,
+    pub item: u32,
+    pub open: u32,
+    pub inner: Span,
+}
+
+/// Blocks with attribute work, by node, settled once the tree is built and every node exists.
+#[derive(Default)]
+pub(crate) struct Placement {
+    nodes: Vec<(u32, u32)>,
+}
+
+impl Placement {
+    pub(crate) fn is_idle(&self) -> bool {
+        self.nodes.is_empty()
+    }
+}
+
+fn record_of(blocks: &Blocks, block: &Block) -> u32 {
+    let base = blocks.items.as_ptr() as usize;
+    ((block as *const Block as usize - base) / std::mem::size_of::<Block>()) as u32
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn before(
+    blocks: &Blocks,
+    block: &Block,
+    placement: &mut Placement,
+    node: u32,
+    inlines: &mut Inlines,
+) {
+    let record = record_of(blocks, block);
+    placement.nodes.push((node, record));
+    if !matches!(
+        block.kind,
+        Kind::Paragraph | Kind::Heading | Kind::TableCell
+    ) {
+        return;
+    }
+    // An attribute line after a hard break keeps the break, though it now ends the paragraph.
+    inlines.keep_final_break = block.kind == Kind::Paragraph && block.flags & EMPTY_LAST_LINE != 0;
+    if block.flags & DEFERRED_ATTRIBUTES != 0
+        && let Some(d) = deferred_of(blocks, record)
+    {
+        inlines.deferred = Some(d.open);
+    }
+}
+
+fn deferred_of(blocks: &Blocks, record: u32) -> Option<&DeferredBlock> {
+    let i = blocks.deferred.partition_point(|d| d.owner < record);
+    blocks.deferred.get(i).filter(|d| d.owner == record)
+}
+
+fn static_entries<'s>(source: &'s str, blocks: &Blocks, record: u32) -> Option<Attributes<'s>> {
+    let entries = &blocks.attributes;
+    let from = entries.partition_point(|&(r, _)| r < record);
+    let mut merged: Option<Attributes<'s>> = None;
+    for &(_, span) in entries[from..].iter().take_while(|&&(r, _)| r == record) {
         if let Some(attributes) = Attributes::parse(&source[span.start as usize..span.end as usize])
         {
             match &mut merged {
@@ -231,74 +339,267 @@ pub(crate) fn apply(
             }
         }
     }
-    if let Some(attributes) = merged {
-        b.arena_mut().set_node_data(node, attributes.encode());
-    }
-    let block = &blocks.items[owner as usize];
-    if block.flags & EMPTY_LAST_LINE != 0 {
-        let lines = block.lines(blocks);
-        let (empty, tail) = match lines {
-            [.., empty, tail] if block.flags & HEADING_TAIL != 0 => (*empty, Some(*tail)),
-            [.., empty] => (*empty, None),
-            [] => return,
-        };
-        let mut end = empty.start;
-        let mut tail_start = u32::MAX;
-        if let Some(tail) = tail {
-            tail_start = tail.start;
-            let bytes = source.as_bytes();
-            end = tail.start;
-            while end < tail.end && matches!(bytes[end as usize], b' ' | b'\t') {
-                end += 1;
+    merged
+}
+
+/// `hProperties` replaces the class GFM gives a task item or its list, so that class joins any attribute classes.
+fn task_class(blocks: &Blocks, record: u32) -> Option<&'static str> {
+    let b = &blocks.items[record as usize];
+    match b.kind {
+        Kind::ListItem => (b.tag != UNCHECKED).then_some("task-list-item"),
+        Kind::List => {
+            let mut depth = 0;
+            for item in &blocks.items[record as usize + 1..] {
+                match item.kind {
+                    Kind::Close if depth == 0 => break,
+                    Kind::Close => depth -= 1,
+                    Kind::ListItem if depth == 0 => {
+                        if item.tag != UNCHECKED {
+                            return Some("contains-task-list");
+                        }
+                        depth += 1;
+                    }
+                    k if is_container(k) => depth += 1,
+                    _ => {}
+                }
             }
+            None
         }
-        text_ends.push(TextEnd {
-            heading: node,
-            tail_start,
-            end,
-        });
+        _ => None,
     }
 }
 
-pub(crate) struct TextEnd {
-    heading: u32,
-    tail_start: u32,
-    end: u32,
+/// A code block's language class comes first, ahead of the attribute classes, as the language is written first.
+fn code_attributes(
+    source: &str,
+    blocks: &Blocks,
+    record: u32,
+    node: u32,
+    b: &mut DocumentBuilder<'_, Mdast>,
+) {
+    let entries = &blocks.attributes;
+    let from = entries.partition_point(|&(r, _)| r < record);
+    let decoded: Vec<_> = entries[from..]
+        .iter()
+        .take_while(|&&(r, _)| r == record)
+        .map(|&(_, span)| unescape(&source[span.start as usize..span.end as usize]))
+        .collect();
+    let mut merged: Option<Attributes<'_>> = None;
+    for inside in &decoded {
+        if let Some(attributes) = Attributes::parse(inside) {
+            match &mut merged {
+                Some(m) => m.merge(attributes),
+                None => merged = Some(attributes),
+            }
+        }
+    }
+    let Some(attributes) = merged else {
+        return;
+    };
+    let lang = b
+        .arena_ref()
+        .get_str(StringRef::from_bytes(
+            &b.arena_ref().get_type_data(node)[..8],
+        ))
+        .to_string();
+    let Some(language) = lang
+        .split(char::is_whitespace)
+        .next()
+        .filter(|w| !w.is_empty())
+    else {
+        b.arena_mut().set_node_data(node, attributes.encode());
+        return;
+    };
+    let class = format!("language-{language}");
+    let mut classes = Vec::new();
+    let mut entries = Vec::with_capacity(attributes.entries.len() + 1);
+    for entry in attributes.entries {
+        match entry {
+            Entry::Classes(c) => classes = c,
+            other => entries.push(other),
+        }
+    }
+    classes.push(&class);
+    entries.insert(0, Entry::Classes(classes));
+    b.arena_mut()
+        .set_node_data(node, Attributes { entries }.encode());
+}
+
+/// Sets the attributes once every node exists, and settles what only the finished tree shows.
+#[cold]
+#[inline(never)]
+pub(crate) fn finish(
+    source: &str,
+    blocks: &Blocks,
+    placement: &mut Placement,
+    inlines: &mut Inlines,
+    b: &mut DocumentBuilder<'_, Mdast>,
+) {
+    let mut targets: Vec<Target<'_>> = Vec::new();
+    let nodes = std::mem::take(&mut placement.nodes);
+    for &(node, record) in &nodes {
+        let block = &blocks.items[record as usize];
+        if block.kind == Kind::Code {
+            code_attributes(source, blocks, record, node, b);
+            continue;
+        }
+        if let Some(attributes) = static_entries(source, blocks, record) {
+            add(node, record, attributes, &mut targets);
+        }
+        if block.kind == Kind::Heading && block.flags & EMPTY_LAST_LINE != 0 {
+            extend_heading_text(source, blocks, block, node, b);
+        }
+        if block.kind == Kind::Paragraph && block.flags & DESCRIPTION_TERM != 0 {
+            b.arena_mut().nodes[node as usize].node_type = MdastNodeType::DescriptionTerm as u8;
+        }
+        if block.flags & DEFERRED_ATTRIBUTES != 0
+            && let Some(d) = deferred_of(blocks, record)
+            && (inlines.kept.contains(&d.open) || cut_plain_text(source, d, node, b))
+            && let Some(attributes) =
+                Attributes::parse(&source[d.inner.start as usize..d.inner.end as usize])
+        {
+            let (target, target_record) = if d.item == u32::MAX {
+                (node, record)
+            } else {
+                (b.arena_ref().get_node(node).parent, d.item)
+            };
+            if target_record != record
+                && !targets.iter().any(|t| t.0 == target)
+                && let Some(earlier) = static_entries(source, blocks, target_record)
+            {
+                add(target, target_record, earlier, &mut targets);
+            }
+            add(target, target_record, attributes, &mut targets);
+        }
+        // A term ends with its text, before any attribute block taken off it.
+        if block.kind == Kind::Paragraph
+            && block.flags & DESCRIPTION_TERM != 0
+            && let Some(&last) = b.arena_ref().get_children(node).last()
+        {
+            let end = b.arena_ref().get_node(last).end_offset;
+            b.arena_mut().nodes[node as usize].end_offset = end;
+        }
+    }
+    for (node, record, mut attributes) in targets {
+        if let Some(class) = task_class(blocks, record)
+            && attributes
+                .entries
+                .iter()
+                .any(|e| matches!(e, Entry::Classes(_)))
+        {
+            attributes.add_class(class);
+        }
+        b.arena_mut().set_node_data(node, attributes.encode());
+    }
+    inlines.deferred = None;
+}
+
+type Target<'s> = (u32, u32, Attributes<'s>);
+
+fn add<'s>(node: u32, record: u32, attributes: Attributes<'s>, targets: &mut Vec<Target<'s>>) {
+    match targets.iter_mut().find(|t| t.0 == node) {
+        Some(t) => t.2.merge(attributes),
+        None => targets.push((node, record, attributes)),
+    }
+}
+
+/// The inline parser keeps a lone text node whole, so a deferred block in it is cut off here.
+fn cut_plain_text(
+    source: &str,
+    d: &DeferredBlock,
+    owner: u32,
+    b: &mut DocumentBuilder<'_, Mdast>,
+) -> bool {
+    let doc = b.arena_ref();
+    let &[text] = doc.get_children(owner) else {
+        return false;
+    };
+    let node = *doc.get_node(text);
+    if node.node_type != MdastNodeType::Text as u8
+        || node.start_offset > d.open
+        || node.end_offset != d.inner.end + 1
+        || StringRef::from_bytes(doc.get_type_data(text))
+            != StringRef::new(node.start_offset, node.end_offset - node.start_offset)
+    {
+        return false;
+    }
+    let bytes = source.as_bytes();
+    let mut cut = d.open;
+    while cut > node.start_offset && matches!(bytes[cut as usize - 1], b' ' | b'\t') {
+        cut -= 1;
+    }
+    let position = NodePosition {
+        start_offset: node.start_offset,
+        end_offset: cut,
+        ..NodePosition::default()
+    };
+    let value = StringRef::new(node.start_offset, cut - node.start_offset);
+    b.update_leaf(text, position, &value.as_bytes());
+    true
 }
 
 /// A block alone on a heading's last line leaves the line ending before it, which then reaches the block's line.
-#[cold]
-#[inline(never)]
-pub(crate) fn extend_text_ends(
+fn extend_heading_text(
     source: &str,
-    text_ends: &[TextEnd],
+    blocks: &Blocks,
+    block: &Block,
+    heading: u32,
     b: &mut DocumentBuilder<'_, Mdast>,
 ) {
-    for t in text_ends {
-        let doc = b.arena_ref();
-        let Some(&text) = doc
-            .get_children(t.heading)
-            .iter()
-            .rev()
-            .find(|&&c| doc.get_node(c).start_offset < t.tail_start)
-        else {
-            continue;
-        };
-        let node = *doc.get_node(text);
-        if node.node_type != MdastNodeType::Text as u8 || node.end_offset >= t.end {
-            continue;
+    let lines = block.lines(blocks);
+    let (empty, tail) = match lines {
+        [.., empty, tail] if block.flags & HEADING_TAIL != 0 => (*empty, Some(*tail)),
+        [.., empty] => (*empty, None),
+        [] => return,
+    };
+    let mut end = empty.start;
+    let mut tail_start = u32::MAX;
+    if let Some(tail) = tail {
+        tail_start = tail.start;
+        let bytes = source.as_bytes();
+        end = tail.start;
+        while end < tail.end && matches!(bytes[end as usize], b' ' | b'\t') {
+            end += 1;
         }
-        let mut data = doc.get_type_data(text).to_vec();
-        if t.tail_start < t.end {
-            let mut value = doc.get_str(StringRef::from_bytes(&data)).to_string();
-            value.push_str(&source[t.tail_start as usize..t.end as usize]);
-            data = b.alloc_string(&value).as_bytes().to_vec();
-        }
-        let position = NodePosition {
-            start_offset: node.start_offset,
-            end_offset: t.end,
-            ..NodePosition::default()
-        };
-        b.update_leaf(text, position, &data);
     }
+    let doc = b.arena_ref();
+    let Some(&text) = doc
+        .get_children(heading)
+        .iter()
+        .rev()
+        .find(|&&c| doc.get_node(c).start_offset < tail_start)
+    else {
+        return;
+    };
+    let node = *doc.get_node(text);
+    if node.node_type != MdastNodeType::Text as u8 || node.end_offset >= end {
+        return;
+    }
+    let mut data = doc.get_type_data(text).to_vec();
+    if tail_start < end {
+        let mut value = doc.get_str(StringRef::from_bytes(&data)).to_string();
+        value.push_str(&source[tail_start as usize..end as usize]);
+        data = b.alloc_string(&value).as_bytes().to_vec();
+    }
+    let position = NodePosition {
+        start_offset: node.start_offset,
+        end_offset: end,
+        ..NodePosition::default()
+    };
+    b.update_leaf(text, position, &data);
+}
+
+pub(crate) fn is_container(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Blockquote
+            | Kind::List
+            | Kind::ListItem
+            | Kind::FootnoteDefinition
+            | Kind::Table
+            | Kind::TableRow
+            | Kind::ContainerDirective
+            | Kind::DescriptionList
+            | Kind::DescriptionDetails
+    )
 }

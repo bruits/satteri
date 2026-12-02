@@ -9,8 +9,8 @@ use satteri_ast::mdast::{
 use crate::Span;
 use crate::attributes;
 use crate::block::{
-    Block, Blocks, DESCRIPTION_TERM, FENCED, HAS_ATTRIBUTES, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL,
-    Kind, ORDERED, SPREAD,
+    Block, Blocks, FENCED, HAS_ATTRIBUTES, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, ORDERED,
+    SPREAD,
 };
 use crate::defs::{Definitions, emit_definition};
 use crate::directive;
@@ -46,10 +46,14 @@ pub(crate) fn emit<'a>(
     let mut scratch = String::new();
     let mut table_data = Vec::new();
     let mut directive_data = Vec::new();
-    let mut attribute_cursor = 0;
-    let mut text_ends = Vec::new();
+    let mut placement = attributes::Placement::default();
+    inlines.set_attributes(options);
     for block in &blocks.items {
         let pos = position(block.start, block.end);
+        if block.flags & HAS_ATTRIBUTES != 0 {
+            let node = b.arena_ref().len() as u32;
+            attributes::before(blocks, block, &mut placement, node, inlines);
+        }
         match block.kind {
             Kind::Paragraph
             | Kind::Heading
@@ -68,17 +72,6 @@ pub(crate) fn emit<'a>(
                 let id = b.open_node_with_position(node_type, pos, data);
                 if block.kind == Kind::DirectiveLabel {
                     directive::mark_label(&mut b, id);
-                }
-                if block.flags & (HAS_ATTRIBUTES | DESCRIPTION_TERM) != 0 {
-                    attributes::apply(
-                        source,
-                        block.flags,
-                        blocks,
-                        &mut attribute_cursor,
-                        id,
-                        &mut b,
-                        &mut text_ends,
-                    );
                 }
                 inlines.keep_first_indent = block.flags & KEEP_FIRST_INDENT != 0;
                 inlines.parse(
@@ -207,8 +200,8 @@ pub(crate) fn emit<'a>(
             }
         }
     }
-    if !text_ends.is_empty() {
-        attributes::extend_text_ends(source, &text_ends, &mut b);
+    if !placement.is_idle() {
+        attributes::finish(source, blocks, &mut placement, inlines, &mut b);
     }
     b.close_node();
     b.finish()

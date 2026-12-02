@@ -1,4 +1,4 @@
-use super::{Block, DESCRIPTION_TERM, Kind, Open, Parser, SPREAD, is_space_or_tab};
+use super::{Block, DESCRIPTION_TERM, HAS_ATTRIBUTES, Kind, Open, Parser, SPREAD, is_space_or_tab};
 use crate::defs::{Definitions, take_definitions};
 
 impl Parser<'_, '_> {
@@ -95,7 +95,7 @@ impl Parser<'_, '_> {
             end -= 1;
         }
         let mut term = p;
-        term.flags |= DESCRIPTION_TERM;
+        term.flags |= DESCRIPTION_TERM | HAS_ATTRIBUTES;
         term.end = end as u32;
         let list = match reopens {
             Some((list, _)) => {
