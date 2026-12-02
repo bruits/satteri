@@ -159,6 +159,7 @@ struct Parser<'a, 'd> {
     pending_task: Option<(u32, u8, u32)>,
     empty_item_closed: bool,
     one_line_code: Option<u32>,
+    fence_settled: bool,
 }
 
 impl Blocks {
@@ -202,6 +203,7 @@ pub(crate) fn parse_blocks(
         pending_task: None,
         empty_item_closed: false,
         one_line_code: None,
+        fence_settled: false,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -241,6 +243,7 @@ pub(crate) fn parse_blocks(
             _ => false,
         };
         if unclosed {
+            p.fence_settled = true;
             let b = &mut p.out.items[leaf.record as usize];
             b.end = bytes.len() as u32;
             if matches!(leaf.kind, LeafKind::Html(_)) {
@@ -844,6 +847,7 @@ impl<'a> Parser<'a, '_> {
                         && self.closing_fence(ch, len)
                     {
                         self.leaf_end(self.line_end);
+                        self.fence_settled = true;
                         self.close_leaf();
                         return;
                     }
@@ -1270,6 +1274,18 @@ impl<'a> Parser<'a, '_> {
                     } else {
                         b.end = line.end.max(leaf.last_indented_end);
                         break;
+                    }
+                }
+            }
+            LeafKind::Fenced { .. } if !std::mem::take(&mut self.fence_settled) => {
+                let b = &mut self.out.items[record];
+                if b.line_count > 0 {
+                    let line = self.out.lines[(b.first_line + b.line_count - 1) as usize];
+                    if self.src[line.start as usize..line.end as usize]
+                        .iter()
+                        .all(|&c| is_space_or_tab(c))
+                    {
+                        b.line_count -= 1;
                     }
                 }
             }
