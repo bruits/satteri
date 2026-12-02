@@ -931,6 +931,10 @@ impl<'a> Parser<'a, '_> {
                 && c == b'<'
                 && let Some(kind) = self.html_start(!in_paragraph)
             {
+                // Remark keeps the containers of a lazy line open for a type-7 block.
+                if kind == 7 && maybe_lazy && !all_matched && !opened {
+                    depth = self.open.len();
+                }
                 self.add_leaf(&mut depth, LeafKind::Html(kind), Kind::Html, self.offset);
                 leaf_is_container = true;
                 opened = true;
