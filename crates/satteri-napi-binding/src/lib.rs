@@ -18,12 +18,81 @@ use satteri_pulldown_cmark::Options;
 
 mod generated;
 
-// N-API can copy UTF-16 directly into V8; avoid V8 decoding large non-ASCII output.
+// V8 decodes non-ASCII UTF-8 far slower than it copies UTF-16, most of all on dense CJK text.
 fn encode_output(value: String) -> Either<String, Utf16String> {
     if value.is_ascii() {
         Either::A(value)
     } else {
-        Either::B(value.into())
+        Either::B(utf16_units(&value).into())
+    }
+}
+
+/// Widens ASCII runs in bulk, where `encode_utf16().collect()` pushes one unit at a time.
+fn utf16_units(value: &str) -> Vec<u16> {
+    let mut units = Vec::with_capacity(value.len());
+    let mut rest = value;
+    loop {
+        let bytes = rest.as_bytes();
+        if bytes.first_chunk().is_some_and(is_ascii_block) {
+            let run = ascii_prefix_len(bytes);
+            units.extend(bytes[..run].iter().map(|&b| u16::from(b)));
+            rest = &rest[run..];
+            continue;
+        }
+        let mut chars = rest.chars();
+        let Some(c) = chars.next() else { break };
+        match u16::try_from(u32::from(c)) {
+            Ok(unit) => units.push(unit),
+            Err(_) => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+        }
+        rest = chars.as_str();
+    }
+    units
+}
+
+fn is_ascii_block(block: &[u8; 16]) -> bool {
+    u128::from_ne_bytes(*block) & 0x8080_8080_8080_8080_8080_8080_8080_8080 == 0
+}
+
+fn ascii_prefix_len(bytes: &[u8]) -> usize {
+    let mut len = 0;
+    while let Some(block) = bytes[len..].first_chunk()
+        && is_ascii_block(block)
+    {
+        len += 16;
+    }
+    len + bytes[len..].iter().take_while(|b| b.is_ascii()).count()
+}
+
+/// Long sources arrive as UTF-8 bytes: napi transcodes any string V8 widened to two bytes far slower.
+pub enum SourceArg<'a> {
+    Text(String),
+    Utf8(&'a [u8]),
+}
+
+impl FromNapiValue for SourceArg<'_> {
+    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
+        // `Either` formats a mismatch error for every value that misses its first variant.
+        let mut value_type = 0;
+        // SAFETY: `env` and `value` are live napi handles, as `from_napi_value` requires.
+        unsafe {
+            check_status!(sys::napi_typeof(env, value, &mut value_type))?;
+            if value_type == sys::ValueType::napi_string {
+                String::from_napi_value(env, value).map(SourceArg::Text)
+            } else {
+                <&[u8]>::from_napi_value(env, value).map(SourceArg::Utf8)
+            }
+        }
+    }
+}
+
+impl SourceArg<'_> {
+    fn as_str(&self) -> Result<&str> {
+        match self {
+            SourceArg::Text(text) => Ok(text),
+            SourceArg::Utf8(bytes) => simdutf8::basic::from_utf8(bytes)
+                .map_err(|_| napi::Error::from_reason("source is not valid UTF-8")),
+        }
     }
 }
 
@@ -1092,16 +1161,17 @@ pub struct MarkdownHtmlOneShot {
 #[napi]
 pub fn markdown_to_html_fast(
     env: Env,
-    source: String,
+    #[napi(ts_arg_type = "string | Uint8Array")] source: SourceArg,
     parse_options: u32,
     convert_options: Option<JsConvertOptions>,
 ) -> Result<MarkdownHtmlOneShot> {
+    let source = source.as_str()?;
     let opts = parser_options(parse_options, false);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
     // Skip position tracking entirely: HTML output never reads positions, so
     // the per-node `cursor.offset_to_line_col` calls + `LineIndex` per-line
     // ASCII scan are pure waste in this code path.
-    with_source_document(&source, opts, |mdast, _| {
+    with_source_document(source, opts, |mdast, _| {
         let frontmatter = extract_mdast_frontmatter(mdast);
         let html = mdast_to_html_pooled(mdast, &convert_opts);
         Ok(MarkdownHtmlOneShot {
@@ -1165,12 +1235,13 @@ fn to_js_fast_impl(
 #[napi]
 pub fn mdx_to_js_fast(
     env: Env,
-    source: String,
+    #[napi(ts_arg_type = "string | Uint8Array")] source: SourceArg,
     parse_options: u32,
     options: Option<JsMdxOptions>,
     convert_options: Option<JsConvertOptions>,
 ) -> Result<MdxJsOneShot> {
-    to_js_fast_impl(env, &source, parse_options, options, convert_options, true)
+    let source = source.as_str()?;
+    to_js_fast_impl(env, source, parse_options, options, convert_options, true)
 }
 
 /// Plain-Markdown variant of [`mdx_to_js_fast`]: MDX syntax stays literal text.
@@ -1179,12 +1250,13 @@ pub fn mdx_to_js_fast(
 #[napi]
 pub fn markdown_to_js_fast(
     env: Env,
-    source: String,
+    #[napi(ts_arg_type = "string | Uint8Array")] source: SourceArg,
     parse_options: u32,
     options: Option<JsMdxOptions>,
     convert_options: Option<JsConvertOptions>,
 ) -> Result<MdxJsOneShot> {
-    to_js_fast_impl(env, &source, parse_options, options, convert_options, false)
+    let source = source.as_str()?;
+    to_js_fast_impl(env, source, parse_options, options, convert_options, false)
 }
 
 /// Compile a HAST handle's arena to MDX JavaScript. Does not consume the handle.
@@ -1405,5 +1477,31 @@ mod document_pool_tests {
         })
         .unwrap();
         assert!(MDAST_ARENA_POOL.with(|pool| !pool.borrow().is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod output_encoding_tests {
+    use super::*;
+
+    #[test]
+    fn utf16_units_match_std_across_ascii_block_edges() {
+        let fills = [
+            "",
+            "a",
+            "fifteen bytes!!",
+            "sixteen bytes!!!",
+            "seventeen bytes!!",
+        ];
+        let chars = ["é", "→", "日本語", "😀", "\u{10FFFF}", "<p>"];
+        for lead in fills {
+            for c in chars {
+                for tail in fills {
+                    let text = format!("{lead}{c}{tail}{c}{lead}{lead}");
+                    let expected: Vec<u16> = text.encode_utf16().collect();
+                    assert_eq!(utf16_units(&text), expected, "{text:?}");
+                }
+            }
+        }
     }
 }

@@ -18,6 +18,7 @@ satteri-mdxjs = { workspace = true, optional = true }
 satteri-parser = { workspace = true }
 satteri-plugin-api = { workspace = true }
 satteri-pulldown-cmark = { workspace = true, features = ["std"] }
+simdutf8 = "0.1.5"
 
 [features]
 default = ["mdx", "from-html"]
