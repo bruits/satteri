@@ -11,7 +11,7 @@ pub(crate) mod mdx {
         false
     }
 
-    impl super::Parser<'_, '_> {
+    impl<const MDX: bool> super::Parser<'_, '_, MDX> {
         pub(super) fn mdx_esm(&mut self, _: &mut usize) -> bool {
             false
         }
@@ -205,7 +205,7 @@ struct Leaf {
     last_indented_end: u32,
 }
 
-struct Parser<'a, 'd> {
+struct Parser<'a, 'd, const MDX: bool> {
     text: &'a str,
     src: &'a [u8],
     options: u32,
@@ -234,8 +234,6 @@ struct Parser<'a, 'd> {
     after_prefixes: usize,
     /// The last description list closed, as (record, index of its close), which a following term may reopen.
     closed_description_list: Option<(u32, u32)>,
-    /// Indent that makes indented code; MDX has none, so any indent may start a block.
-    code_indent: u32,
     /// The paragraph continues through the lines that start before this offset, without opening containers.
     #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
     mdx_hold: usize,
@@ -262,10 +260,24 @@ pub(crate) fn parse_blocks(
     source: &str,
     options: u32,
     definitions: &mut Definitions,
+    out: Blocks,
+) -> Blocks {
+    if options & ENABLE_MDX != 0 {
+        parse_blocks_with::<true>(source, options, definitions, out)
+    } else {
+        parse_blocks_with::<false>(source, options, definitions, out)
+    }
+}
+
+/// MDX documents get their own instance of the line parser, so plain Markdown pays nothing for its rules.
+fn parse_blocks_with<const MDX: bool>(
+    source: &str,
+    options: u32,
+    definitions: &mut Definitions,
     mut out: Blocks,
 ) -> Blocks {
     out.clear();
-    let mut p = Parser {
+    let mut p = Parser::<MDX> {
         text: source,
         src: source.as_bytes(),
         options,
@@ -292,11 +304,6 @@ pub(crate) fn parse_blocks(
         at_eof: false,
         after_prefixes: 0,
         closed_description_list: None,
-        code_indent: if options & ENABLE_MDX != 0 {
-            u32::MAX
-        } else {
-            CODE_INDENT
-        },
         mdx_hold: 0,
         indent_only_line: 0,
     };
@@ -761,7 +768,10 @@ static START: [u8; 256] = {
     t
 };
 
-impl<'a> Parser<'a, '_> {
+impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
+    /// Indent that makes indented code; MDX has none, so any indent may start a block.
+    const INDENTED: u32 = if MDX { u32::MAX } else { CODE_INDENT };
+
     #[inline]
     fn peek(&self, at: usize) -> u8 {
         if at < self.line_end {
@@ -850,7 +860,7 @@ impl<'a> Parser<'a, '_> {
                 if (i < end && bytes[i] == b'\t')
                     || (i < end
                         && bytes[i] == ch
-                        && (i - start <= 3 || (i - start) < self.code_indent as usize))
+                        && (i - start <= 3 || (i - start) < Self::INDENTED as usize))
                 {
                     return false;
                 }
@@ -878,12 +888,12 @@ impl<'a> Parser<'a, '_> {
             return true;
         }
         let class = START[bytes[i] as usize];
-        if class != 0
-            && (class & MAY_START != 0
-                || (leaf.is_none()
-                    && i == start
-                    && self.options & ENABLE_MDX != 0
-                    && mdx::esm_start(&bytes[i..])))
+        if class & MAY_START != 0
+            || (MDX
+                && class & MAY_START_ESM != 0
+                && leaf.is_none()
+                && i == start
+                && mdx::esm_start(&bytes[i..]))
         {
             return false;
         }
@@ -949,7 +959,7 @@ impl<'a> Parser<'a, '_> {
             let c = self.open[matched];
             let ok = match c.kind {
                 Kind::Blockquote => {
-                    if (self.indent <= 3 || self.indent < self.code_indent)
+                    if (self.indent <= 3 || self.indent < Self::INDENTED)
                         && self.peek(self.first_nonspace) == b'>'
                     {
                         self.advance_to(self.first_nonspace + 1);
@@ -1001,7 +1011,7 @@ impl<'a> Parser<'a, '_> {
             self.find_first_nonspace();
             match leaf.kind {
                 LeafKind::Fenced { ch, len, indent } => {
-                    if (self.indent <= 3 || self.indent < self.code_indent)
+                    if (self.indent <= 3 || self.indent < Self::INDENTED)
                         && self.peek(self.first_nonspace) == ch
                         && self.closing_fence(ch, len)
                     {
@@ -1082,14 +1092,11 @@ impl<'a> Parser<'a, '_> {
                 break;
             }
             self.find_first_nonspace();
-            let indented = self.indent >= CODE_INDENT && self.indent >= self.code_indent;
+            let indented = self.indent >= CODE_INDENT && self.indent >= Self::INDENTED;
             let c = self.peek(self.first_nonspace);
             let class = START[c as usize];
             if !indented && class & MAY_START == 0 {
-                if class & MAY_START_ESM != 0
-                    && self.options & ENABLE_MDX != 0
-                    && self.mdx_esm(&mut depth)
-                {
+                if MDX && class & MAY_START_ESM != 0 && self.mdx_esm(&mut depth) {
                     return;
                 }
                 break;
@@ -1147,7 +1154,7 @@ impl<'a> Parser<'a, '_> {
                 self.set_blank_flags(depth, false);
                 return;
             }
-            if matches!(c, b'<' | b'{') && self.options & ENABLE_MDX != 0 {
+            if MDX && matches!(c, b'<' | b'{') {
                 if self.mdx_flow(&mut depth, c) {
                     return;
                 }
@@ -1202,7 +1209,7 @@ impl<'a> Parser<'a, '_> {
                 interrupt = false;
                 continue;
             }
-            if (self.indent < 4 || self.indent < self.code_indent)
+            if (self.indent < 4 || self.indent < Self::INDENTED)
                 && let Some((width, marker, start_num)) = self.list_marker(interrupting)
             {
                 self.open_list_item(&mut depth, width, marker, start_num);
@@ -1947,7 +1954,7 @@ impl<'a> Parser<'a, '_> {
             self.advance_offset(1, true);
         }
         let mut i = self.column - save_column;
-        let wide = i > 4 && self.code_indent != CODE_INDENT;
+        let wide = MDX && i > 4;
         if wide {
             while is_space_or_tab(self.peek(self.offset)) {
                 self.advance_offset(1, true);

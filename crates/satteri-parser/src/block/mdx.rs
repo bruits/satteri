@@ -29,7 +29,7 @@ pub(crate) fn esm_start(line: &[u8]) -> bool {
         }
 }
 
-impl Parser<'_, '_> {
+impl<const MDX: bool> Parser<'_, '_, MDX> {
     /// ESM opens only in the first column, outside any container but a list whose item closed.
     #[inline(never)]
     pub(super) fn mdx_esm(&mut self, depth: &mut usize) -> bool {

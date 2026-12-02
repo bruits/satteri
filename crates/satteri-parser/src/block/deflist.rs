@@ -1,7 +1,7 @@
 use super::{Block, DESCRIPTION_TERM, HAS_ATTRIBUTES, Kind, Open, Parser, SPREAD, is_space_or_tab};
 use crate::defs::{Definitions, take_definitions};
 
-impl Parser<'_, '_> {
+impl<const MDX: bool> Parser<'_, '_, MDX> {
     #[inline(never)]
     pub(super) fn open_definition(&mut self, depth: &mut usize, in_paragraph: bool) -> bool {
         let marker = self.first_nonspace;

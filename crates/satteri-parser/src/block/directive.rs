@@ -5,7 +5,7 @@ use super::{
 use crate::Span;
 use crate::directive::{colon_run, interrupts, parse};
 
-impl Parser<'_, '_> {
+impl<const MDX: bool> Parser<'_, '_, MDX> {
     pub(super) fn directive_ends_leaf(&mut self, all_matched: bool, leaf_matched: bool) -> bool {
         let Some(leaf) = self.leaf else { return false };
         self.find_first_nonspace();
@@ -25,13 +25,13 @@ impl Parser<'_, '_> {
                 .open
                 .iter()
                 .any(|c| c.kind == Kind::ContainerDirective && run >= c.content_indent);
-        if self.indent < self.code_indent
+        if self.indent < Self::INDENTED
             && (interrupts(&self.src[s..self.line_end]) || closes_from_lazy_line)
         {
             return true;
         }
         paragraph
-            && self.indent < self.code_indent
+            && self.indent < Self::INDENTED
             && self.fence_closes(self.open.len(), run).is_some()
     }
 
@@ -128,7 +128,7 @@ impl Parser<'_, '_> {
         let mut at = self.offset;
         let mut column = self.column;
         while at < self.line_end
-            && column - self.column < self.code_indent - 1
+            && column - self.column < Self::INDENTED - 1
             && is_space_or_tab(self.src[at])
         {
             column += if self.src[at] == b'\t' {

@@ -20,7 +20,7 @@ pub(super) struct HeadingBlock {
     pub tail: Option<usize>,
 }
 
-impl Parser<'_, '_> {
+impl<const MDX: bool> Parser<'_, '_, MDX> {
     #[cold]
     #[inline(never)]
     pub(super) fn heading_block(&self, start: usize, end: usize) -> Option<HeadingBlock> {
@@ -33,9 +33,7 @@ impl Parser<'_, '_> {
         let (open, close) = (start + open, start + close);
         Attributes::parse(&self.text[open + 1..close])?;
         #[cfg(feature = "mdx")]
-        if self.options & crate::ENABLE_MDX != 0
-            && crate::mdx::is_expression(&self.text[open + 1..close])
-        {
+        if MDX && crate::mdx::is_expression(&self.text[open + 1..close]) {
             return None;
         }
         let tail = self.src[close + 1..end]
@@ -175,7 +173,7 @@ struct TrailingBlock {
     lead: Lead,
 }
 
-impl Parser<'_, '_> {
+impl<const MDX: bool> Parser<'_, '_, MDX> {
     /// Gives each `{...}` ending a paragraph, cell, term or heading to its block, as markdown-it-attrs places them.
     #[cold]
     #[inline(never)]
