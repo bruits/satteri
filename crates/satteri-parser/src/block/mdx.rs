@@ -3,7 +3,7 @@ use crate::inline::mdx::{BANG, NOT_A_TAG};
 use crate::mdx::{
     ContainerLineCheck, Esm, is_jsx_name_start, scan_mdx_esm, scan_mdx_expression_block,
     scan_mdx_inline_expression, scan_mdx_inline_expression_in_container, scan_mdx_jsx_block,
-    scan_mdx_jsx_tag_end_in, try_parse_esm,
+    scan_mdx_jsx_tag_end_in, try_parse_esm, validate_expression_body,
 };
 
 pub(crate) const ESM: u8 = b'e';
@@ -124,8 +124,21 @@ impl Parser<'_, '_> {
                 // A flow expression cannot continue on a lazy line, which micromark rejects outright.
                 let lazy = all > 0
                     && scan_mdx_inline_expression_in_container(rest, &check_all, false).is_none();
-                if lazy || scan_mdx_inline_expression(rest).is_none() {
-                    error = Some(UNCLOSED_EXPRESSION);
+                let inline = match check {
+                    Some(check) => scan_mdx_inline_expression_in_container(rest, check, true),
+                    None => scan_mdx_inline_expression(rest),
+                };
+                match inline {
+                    Some((_, _, len)) if !lazy => {
+                        if start + len > self.line_end {
+                            hold = start + len;
+                        }
+                        // micromark parses the body before it sees the text after `}`.
+                        if at == 0 || start + len <= self.line_end {
+                            self.mdx_validate(start + 1, start + len - 1);
+                        }
+                    }
+                    _ => error = Some(UNCLOSED_EXPRESSION),
                 }
             } else {
                 match rest.get(1) {
@@ -178,6 +191,18 @@ impl Parser<'_, '_> {
         }
         self.mdx_leaf(depth, FLOW, start, start + len);
         true
+    }
+
+    fn mdx_validate(&mut self, from: usize, to: usize) {
+        let mut allocator = oxc_allocator::Allocator::default();
+        if let Some((offset, detail)) =
+            validate_expression_body(&self.text[from..to], &mut allocator)
+        {
+            self.out.mdx_errors.push((
+                from + offset,
+                format!("Could not parse expression with oxc: {detail}"),
+            ));
+        }
     }
 
     /// The first line after this one and before `end` that does not continue the first `depth` containers.

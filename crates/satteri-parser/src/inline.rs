@@ -40,6 +40,8 @@ mod mdx {
         ) {
         }
 
+        pub(super) fn mdx_alt_expression(&mut self, _: &Ctx<'_>, _: &Mark, _: &mut String) {}
+
         pub(super) fn mdx_orphan_close(&mut self, _: &Ctx<'_>, _: &Mark) -> bool {
             false
         }
@@ -1616,7 +1618,7 @@ impl Inlines {
                 if image {
                     let mut alt = std::mem::take(&mut self.alt);
                     alt.clear();
-                    self.collect_alt(text, m.child, content_start, info.content_end, &mut alt);
+                    self.collect_alt(ctx, m.child, content_start, info.content_end, &mut alt);
                     let alt_ref = if alt.is_empty() {
                         StringRef::empty()
                     } else {
@@ -1741,7 +1743,8 @@ impl Inlines {
     }
 
     #[inline(never)]
-    fn collect_alt(&mut self, text: &str, first: u32, from: u32, to: u32, alt: &mut String) {
+    fn collect_alt(&mut self, ctx: &Ctx<'_>, first: u32, from: u32, to: u32, alt: &mut String) {
+        let text = ctx.text;
         let mut frames = std::mem::take(&mut self.alt_frames);
         frames.clear();
         let mut cur = first;
@@ -1784,7 +1787,7 @@ impl Inlines {
                 K::Html => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
                 K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
-                K::Expr => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
+                K::Expr => self.mdx_alt_expression(ctx, &m, alt),
                 K::SoftWs => alt.push_str(&text[m.data as usize..m.child as usize]),
                 K::HardBreak if m.flags & SOFT != 0 => {
                     alt.push_str(&text[(m.pos + m.count) as usize..m.data as usize]);

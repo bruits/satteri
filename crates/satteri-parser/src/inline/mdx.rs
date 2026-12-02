@@ -92,6 +92,30 @@ impl Inlines {
         at: NodePosition,
     ) {
         let (from, to) = (m.pos + 1, m.end - 1);
+        let value = match self.mdx_checked_value(ctx, m) {
+            Some(v) => b.alloc_string(&v),
+            None => ctx.str_ref(&self.segs, b, from, to),
+        };
+        b.add_leaf_with_position(
+            MdastNodeType::MdxTextExpression as u8,
+            at,
+            &ExpressionData { value }.to_bytes(),
+        );
+    }
+
+    /// A closing tag with nothing open is dropped from the text around it, which stays one node.
+    /// mdx-js counts an expression's value in an image's alt text.
+    #[inline(never)]
+    pub(super) fn mdx_alt_expression(&mut self, ctx: &Ctx<'_>, m: &Mark, alt: &mut String) {
+        match self.mdx_checked_value(ctx, m) {
+            Some(value) => alt.push_str(&value),
+            None => alt.push_str(&ctx.text[m.pos as usize + 1..m.end as usize - 1]),
+        }
+    }
+
+    /// The expression's value when it differs from its source text, after reporting a parse error.
+    fn mdx_checked_value(&mut self, ctx: &Ctx<'_>, m: &Mark) -> Option<String> {
+        let (from, to) = (m.pos + 1, m.end - 1);
         let mut stops = Vec::new();
         let value = expression_value(ctx, &self.segs, from, to, &mut stops);
         let body = value
@@ -107,18 +131,9 @@ impl Inlines {
                 format!("Could not parse expression with oxc: {detail}"),
             ));
         }
-        let value = match value {
-            Some(v) => b.alloc_string(&v),
-            None => ctx.str_ref(&self.segs, b, from, to),
-        };
-        b.add_leaf_with_position(
-            MdastNodeType::MdxTextExpression as u8,
-            at,
-            &ExpressionData { value }.to_bytes(),
-        );
+        value
     }
 
-    /// A closing tag with nothing open is dropped from the text around it, which stays one node.
     #[inline(never)]
     pub(super) fn mdx_orphan_close(&mut self, ctx: &Ctx<'_>, m: &Mark) -> bool {
         if self.mdx.has_open() || ctx.text.as_bytes().get(m.pos as usize + 1) != Some(&b'/') {
