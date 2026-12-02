@@ -227,10 +227,10 @@ pub(crate) fn block_len(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-pub(crate) fn block_open(src: &[u8], end: usize) -> Option<usize> {
-    let line_start = memchr::memrchr2(b'\n', b'\r', &src[..end]).map_or(0, |i| i + 1);
-    memchr::memchr_iter(b'{', &src[line_start..end])
-        .map(|i| line_start + i)
+/// The first `{` from `from` whose block ends exactly at `end`.
+pub(crate) fn block_open(src: &[u8], from: usize, end: usize) -> Option<usize> {
+    memchr::memchr_iter(b'{', &src[from..end])
+        .map(|i| from + i)
         .find(|&open| block_len(&src[open..]) == Some(end - open))
 }
 
@@ -240,7 +240,11 @@ pub(crate) fn chain_start(text: &str, open: usize) -> usize {
     let mut start = open;
     while start > 0
         && src[start - 1] == b'}'
-        && let Some(earlier) = block_open(src, start)
+        && let Some(earlier) = block_open(
+            src,
+            memchr::memrchr2(b'\n', b'\r', &src[..start]).map_or(0, |i| i + 1),
+            start,
+        )
         && Attributes::parse(&text[earlier + 1..start - 1]).is_some()
     {
         start = earlier;
@@ -324,22 +328,6 @@ pub(crate) fn before(
 fn deferred_of(blocks: &Blocks, record: u32) -> Option<&DeferredBlock> {
     let i = blocks.deferred.partition_point(|d| d.owner < record);
     blocks.deferred.get(i).filter(|d| d.owner == record)
-}
-
-fn static_entries<'s>(source: &'s str, blocks: &Blocks, record: u32) -> Option<Attributes<'s>> {
-    let entries = &blocks.attributes;
-    let from = entries.partition_point(|&(r, _)| r < record);
-    let mut merged: Option<Attributes<'s>> = None;
-    for &(_, span) in entries[from..].iter().take_while(|&&(r, _)| r == record) {
-        if let Some(attributes) = Attributes::parse(&source[span.start as usize..span.end as usize])
-        {
-            match &mut merged {
-                Some(m) => m.merge(attributes),
-                None => merged = Some(attributes),
-            }
-        }
-    }
-    merged
 }
 
 /// `hProperties` replaces the class GFM gives a task item or its list, so that class joins any attribute classes.
@@ -437,14 +425,39 @@ pub(crate) fn finish(
 ) {
     let mut targets: Vec<Target<'_>> = Vec::new();
     let nodes = std::mem::take(&mut placement.nodes);
+    let (mut entry, mut deferred) = (0, 0);
     for &(node, record) in &nodes {
         let block = &blocks.items[record as usize];
+        while blocks
+            .attributes
+            .get(entry)
+            .is_some_and(|&(r, _)| r < record)
+        {
+            entry += 1;
+        }
+        while blocks
+            .deferred
+            .get(deferred)
+            .is_some_and(|d| d.owner < record)
+        {
+            deferred += 1;
+        }
         if block.kind == Kind::Code {
             code_attributes(source, blocks, record, node, b);
             continue;
         }
-        if let Some(attributes) = static_entries(source, blocks, record) {
-            add(node, record, attributes, &mut targets);
+        let own = blocks.attributes[entry..]
+            .iter()
+            .take_while(|&&(r, _)| r == record)
+            .filter_map(|&(_, span)| {
+                Attributes::parse(&source[span.start as usize..span.end as usize])
+            })
+            .reduce(|mut a, later| {
+                a.merge(later);
+                a
+            });
+        if let Some(attributes) = own {
+            targets.push((node, record, attributes));
         }
         if block.kind == Kind::Heading && block.flags & EMPTY_LAST_LINE != 0 {
             extend_heading_text(source, blocks, block, node, b);
@@ -453,8 +466,8 @@ pub(crate) fn finish(
             b.arena_mut().nodes[node as usize].node_type = MdastNodeType::DescriptionTerm as u8;
         }
         if block.flags & DEFERRED_ATTRIBUTES != 0
-            && let Some(d) = deferred_of(blocks, record)
-            && (inlines.kept.contains(&d.open) || cut_plain_text(source, d, node, b))
+            && let Some(d) = blocks.deferred.get(deferred).filter(|d| d.owner == record)
+            && (inlines.kept.binary_search(&d.open).is_ok() || cut_plain_text(source, d, node, b))
             && let Some(attributes) =
                 Attributes::parse(&source[d.inner.start as usize..d.inner.end as usize])
         {
@@ -463,13 +476,7 @@ pub(crate) fn finish(
             } else {
                 (b.arena_ref().get_node(node).parent, d.item)
             };
-            if target_record != record
-                && !targets.iter().any(|t| t.0 == target)
-                && let Some(earlier) = static_entries(source, blocks, target_record)
-            {
-                add(target, target_record, earlier, &mut targets);
-            }
-            add(target, target_record, attributes, &mut targets);
+            targets.push((target, target_record, attributes));
         }
         // A term ends with its text, before any attribute block taken off it.
         if block.kind == Kind::Paragraph
@@ -480,12 +487,21 @@ pub(crate) fn finish(
             b.arena_mut().nodes[node as usize].end_offset = end;
         }
     }
-    for (node, record, mut attributes) in targets {
-        if let Some(class) = task_class(blocks, record)
-            && attributes
-                .entries
-                .iter()
-                .any(|e| matches!(e, Entry::Classes(_)))
+    // A node's attributes merge in the order they were found: its own blocks first, then any deferred one.
+    targets.sort_by_key(|t| t.0);
+    let mut merged: Vec<Target<'_>> = Vec::with_capacity(targets.len());
+    for target in targets {
+        match merged.last_mut() {
+            Some(last) if last.0 == target.0 => last.2.merge(target.2),
+            _ => merged.push(target),
+        }
+    }
+    for (node, record, mut attributes) in merged {
+        if attributes
+            .entries
+            .iter()
+            .any(|e| matches!(e, Entry::Classes(_)))
+            && let Some(class) = task_class(blocks, record)
         {
             attributes.add_class(class);
         }
@@ -495,13 +511,6 @@ pub(crate) fn finish(
 }
 
 type Target<'s> = (u32, u32, Attributes<'s>);
-
-fn add<'s>(node: u32, record: u32, attributes: Attributes<'s>, targets: &mut Vec<Target<'s>>) {
-    match targets.iter_mut().find(|t| t.0 == node) {
-        Some(t) => t.2.merge(attributes),
-        None => targets.push((node, record, attributes)),
-    }
-}
 
 /// The inline parser keeps a lone text node whole, so a deferred block in it is cut off here.
 fn cut_plain_text(

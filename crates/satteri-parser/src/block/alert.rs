@@ -5,6 +5,7 @@ pub(super) const ALERT_BODY: u8 = 16;
 const ALERT_TYPES: [&[u8]; 5] = [b"note", b"tip", b"important", b"warning", b"caution"];
 
 impl Parser<'_, '_> {
+    #[inline(never)]
     pub(super) fn open_alert(&mut self, depth: &mut usize) -> bool {
         let at = self.offset + usize::from(self.partial_tab);
         if !is_alert_tag(&self.src[at.min(self.line_end)..self.line_end]) {

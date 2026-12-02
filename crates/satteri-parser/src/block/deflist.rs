@@ -2,6 +2,7 @@ use super::{Block, DESCRIPTION_TERM, HAS_ATTRIBUTES, Kind, Open, Parser, SPREAD,
 use crate::defs::{Definitions, take_definitions};
 
 impl Parser<'_, '_> {
+    #[inline(never)]
     pub(super) fn open_definition(&mut self, depth: &mut usize, in_paragraph: bool) -> bool {
         let marker = self.first_nonspace;
         if !matches!(self.peek(marker + 1), b' ' | b'\t' | b'\n') {

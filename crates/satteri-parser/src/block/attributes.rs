@@ -106,6 +106,8 @@ impl Parser<'_, '_> {
     }
 
     /// A trailing `{...}` in a fence's info string holds the code block's attributes; returns where the info then ends.
+    #[cold]
+    #[inline(never)]
     pub(super) fn fence_attributes(
         &self,
         info_start: usize,
@@ -115,7 +117,10 @@ impl Parser<'_, '_> {
         while end > info_start && is_space_or_tab(self.src[end - 1]) {
             end -= 1;
         }
-        let open = block_open(self.src, end).filter(|&open| open >= info_start)?;
+        if end == 0 || self.src[end - 1] != b'}' {
+            return None;
+        }
+        let open = block_open(self.src, info_start, end)?;
         let escaped = |at: usize| {
             self.src[..at]
                 .iter()
@@ -220,20 +225,24 @@ impl Parser<'_, '_> {
     }
 
     fn remove_records(&mut self, removed: &[u32]) {
-        let shift = |record: u32| record - removed.partition_point(|&r| r < record) as u32;
-        let mut index = 0;
-        self.out.items.retain(|_| {
-            let keep = removed.binary_search(&index).is_err();
-            index += 1;
-            keep
-        });
+        let mut moved = Vec::with_capacity(self.out.items.len());
+        let mut gone = removed.iter().peekable();
+        let mut kept = 0;
+        for index in 0..self.out.items.len() as u32 {
+            moved.push(kept);
+            if gone.next_if_eq(&&index).is_none() {
+                self.out.items[kept as usize] = self.out.items[index as usize];
+                kept += 1;
+            }
+        }
+        self.out.items.truncate(kept as usize);
         for entry in &mut self.out.attributes {
-            entry.0 = shift(entry.0);
+            entry.0 = moved[entry.0 as usize];
         }
         for d in &mut self.out.deferred {
-            d.owner = shift(d.owner);
+            d.owner = moved[d.owner as usize];
             if d.item != u32::MAX {
-                d.item = shift(d.item);
+                d.item = moved[d.item as usize];
             }
         }
     }
@@ -246,7 +255,10 @@ impl Parser<'_, '_> {
         while end > last.start as usize && is_space_or_tab(self.src[end - 1]) {
             end -= 1;
         }
-        let open = block_open(self.src, end).filter(|&open| open >= last.start as usize)?;
+        if end == 0 || self.src[end - 1] != b'}' {
+            return None;
+        }
+        let open = block_open(self.src, last.start as usize, end)?;
         let inner = Span::new(open + 1, end - 1);
         Attributes::parse(&self.text[open + 1..end - 1])?;
         let first = lines[0].start as usize;
