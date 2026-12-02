@@ -1,0 +1,86 @@
+use satteri_arena::{DocumentBuilder, Mdast, NodePosition};
+use satteri_ast::mdast::MdastNodeType;
+
+use super::scan::is_space_or_tab;
+use super::{Ctx, Inlines, K, Mark};
+use crate::defs::Definitions;
+use crate::directive::{encode, parse};
+
+impl Inlines {
+    /// The label is scanned as its own scope, so its brackets and delimiters never pair with outer ones.
+    #[inline(never)]
+    pub(super) fn text_directive(
+        &mut self,
+        text: &str,
+        pos: usize,
+        options: u32,
+        definitions: &Definitions,
+    ) -> Option<usize> {
+        let bytes = text.as_bytes();
+        if pos > 0 && bytes[pos - 1] == b':' {
+            return None;
+        }
+        let parts = parse(bytes, pos + 1)?;
+        if parts.end == parts.name_end && bytes.get(parts.end) == Some(&b':') {
+            return None;
+        }
+        let (start, mut end) = parts.label.unwrap_or((parts.end, parts.end));
+        while end > start && is_space_or_tab(bytes[end - 1]) {
+            end -= 1;
+        }
+        let mut m = Mark::new(K::Directive, pos, parts.end);
+        m.data = start as u32;
+        m.count = end as u32;
+        let ix = self.push(m);
+        if start < end {
+            let brackets = std::mem::take(&mut self.brackets);
+            let saved = (
+                self.code_failed,
+                self.guard,
+                self.first_marker,
+                self.first_marker_wrapped,
+                self.source_continues,
+            );
+            self.floor = start as u32;
+            self.source_continues = true;
+            self.scan(&text[..end], start, options, definitions);
+            (
+                self.code_failed,
+                self.guard,
+                self.first_marker,
+                self.first_marker_wrapped,
+                self.source_continues,
+            ) = saved;
+            self.brackets = brackets;
+            self.wrap(ix);
+        }
+        self.floor = parts.end as u32;
+        Some(parts.end)
+    }
+
+    #[inline(never)]
+    pub(super) fn emit_text_directive<'a>(
+        &self,
+        ctx: &Ctx<'_>,
+        b: &mut DocumentBuilder<'a, Mdast>,
+        m: &Mark,
+        pos: NodePosition,
+    ) -> Option<(u32, u32, u32)> {
+        let name_start = m.pos as usize + 1;
+        let parts = parse(&ctx.text.as_bytes()[..m.end as usize], name_start)?;
+        let data = encode(
+            ctx.text,
+            (name_start, parts.name_end),
+            parts.attributes,
+            b,
+            |b, a, e| ctx.str_ref(&self.segs, b, a as u32, e as u32),
+        );
+        let node_type = MdastNodeType::TextDirective as u8;
+        if m.data >= m.count {
+            b.add_leaf_with_position(node_type, pos, &data);
+            return None;
+        }
+        b.open_node_with_position(node_type, pos, &data);
+        Some((m.child, m.data, m.count))
+    }
+}

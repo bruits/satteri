@@ -1,4 +1,5 @@
 mod autolink;
+mod directive;
 mod entities;
 mod punct;
 pub(crate) mod scan;
@@ -11,7 +12,7 @@ use satteri_ast::mdast::{
 };
 
 use crate::defs::Definitions;
-use crate::{ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_STRIKETHROUGH, Span};
+use crate::{ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_STRIKETHROUGH, Span};
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
     is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_inline_html,
@@ -45,6 +46,7 @@ enum K {
     Delete,
     Link,
     FootnoteRef,
+    Directive,
 }
 
 // A power-of-two stride turns mark indexing into a shift.
@@ -293,7 +295,7 @@ impl Inlines {
         self.in_table =
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.segmented = ctx.segmented;
-        self.scan(ctx.text, options, definitions);
+        self.scan(ctx.text, 0, options, definitions);
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
         }
@@ -327,15 +329,16 @@ impl Inlines {
         ix
     }
 
-    fn scan(&mut self, text: &str, options: u32, definitions: &Definitions) {
+    fn scan(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
         let bytes = text.as_bytes();
         let n = bytes.len();
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
         let gfm = options & ENABLE_GFM != 0;
+        let directives = options & ENABLE_DIRECTIVE != 0;
         let tildes = gfm || strikethrough;
-        let mut base = 0;
-        let mut mask = candidates64(bytes, 0);
-        let mut pos = 0;
+        let mut base = start;
+        let mut mask = candidates64(bytes, start);
+        let mut pos = start;
         loop {
             if pos >= base + 64 {
                 if pos >= n {
@@ -448,12 +451,15 @@ impl Inlines {
                         pos + 1
                     }
                 }
-                b':' if gfm => {
-                    if bytes.get(pos + 1..pos + 3) == Some(b"//") {
+                b':' if gfm || directives => {
+                    if gfm && bytes.get(pos + 1..pos + 3) == Some(b"//") {
                         self.protocol(bytes, pos).unwrap_or_else(|| {
                             self.fnr = true;
                             pos + 1
                         })
+                    } else if directives {
+                        self.text_directive(text, pos, options, definitions)
+                            .unwrap_or(pos + 1)
                     } else {
                         pos + 1
                     }
@@ -967,6 +973,7 @@ impl Inlines {
                             let end = self.links[m.data as usize].content_end;
                             self.work.push((m.child, end));
                         }
+                        K::Directive => self.work.push((m.child, m.count)),
                         _ => {}
                     }
                 }
@@ -1474,6 +1481,7 @@ impl Inlines {
                 }
                 Some((m.child, content_start, info.content_end))
             }
+            K::Directive => self.emit_text_directive(ctx, b, m, pos),
             _ => None,
         }
     }
@@ -1516,6 +1524,7 @@ impl Inlines {
         }
     }
 
+    #[inline(never)]
     fn collect_alt(&mut self, text: &str, first: u32, from: u32, to: u32, alt: &mut String) {
         let mut frames = std::mem::take(&mut self.alt_frames);
         frames.clear();
@@ -1573,6 +1582,13 @@ impl Inlines {
                     cur = m.child;
                     text_from = m.pos + 1 + u32::from(m.flags & IMAGE != 0);
                     content_end = info.content_end;
+                    continue;
+                }
+                K::Directive => {
+                    frames.push((m.next, m.end, content_end));
+                    cur = m.child;
+                    text_from = m.data;
+                    content_end = m.count;
                     continue;
                 }
                 _ => {}

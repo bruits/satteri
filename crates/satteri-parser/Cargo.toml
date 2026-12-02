@@ -12,6 +12,7 @@ memchr = { workspace = true, features = ["std"] }
 rustc-hash = { workspace = true }
 satteri-arena = { workspace = true }
 satteri-ast = { workspace = true }
+unicode-id-start = { workspace = true }
 
 [dev-dependencies]
 satteri-pulldown-cmark = { workspace = true, features = ["std", "mdx"] }

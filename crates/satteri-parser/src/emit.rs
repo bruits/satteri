@@ -8,6 +8,7 @@ use crate::block::{
     Block, Blocks, FENCED, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, ORDERED, SPREAD,
 };
 use crate::defs::{Definitions, emit_definition};
+use crate::directive;
 use crate::inline::Inlines;
 use crate::inline::scan::{normalize_identifier, unescape};
 
@@ -39,19 +40,28 @@ pub(crate) fn emit<'a>(
     );
     let mut scratch = String::new();
     let mut table_data = Vec::new();
+    let mut directive_data = Vec::new();
     for block in &blocks.items {
         let pos = position(block.start, block.end);
         match block.kind {
-            Kind::Paragraph | Kind::Heading | Kind::TableCell => {
+            Kind::Paragraph
+            | Kind::Heading
+            | Kind::TableCell
+            | Kind::LeafDirective
+            | Kind::DirectiveLabel => {
                 let (node_type, data): (u8, &[u8]) = match block.kind {
                     Kind::Paragraph => (MdastNodeType::Paragraph as u8, &[]),
                     Kind::Heading => (
                         MdastNodeType::Heading as u8,
                         std::slice::from_ref(&block.tag),
                     ),
-                    _ => (MdastNodeType::TableCell as u8, &[]),
+                    Kind::TableCell => (MdastNodeType::TableCell as u8, &[]),
+                    _ => directive::block_node(source, blocks, block, &mut b, &mut directive_data),
                 };
-                b.open_node_with_position(node_type, pos, data);
+                let id = b.open_node_with_position(node_type, pos, data);
+                if block.kind == Kind::DirectiveLabel {
+                    directive::mark_label(&mut b, id);
+                }
                 inlines.keep_first_indent = block.flags & KEEP_FIRST_INDENT != 0;
                 inlines.parse(source, options, definitions, &mut b, block.lines(blocks));
                 b.close_node();
@@ -144,6 +154,11 @@ pub(crate) fn emit<'a>(
             }
             Kind::Definition => {
                 emit_definition(&mut b, definitions, &blocks.definitions[block.aux as usize]);
+            }
+            Kind::ContainerDirective => {
+                let (node_type, data) =
+                    directive::block_node(source, blocks, block, &mut b, &mut directive_data);
+                b.open_node_with_position(node_type, pos, data);
             }
         }
     }

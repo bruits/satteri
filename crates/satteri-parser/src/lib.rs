@@ -3,6 +3,7 @@
 
 mod block;
 mod defs;
+mod directive;
 mod emit;
 mod inline;
 mod simd;
@@ -18,6 +19,7 @@ pub(crate) const ENABLE_TASKLISTS: u32 = 1 << 4;
 pub(crate) const ENABLE_YAML_FRONTMATTER: u32 = 1 << 7;
 pub(crate) const ENABLE_TOML_FRONTMATTER: u32 = 1 << 8;
 pub(crate) const ENABLE_GFM: u32 = 1 << 11;
+pub(crate) const ENABLE_DIRECTIVE: u32 = 1 << 16;
 
 /// One line of leaf content in the source, without its line ending; the ending, if any, starts at `end`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

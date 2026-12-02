@@ -1,6 +1,8 @@
+mod directive;
+
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
-    ENABLE_FOOTNOTES, ENABLE_TABLES, ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER,
+    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_TABLES, ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER,
     ENABLE_YAML_FRONTMATTER, Span,
 };
 
@@ -23,6 +25,9 @@ pub(crate) enum Kind {
     Table,
     TableRow,
     TableCell,
+    ContainerDirective,
+    LeafDirective,
+    DirectiveLabel,
     Close,
 }
 
@@ -285,6 +290,7 @@ fn extend_quoted_container_ends(src: &[u8], items: &mut [Block]) {
                 | Kind::FootnoteDefinition
                 | Kind::Table
                 | Kind::TableRow
+                | Kind::ContainerDirective
         ) {
             let (blockquotes_above, list_item_above) = stack.last().map_or((0, false), |f| {
                 (
@@ -882,13 +888,27 @@ impl<'a> Parser<'a, '_> {
                         leaf_matched = true;
                     }
                 }
-                LeafKind::Html(t) => leaf_matched = !(self.blank && (t == 6 || t == 7)),
+                LeafKind::Html(t) => {
+                    leaf_matched = !(self.blank && (t == 6 || t == 7));
+                    if leaf_matched
+                        && self.options & ENABLE_DIRECTIVE != 0
+                        && self.close_directive_fence(matched)
+                    {
+                        return;
+                    }
+                }
                 LeafKind::Paragraph | LeafKind::Table => leaf_matched = !self.blank,
             }
         }
 
         let mut depth = matched;
         let mut leaf_is_container = leaf_matched;
+        if self.options & ENABLE_DIRECTIVE != 0
+            && self.directive_ends_leaf(all_matched, leaf_matched)
+        {
+            self.close_leaf();
+            leaf_is_container = false;
+        }
         let mut opened = false;
         let mut interrupt = false;
         let maybe_lazy = matches!(
@@ -1007,6 +1027,12 @@ impl<'a> Parser<'a, '_> {
                 interrupt = interrupting;
                 continue;
             }
+            if (indented || c == b':')
+                && self.options & ENABLE_DIRECTIVE != 0
+                && self.directive_line(&mut depth, indented, leaf_is_container)
+            {
+                return;
+            }
             if indented && !maybe_lazy && !self.blank {
                 // Micromark rejects lazy lines for indented code right after a closed quote or item.
                 let one_line = after_empty_item
@@ -1104,6 +1130,9 @@ impl<'a> Parser<'a, '_> {
         }
         self.set_blank_flags(depth, blank);
         if blank {
+            if self.options & ENABLE_DIRECTIVE != 0 {
+                self.directive_blank_line(depth);
+            }
             return;
         }
         let start = self.first_nonspace;
@@ -1360,7 +1389,10 @@ impl<'a> Parser<'a, '_> {
             u32::MAX => start,
             child => self.out.items[child as usize].end,
         };
-        let end = child_end.max(start).max(c.marker_line_end);
+        let mut end = child_end.max(start).max(c.marker_line_end);
+        if c.kind == Kind::ContainerDirective {
+            end = end.max(self.unclosed_directive_end());
+        }
         self.out.items[record].end = end;
         self.out.items.push(Block::new(Kind::Close, 0));
         let depth = self.open.len();
