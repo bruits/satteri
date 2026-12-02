@@ -1,5 +1,6 @@
 mod autolink;
 mod entities;
+mod math;
 mod punct;
 pub(crate) mod scan;
 
@@ -11,7 +12,10 @@ use satteri_ast::mdast::{
 };
 
 use crate::defs::Definitions;
-use crate::{ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_STRIKETHROUGH, Span};
+use crate::{
+    ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR, ENABLE_MATH_SINGLE_DOLLAR,
+    ENABLE_STRIKETHROUGH, Span,
+};
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
     is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_inline_html,
@@ -37,6 +41,7 @@ enum K {
     HardBreak,
     LiteralBackslash,
     Code,
+    Math,
     Html,
     Autolink,
     Literal,
@@ -184,6 +189,7 @@ pub(crate) struct Inlines {
     delim_marks: u32,
     tilde_marks: u32,
     code_failed: u64,
+    math_failed: u64,
     floor: u32,
     first_marker: u32,
     first_marker_wrapped: bool,
@@ -285,6 +291,7 @@ impl Inlines {
         self.delim_marks = 0;
         self.tilde_marks = 0;
         self.code_failed = 0;
+        self.math_failed = 0;
         self.floor = 0;
         self.first_marker = NONE;
         self.first_marker_wrapped = false;
@@ -333,6 +340,7 @@ impl Inlines {
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
         let gfm = options & ENABLE_GFM != 0;
         let tildes = gfm || strikethrough;
+        let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
         let mut base = 0;
         let mut mask = candidates64(bytes, 0);
         let mut pos = 0;
@@ -376,6 +384,7 @@ impl Inlines {
                     }
                 }
                 b'`' => self.code_span(bytes, pos),
+                b'$' if math => self.math_span(bytes, pos, options),
                 b'<' => {
                     if let Some((close, email)) = scan_autolink(bytes, pos + 1) {
                         let mut m = Mark::new(K::Autolink, pos, close + 1);
@@ -1295,6 +1304,10 @@ impl Inlines {
                 b.add_leaf_with_position(MdastNodeType::InlineCode as u8, pos, &value.as_bytes());
                 None
             }
+            K::Math => {
+                self.emit_math(ctx, b, m, pos);
+                None
+            }
             K::Html => {
                 let value = if m.flags == CODE_SYNTH {
                     b.alloc_string(&self.synth[m.data as usize..m.child as usize])
@@ -1516,6 +1529,7 @@ impl Inlines {
         }
     }
 
+    #[inline(never)]
     fn collect_alt(&mut self, text: &str, first: u32, from: u32, to: u32, alt: &mut String) {
         let mut frames = std::mem::take(&mut self.alt_frames);
         frames.clear();
@@ -2013,7 +2027,7 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
 
 static CANDIDATES: [bool; 256] = {
     let mut table = [false; 256];
-    let bytes = b"\\`*_[]!<&\n\r~.:@^";
+    let bytes = b"\\`*_[]!<&$\n\r~.:@^";
     let mut i = 0;
     while i < bytes.len() {
         table[bytes[i] as usize] = true;

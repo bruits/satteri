@@ -7,8 +7,10 @@ fn candidate_bits<S: Simd>(simd: S, chunk: &[u8]) -> u64 {
     let bracket_to_backtick = (v - u8x16::splat(simd, b'['))
         .max(u8x16::splat(simd, b'`' - b'['))
         .simd_eq(u8x16::splat(simd, b'`' - b'['));
+    // `$` and `&` differ only in bit 1, so one compare finds both.
+    let dollar_or_amp = (v | u8x16::splat(simd, b'$' ^ b'&')).simd_eq(u8x16::splat(simd, b'&'));
     let found = eq(b'!')
-        | eq(b'&')
+        | dollar_or_amp
         | eq(b'*')
         | eq(b'.')
         | eq(b':')

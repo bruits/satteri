@@ -1,7 +1,9 @@
+mod math;
+
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
-    ENABLE_FOOTNOTES, ENABLE_TABLES, ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER,
-    ENABLE_YAML_FRONTMATTER, Span,
+    ENABLE_FOOTNOTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES, ENABLE_TASKLISTS,
+    ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
 };
 
 const TAB_STOP: u32 = 4;
@@ -623,7 +625,7 @@ fn is_space_or_tab(b: u8) -> bool {
 
 static MAY_START: [bool; 256] = {
     let mut t = [false; 256];
-    let starts = b">#`~<-_*+=0123456789|:[";
+    let starts = b">#`~<-_*+=0123456789|:[$";
     let mut i = 0;
     while i < starts.len() {
         t[starts[i] as usize] = true;
@@ -958,6 +960,14 @@ impl<'a> Parser<'a, '_> {
                 return;
             }
             if !indented
+                && c == b'$'
+                && self.options & ENABLE_MATH_MULTI_DOLLAR != 0
+                && self.open_math(&mut depth)
+            {
+                self.set_blank_flags(depth, false);
+                return;
+            }
+            if !indented
                 && c == b'<'
                 && let Some(kind) = self.html_start(!interrupting)
             {
@@ -1280,6 +1290,7 @@ impl<'a> Parser<'a, '_> {
         let record = leaf.record as usize;
         match leaf.kind {
             LeafKind::Paragraph => self.finish_paragraph(record),
+            LeafKind::Fenced { ch: b'$', .. } => return self.close_math(record),
             LeafKind::Indented => {
                 let b = &mut self.out.items[record];
                 let last_indented = leaf

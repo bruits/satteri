@@ -1,7 +1,9 @@
 use std::borrow::Cow;
 
 use satteri_arena::{Document, DocumentBuilder, Mdast, NodePosition, StringRef};
-use satteri_ast::mdast::{CodeData, FootnoteDefinitionData, ListData, ListItemData, MdastNodeType};
+use satteri_ast::mdast::{
+    CodeData, FootnoteDefinitionData, ListData, ListItemData, MathData, MdastNodeType,
+};
 
 use crate::Span;
 use crate::block::{
@@ -77,6 +79,13 @@ pub(crate) fn emit<'a>(
                     spread: block.flags & SPREAD != 0,
                 };
                 b.open_node_with_position(MdastNodeType::ListItem as u8, pos, &data.to_bytes());
+            }
+            Kind::Code if block.tag == b'$' => {
+                let value = join_lines(source, blocks, block, &mut b, &mut scratch);
+                let meta = blocks.infos[block.aux as usize];
+                let meta = unescaped(source, meta.start as usize, meta.end as usize, &mut b);
+                let data = MathData { meta, value };
+                b.add_leaf_with_position(MdastNodeType::Math as u8, pos, &data.to_bytes());
             }
             Kind::Code => {
                 let value = join_lines(source, blocks, block, &mut b, &mut scratch);

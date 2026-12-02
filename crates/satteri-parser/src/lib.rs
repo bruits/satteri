@@ -17,7 +17,10 @@ pub(crate) const ENABLE_STRIKETHROUGH: u32 = 1 << 3;
 pub(crate) const ENABLE_TASKLISTS: u32 = 1 << 4;
 pub(crate) const ENABLE_YAML_FRONTMATTER: u32 = 1 << 7;
 pub(crate) const ENABLE_TOML_FRONTMATTER: u32 = 1 << 8;
+pub(crate) const ENABLE_MATH: u32 = 1 << 10;
 pub(crate) const ENABLE_GFM: u32 = 1 << 11;
+pub(crate) const ENABLE_MATH_SINGLE_DOLLAR: u32 = 1 << 22;
+pub(crate) const ENABLE_MATH_MULTI_DOLLAR: u32 = 1 << 23;
 
 /// One line of leaf content in the source, without its line ending; the ending, if any, starts at `end`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +57,11 @@ pub fn parse_with_positions<'a>(
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let options = if options & ENABLE_GFM != 0 {
         options | ENABLE_TABLES | ENABLE_STRIKETHROUGH | ENABLE_TASKLISTS
+    } else {
+        options
+    };
+    let options = if options & ENABLE_MATH != 0 {
+        options | ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR
     } else {
         options
     };
