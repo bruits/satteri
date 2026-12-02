@@ -996,7 +996,7 @@ impl<'a> Parser<'a, '_> {
             }
             if !indented
                 && c == b'<'
-                && let Some(kind) = self.html_start(!interrupting)
+                && let Some(kind) = self.html_start(!in_paragraph)
             {
                 // Remark keeps the containers of a lazy line open for a type-7 block.
                 if kind == 7
