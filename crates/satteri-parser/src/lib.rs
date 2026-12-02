@@ -23,6 +23,7 @@ pub(crate) const ENABLE_GFM: u32 = 1 << 11;
 pub(crate) const ENABLE_DIRECTIVE: u32 = 1 << 16;
 pub(crate) const ENABLE_MATH_SINGLE_DOLLAR: u32 = 1 << 22;
 pub(crate) const ENABLE_MATH_MULTI_DOLLAR: u32 = 1 << 23;
+pub(crate) const ENABLE_BREAKS: u32 = 1 << 25;
 
 /// One line of leaf content in the source, without its line ending; the ending, if any, starts at `end`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

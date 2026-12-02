@@ -14,7 +14,7 @@ use satteri_ast::mdast::{
 
 use crate::defs::Definitions;
 use crate::{
-    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR,
+    ENABLE_BREAKS, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR,
     ENABLE_MATH_SINGLE_DOLLAR, ENABLE_STRIKETHROUGH, Span,
 };
 use scan::{
@@ -26,6 +26,7 @@ use scan::{
 const NONE: u32 = u32::MAX;
 const BACKSLASH: u8 = 4;
 const IMAGE: u8 = 8;
+const SOFT: u8 = 16;
 const CODE_SYNTH: u8 = 1;
 const LITERAL_URL: u8 = 0;
 const LITERAL_WWW: u8 = 1;
@@ -362,6 +363,7 @@ impl Inlines {
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
         let gfm = options & ENABLE_GFM != 0;
         let directives = options & ENABLE_DIRECTIVE != 0;
+        let breaks = options & ENABLE_BREAKS != 0;
         let tildes = gfm || strikethrough;
         let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
         let mut base = start;
@@ -387,7 +389,7 @@ impl Inlines {
             }
             pos = base + pending.trailing_zeros() as usize;
             pos = match bytes[pos] {
-                b'\n' | b'\r' => self.line_break(bytes, pos),
+                b'\n' | b'\r' => self.line_break(bytes, pos, breaks),
                 b'\\' => {
                     if matches!(bytes.get(pos + 1), Some(b'\n' | b'\r')) {
                         let after_eol = pos + 1 + eol_len(bytes, pos + 1);
@@ -511,7 +513,7 @@ impl Inlines {
         }
     }
 
-    fn line_break(&mut self, bytes: &[u8], le: usize) -> usize {
+    fn line_break(&mut self, bytes: &[u8], le: usize, breaks: bool) -> usize {
         let next = le + eol_len(bytes, le);
         let resume = skip_indent(bytes, next);
         let mut spaces = 0;
@@ -528,13 +530,25 @@ impl Inlines {
         while ws < le && is_space_or_tab(bytes[le - ws - 1]) {
             ws += 1;
         }
-        if ws > 0 || resume > next {
+        if breaks {
+            self.soft_break(le - ws, le, next, resume);
+        } else if ws > 0 || resume > next {
             let mut m = Mark::new(K::SoftWs, le - ws, resume);
             m.data = le as u32;
             m.child = next as u32;
             self.push(m);
         }
         resume
+    }
+
+    /// The break covers only the line ending; `count` is its offset past the dropped trailing whitespace.
+    #[inline(never)]
+    fn soft_break(&mut self, start: usize, le: usize, next: usize, resume: usize) {
+        let mut m = Mark::new(K::HardBreak, start, resume);
+        m.flags = SOFT;
+        m.count = (le - start) as u32;
+        m.data = next as u32;
+        self.push(m);
     }
 
     fn literal(&mut self, start: usize, end: usize, kind: u8) -> Option<usize> {
@@ -1282,7 +1296,7 @@ impl Inlines {
                     // The break ends after the line ending; the next line's indentation is skipped text.
                     b.add_leaf_with_position(
                         MdastNodeType::Break as u8,
-                        ctx.position(&self.segs, m.pos, m.data),
+                        ctx.position(&self.segs, m.pos + m.count, m.data),
                         &[],
                     );
                     text_from = m.end;
@@ -1598,6 +1612,9 @@ impl Inlines {
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
                 K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::SoftWs => alt.push_str(&text[m.data as usize..m.child as usize]),
+                K::HardBreak if m.flags & SOFT != 0 => {
+                    alt.push_str(&text[(m.pos + m.count) as usize..m.data as usize]);
+                }
                 K::Emphasis | K::Strong | K::Delete => {
                     frames.push((m.next, m.end, content_end));
                     cur = m.child;
