@@ -109,7 +109,19 @@ fn run_suite(
     show: usize,
     keep_positions: bool,
     blocks: bool,
+    linecol: bool,
 ) {
+    let keep_positions = keep_positions || linecol;
+    let new_parse = if linecol {
+        common::new_parse_positions
+    } else {
+        common::new_parse
+    };
+    let old_parse = if linecol {
+        common::old_parse_positions
+    } else {
+        common::old_parse
+    };
     let canon = if blocks {
         common::canonical_blocks
     } else {
@@ -120,7 +132,7 @@ fn run_suite(
         t.total += 1;
         let src = case.source.as_str();
         let new = std::panic::catch_unwind(|| {
-            let doc = common::new_parse(src, options);
+            let doc = new_parse(src, options);
             (
                 common::html(&doc),
                 common::readable(&doc),
@@ -132,7 +144,7 @@ fn run_suite(
             t.failures.push(format!("PANIC {}", case.name));
             continue;
         };
-        let old = common::old_parse(src, options);
+        let old = old_parse(src, options);
         let old_html = common::html(&old);
         let old_tree = common::readable(&old);
         let old_canon = canon(old, keep_positions);
@@ -186,6 +198,7 @@ fn main() {
     let mut options = common::GFM;
     let mut keep_positions = false;
     let mut blocks = false;
+    let mut linecol = false;
     let mut filter: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -193,6 +206,7 @@ fn main() {
             "--cm" => options = common::COMMONMARK,
             "--positions" => keep_positions = true,
             "--blocks" => blocks = true,
+            "--linecol" => linecol = true,
             "--show" => show = args.next().unwrap().parse().unwrap(),
             "--only" => filter = args.next(),
             "spec" | "gfm" => suites.push(arg),
@@ -214,7 +228,15 @@ fn main() {
         } else {
             gfm_examples()
         });
-        run_suite(suite, &cases, options, show, keep_positions, blocks);
+        run_suite(
+            suite,
+            &cases,
+            options,
+            show,
+            keep_positions,
+            blocks,
+            linecol,
+        );
     }
     if !paths.is_empty() {
         run_suite(
@@ -224,6 +246,7 @@ fn main() {
             show,
             keep_positions,
             blocks,
+            linecol,
         );
     }
 }

@@ -5,7 +5,7 @@ mod defs;
 mod emit;
 mod inline;
 
-use satteri_arena::{Document, Mdast};
+use satteri_arena::{Document, LineIndex, Mdast};
 
 pub(crate) const ENABLE_TABLES: u32 = 1 << 1;
 pub(crate) const ENABLE_FOOTNOTES: u32 = 1 << 2;
@@ -35,6 +35,16 @@ pub fn parse<'a>(
     options: u32,
     storage: Option<Document<'static, Mdast>>,
 ) -> Document<'a, Mdast> {
+    parse_with_positions(source, options, false, storage)
+}
+
+/// Like [`parse`], also filling line and column for every node when `track_positions` is set.
+pub fn parse_with_positions<'a>(
+    source: &'a str,
+    options: u32,
+    track_positions: bool,
+    storage: Option<Document<'static, Mdast>>,
+) -> Document<'a, Mdast> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let options = if options & ENABLE_GFM != 0 {
         options | ENABLE_TABLES | ENABLE_STRIKETHROUGH | ENABLE_TASKLISTS
@@ -45,5 +55,18 @@ pub fn parse<'a>(
     let blocks = block::parse_blocks(source, options, &mut definitions);
     let mut document = emit::emit(source, options, &blocks, &definitions, storage);
     document.parse_options = options;
+    if track_positions {
+        fill_line_columns(source, &mut document);
+    }
     document
+}
+
+fn fill_line_columns(source: &str, document: &mut Document<'_, Mdast>) {
+    let index = LineIndex::from_source(source);
+    let mut starts = index.cursor();
+    let mut ends = index.cursor();
+    for node in &mut document.nodes {
+        (node.start_line, node.start_column) = starts.offset_to_line_col(node.start_offset);
+        (node.end_line, node.end_column) = ends.offset_to_line_col(node.end_offset);
+    }
 }

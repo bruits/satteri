@@ -150,7 +150,7 @@ struct Parser<'a, 'd> {
     open: Vec<Open>,
     root: Open,
     leaf: Option<Leaf>,
-    table_cells: Vec<Span>,
+    table_cells: Vec<Cell>,
 }
 
 pub(crate) fn parse_blocks(source: &str, options: u32, definitions: &mut Definitions) -> Blocks {
@@ -1359,17 +1359,17 @@ impl<'a> Parser<'a, '_> {
         self.leaf_end(end);
     }
 
-    fn push_row(&mut self, start: usize, end: usize, cells: &[Span]) {
+    fn push_row(&mut self, start: usize, end: usize, cells: &[Cell]) {
         let mut row = Block::new(Kind::TableRow, start);
         row.end = end as u32;
         self.out.items.push(row);
         for cell in cells {
-            let mut b = Block::new(Kind::TableCell, cell.start as usize);
-            b.end = cell.end;
+            let mut b = Block::new(Kind::TableCell, cell.extent.start as usize);
+            b.end = cell.extent.end;
             b.first_line = self.out.lines.len() as u32;
-            if cell.end > cell.start {
+            if cell.content.end > cell.content.start {
                 b.line_count = 1;
-                self.out.lines.push(*cell);
+                self.out.lines.push(cell.content);
             }
             self.out.items.push(b);
         }
@@ -1445,12 +1445,19 @@ fn parse_delimiter_row(row: &[u8]) -> Option<Vec<u8>> {
     Some(aligns)
 }
 
-fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Span>) {
-    let mut i = start;
+#[derive(Clone, Copy)]
+struct Cell {
+    content: Span,
+    extent: Span,
+}
+
+fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Cell>) {
     let mut end = end;
-    while end > i && is_space_or_tab(src[end - 1]) {
+    while end > start && is_space_or_tab(src[end - 1]) {
         end -= 1;
     }
+    let mut i = start;
+    let mut extent_start = start;
     if i < end && src[i] == b'|' {
         i += 1;
     }
@@ -1462,26 +1469,38 @@ fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Span>) {
                 continue;
             }
             b'|' => {
-                push_cell(src, cell_start, i, out);
+                let extent_end = if i + 1 == end { end } else { i };
+                push_cell(src, cell_start, i, extent_start, extent_end, out);
+                extent_start = i;
                 cell_start = i + 1;
             }
             _ => {}
         }
         i += 1;
     }
-    if cell_start < end || (cell_start == end && end > start && src[end - 1] != b'|') {
-        push_cell(src, cell_start, end, out);
+    if cell_start < end {
+        push_cell(src, cell_start, end, extent_start, end, out);
     }
 }
 
-fn push_cell(src: &[u8], mut start: usize, mut end: usize, out: &mut Vec<Span>) {
+fn push_cell(
+    src: &[u8],
+    mut start: usize,
+    mut end: usize,
+    extent_start: usize,
+    extent_end: usize,
+    out: &mut Vec<Cell>,
+) {
     while start < end && is_space_or_tab(src[start]) {
         start += 1;
     }
     while end > start && is_space_or_tab(src[end - 1]) {
         end -= 1;
     }
-    out.push(Span::new(start, end));
+    out.push(Cell {
+        content: Span::new(start, end),
+        extent: Span::new(extent_start, extent_end),
+    });
 }
 
 const BLOCK_TAGS: &[&[u8]] = &[

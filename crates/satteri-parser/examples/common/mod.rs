@@ -27,6 +27,15 @@ pub fn new_parse(src: &str, options: u32) -> Document<'_, Mdast> {
     satteri_parser::parse(src, options, None)
 }
 
+pub fn old_parse_positions(src: &str, options: u32) -> Document<'_, Mdast> {
+    let opts = satteri_pulldown_cmark::Options::from_bits_truncate(options);
+    satteri_pulldown_cmark::document::parse(src, opts, true).0
+}
+
+pub fn new_parse_positions(src: &str, options: u32) -> Document<'_, Mdast> {
+    satteri_parser::parse_with_positions(src, options, true, None)
+}
+
 pub fn html(doc: &Document<'_, Mdast>) -> String {
     satteri_ast::mdast_to_html(doc)
 }
