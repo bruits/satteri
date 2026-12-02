@@ -1601,7 +1601,7 @@ impl<'a> Parser<'a, '_> {
         }
         let mut i = s + 2;
         while i < self.line_end && self.src[i] != b']' {
-            if self.src[i] == b'[' {
+            if self.src[i] == b'[' || self.src[i].is_ascii_whitespace() {
                 return None;
             }
             i += 1;

@@ -100,10 +100,12 @@ pub(crate) fn emit<'a>(
             }
             Kind::FootnoteDefinition => {
                 let label = blocks.infos[block.aux as usize];
-                let label_ref = StringRef::new(label.start, label.end - label.start);
                 let raw = &source[label.start as usize..label.end as usize];
+                let label_ref = unescaped(source, label.start as usize, label.end as usize, &mut b);
                 let identifier = match normalize_identifier(raw) {
-                    Cow::Borrowed(id) if id.len() == raw.len() => label_ref,
+                    Cow::Borrowed(id) if id.len() == raw.len() => {
+                        StringRef::new(label.start, label.end - label.start)
+                    }
                     id => b.alloc_string(&id),
                 };
                 let data = FootnoteDefinitionData {
