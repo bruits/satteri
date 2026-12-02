@@ -214,7 +214,7 @@ impl Inlines {
         while end > last.start as usize && is_space_or_tab(bytes[end - 1]) {
             end -= 1;
         }
-        let start = lines[0].start as usize;
+        let start = skip_indent(bytes, lines[0].start as usize).min(lines[0].end as usize);
         if start >= end && lines.len() == 1 {
             return;
         }
@@ -234,7 +234,7 @@ impl Inlines {
             buf.clear();
             self.segs.clear();
             for (i, line) in lines.iter().enumerate() {
-                let ls = line.start as usize;
+                let ls = if i == 0 { start } else { line.start as usize };
                 let is_last = i + 1 == lines.len();
                 let le = if is_last {
                     end.max(ls)

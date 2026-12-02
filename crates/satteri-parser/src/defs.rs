@@ -119,10 +119,14 @@ pub(crate) fn take_definitions(
     let Some(first) = lines.first() else {
         return 0;
     };
-    if source.as_bytes().get(first.start as usize) != Some(&b'[') {
+    let bytes = source.as_bytes();
+    let mut lead = first.start as usize;
+    while lead < first.end as usize && is_space_or_tab(bytes[lead]) {
+        lead += 1;
+    }
+    if bytes.get(lead) != Some(&b'[') {
         return 0;
     }
-    let bytes = source.as_bytes();
     let mut buf = std::mem::take(&mut definitions.buf);
     buf.clear();
     definitions.segs.clear();
@@ -147,7 +151,11 @@ pub(crate) fn take_definitions(
     let mut consumed = 0;
     let mut p = 0usize;
     while consumed < lines.len() {
-        let Some(end) = parse_definition(&buf, p, base, definitions, out) else {
+        let indent = buf.as_bytes()[p..]
+            .iter()
+            .take_while(|&&b| is_space_or_tab(b))
+            .count();
+        let Some(end) = parse_definition(&buf, p + indent, base, definitions, out) else {
             break;
         };
         let Some(line) = definitions
