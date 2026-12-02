@@ -1408,6 +1408,7 @@ dependencies = [
  "satteri-ast",
  "satteri-pulldown-cmark",
  "serde_json",
+ "unicode-id-start",
 ]
 
 [[package]]

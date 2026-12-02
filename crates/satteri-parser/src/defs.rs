@@ -120,6 +120,7 @@ impl Definitions {
 }
 
 /// Returns how many whole leading lines of the paragraph the definitions consumed.
+#[inline(always)]
 pub(crate) fn take_definitions(
     source: &str,
     lines: &[Span],
@@ -137,6 +138,18 @@ pub(crate) fn take_definitions(
     if bytes.get(lead) != Some(&b'[') {
         return 0;
     }
+    take_definitions_from(source, lines, definitions, out)
+}
+
+#[inline(never)]
+fn take_definitions_from(
+    source: &str,
+    lines: &[Span],
+    definitions: &mut Definitions,
+    out: &mut Vec<Definition>,
+) -> usize {
+    let first = lines[0];
+    let bytes = source.as_bytes();
     let mut buf = std::mem::take(&mut definitions.buf);
     buf.clear();
     definitions.segs.clear();

@@ -1,4 +1,5 @@
 mod autolink;
+mod directive;
 mod entities;
 mod math;
 mod punct;
@@ -13,8 +14,8 @@ use satteri_ast::mdast::{
 
 use crate::defs::Definitions;
 use crate::{
-    ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR, ENABLE_MATH_SINGLE_DOLLAR,
-    ENABLE_STRIKETHROUGH, Span,
+    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR,
+    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_STRIKETHROUGH, Span,
 };
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
@@ -50,6 +51,7 @@ enum K {
     Delete,
     Link,
     FootnoteRef,
+    Directive,
 }
 
 // A power-of-two stride turns mark indexing into a shift.
@@ -320,7 +322,7 @@ impl Inlines {
         self.in_table =
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.segmented = ctx.segmented;
-        self.scan(ctx.text, options, definitions);
+        self.scan(ctx.text, 0, options, definitions);
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
         }
@@ -354,16 +356,17 @@ impl Inlines {
         ix
     }
 
-    fn scan(&mut self, text: &str, options: u32, definitions: &Definitions) {
+    fn scan(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
         let bytes = text.as_bytes();
         let n = bytes.len();
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
         let gfm = options & ENABLE_GFM != 0;
+        let directives = options & ENABLE_DIRECTIVE != 0;
         let tildes = gfm || strikethrough;
         let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
-        let mut base = 0;
-        let mut mask = candidates64(bytes, 0);
-        let mut pos = 0;
+        let mut base = start;
+        let mut mask = candidates64(bytes, start);
+        let mut pos = start;
         loop {
             if pos >= base + 64 {
                 if pos >= n {
@@ -477,12 +480,15 @@ impl Inlines {
                         pos + 1
                     }
                 }
-                b':' if gfm => {
-                    if bytes.get(pos + 1..pos + 3) == Some(b"//") {
+                b':' if gfm || directives => {
+                    if gfm && bytes.get(pos + 1..pos + 3) == Some(b"//") {
                         self.protocol(bytes, pos).unwrap_or_else(|| {
                             self.fnr = true;
                             pos + 1
                         })
+                    } else if directives {
+                        self.text_directive(text, pos, options, definitions)
+                            .unwrap_or(pos + 1)
                     } else {
                         pos + 1
                     }
@@ -990,7 +996,9 @@ impl Inlines {
                 let m = self.marks[cur as usize];
                 if m.child != NONE {
                     match m.kind {
-                        K::Emphasis | K::Strong | K::Delete | K::Link => self.work.push(m.child),
+                        K::Emphasis | K::Strong | K::Delete | K::Link | K::Directive => {
+                            self.work.push(m.child)
+                        }
                         _ => {}
                     }
                 }
@@ -1502,6 +1510,7 @@ impl Inlines {
                 }
                 Some((m.child, content_start, info.content_end))
             }
+            K::Directive => self.emit_text_directive(ctx, b, m, pos),
             _ => None,
         }
     }
@@ -1602,6 +1611,13 @@ impl Inlines {
                     cur = m.child;
                     text_from = m.pos + 1 + u32::from(m.flags & IMAGE != 0);
                     content_end = info.content_end;
+                    continue;
+                }
+                K::Directive => {
+                    frames.push((m.next, m.end, content_end));
+                    cur = m.child;
+                    text_from = m.data;
+                    content_end = m.count;
                     continue;
                 }
                 _ => {}
