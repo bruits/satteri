@@ -7,7 +7,8 @@ use crate::attributes::{Attributes, block_len};
 
 impl Inlines {
     pub(crate) fn set_attributes(&mut self, options: u32) {
-        self.inline_attributes = options & ENABLE_ATTRIBUTES != 0;
+        self.inline_attributes =
+            options & (ENABLE_ATTRIBUTES | crate::ENABLE_MDX) == ENABLE_ATTRIBUTES;
         self.keep_final_break = false;
         self.kept.clear();
         self.deferred = None;

@@ -32,6 +32,12 @@ impl Parser<'_, '_> {
         let (open, close) = trailing_block(&self.src[start..search_end])?;
         let (open, close) = (start + open, start + close);
         Attributes::parse(&self.text[open + 1..close])?;
+        #[cfg(feature = "mdx")]
+        if self.options & crate::ENABLE_MDX != 0
+            && crate::mdx::is_expression(&self.text[open + 1..close])
+        {
+            return None;
+        }
         let tail = self.src[close + 1..end]
             .iter()
             .any(|&c| !is_space_or_tab(c))

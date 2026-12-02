@@ -15,7 +15,7 @@ use crate::ENABLE_BREAKS;
 use crate::block::mdx::ESM;
 use crate::block::{Block, Blocks};
 
-pub(crate) use js::{Esm, try_parse_esm, validate_expression_body};
+pub(crate) use js::{Esm, try_parse_esm, try_parse_expression_body, validate_expression_body};
 pub(crate) use scan::{
     ContainerLineCheck, column_at, is_jsx_name_start, scan_mdx_esm, scan_mdx_expression_block,
     scan_mdx_expression_end, scan_mdx_inline_expression, scan_mdx_inline_expression_in_container,
@@ -390,6 +390,11 @@ fn encode_tag(tag: &JsxTag<'_>, b: &mut DocumentBuilder<'_, Mdast>) -> Vec<u8> {
         })
         .collect();
     encode_mdx_jsx_element_data(name, &attrs, true)
+}
+
+/// MDX keeps a heading's trailing `{...}` as an expression when it parses as one.
+pub(crate) fn is_expression(body: &str) -> bool {
+    try_parse_expression_body(body, &mut Allocator::default()).is_none()
 }
 
 #[inline(never)]
