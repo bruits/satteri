@@ -59,7 +59,12 @@ impl Parser<'_, '_> {
         if in_paragraph && depth == self.open.len() {
             let record = self.leaf?.record as usize;
             let p = self.out.items[record];
-            if p.line_count != 1 && !self.only_definitions_before_last(&p) {
+            // A task marker alone on its line takes the next line as its paragraph.
+            if self
+                .pending_task
+                .is_some_and(|(_, _, paragraph)| paragraph as usize == record)
+                || (p.line_count != 1 && !self.only_definitions_before_last(&p))
+            {
                 return None;
             }
             self.close_leaf();
