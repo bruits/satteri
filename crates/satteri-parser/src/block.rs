@@ -237,6 +237,7 @@ struct Parser<'a, 'd> {
     /// Indent that makes indented code; MDX has none, so any indent may start a block.
     code_indent: u32,
     /// The paragraph continues through the lines that start before this offset, without opening containers.
+    #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
     mdx_hold: usize,
 }
 

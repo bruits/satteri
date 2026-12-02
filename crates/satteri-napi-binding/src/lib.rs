@@ -15,6 +15,7 @@ use satteri_ast::hast::mdast_arena_to_hast_arena_into;
 use satteri_mdxjs::{compile_hast_arena, parse_error_to_message, simplify_plain_mdx_nodes};
 use satteri_plugin_api::apply_mdast_commands_lenient_with_options;
 use satteri_pulldown_cmark::Options;
+#[cfg(not(feature = "parser-v2"))]
 use satteri_pulldown_cmark::document::parse_reusing;
 
 mod generated;
@@ -279,11 +280,6 @@ type MdastHandle = External<Mutex<Arena<Mdast>>>;
 type HastHandle = External<Mutex<Arena<Hast>>>;
 type AnyHandle<'a> = Either<&'a MdastHandle, &'a HastHandle>;
 
-#[cfg(feature = "parser-v2")]
-fn parsed_by_v2(options: Options) -> bool {
-    !options.contains(Options::ENABLE_MDX)
-}
-
 fn parse_source<'a>(
     source: &'a str,
     options: Options,
@@ -291,11 +287,8 @@ fn parse_source<'a>(
     storage: Option<SourceDocument<'static>>,
 ) -> (SourceDocument<'a>, Vec<(usize, String)>) {
     #[cfg(feature = "parser-v2")]
-    if parsed_by_v2(options) {
-        let document =
-            satteri_parser::parse_with_positions(source, options.bits(), track_positions, storage);
-        return (document, Vec::new());
-    }
+    return satteri_parser::parse_with_errors(source, options.bits(), track_positions, storage);
+    #[cfg(not(feature = "parser-v2"))]
     parse_reusing(source, options, track_positions, storage)
 }
 
