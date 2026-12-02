@@ -782,6 +782,13 @@ impl Inlines {
             self.finish_link(bracket, end, ix);
             return end;
         }
+        if footnotes
+            && !bracket.image
+            && self.footnote_label_defined(text, label_open, pos, false, definitions)
+        {
+            self.footnote_ref(text, bracket, pos);
+            return pos + 1;
+        }
         let next = pos + 1;
         let kind: u8;
         let end;
