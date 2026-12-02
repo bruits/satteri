@@ -29,7 +29,8 @@ fn walk(doc: &Document<'_, Mdast>, id: u32, depth: usize, out: &mut Vec<Value>) 
     let s = |at: usize| doc.get_str(sref(data, at)).to_string();
     let opt = |at: usize| Some(s(at)).filter(|v| !v.is_empty());
     let fields = match name {
-        "text" | "inlineCode" | "html" | "yaml" | "toml" | "inlineMath" => json!({ "value": s(0) }),
+        "text" | "inlineCode" | "html" | "yaml" | "toml" => json!({ "value": s(0) }),
+        "inlineMath" => json!({ "value": s(8) }),
         "code" => json!({ "lang": opt(0), "meta": opt(8), "value": s(16) }),
         "math" => json!({ "meta": opt(0), "value": s(8) }),
         "heading" => json!({ "depth": data.first() }),

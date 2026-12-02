@@ -88,8 +88,8 @@ function fields(node) {
 function flatten(tree, map) {
   const out = [];
   const walk = (node, depth) => {
-    const start = map[node.position?.start.offset ?? 0];
-    const end = map[node.position?.end.offset ?? 0];
+    const start = node.position ? map[node.position.start.offset] : null;
+    const end = node.position ? map[node.position.end.offset] : null;
     out.push([depth, node.type, start, end, fields(node)]);
     for (const child of node.children ?? []) walk(child, depth + 1);
   };
@@ -104,23 +104,37 @@ function firstDiff(a, b) {
   return -1;
 }
 
-const classes = { same: [], both_wrong: [], new_ok: [], old_ok: [], neither: [], panic: [] };
+// remark-gfm is all-or-nothing, and remark-math cannot turn off display math.
+const mappable = (o) =>
+  ((o & GFM_BITS) === 0 || (o & GFM_BITS) === GFM_BITS) && !(o & (1 << 22) && !(o & (1 << 10)));
+
+const classes = { unmappable: [], remark_error: [], same: [], both_wrong: [], new_ok: [], old_ok: [], neither: [], panic: [] };
 cases.forEach((c, i) => {
   const { old, new: neu } = trees[i];
+  if (!mappable(c.options ?? DEFAULT_OPTIONS)) return classes.unmappable.push({ c });
   if (neu === null) return classes.panic.push({ c });
   const o = JSON.stringify(old);
   const n = JSON.stringify(neu);
   if (o === n && !strict) return classes.same.push({ c });
-  const remark = flatten(processor(c.options ?? DEFAULT_OPTIONS).parse(c.md), byteOffsets(c.md));
+  let remark;
+  try {
+    remark = flatten(processor(c.options ?? DEFAULT_OPTIONS).parse(c.md), byteOffsets(c.md));
+  } catch {
+    return classes.remark_error.push({ c });
+  }
   const r = JSON.stringify(remark);
-  if (o === n) return classes[n === r ? "same" : "both_wrong"].push({ c, old, neu, remark });
-  const cls = n === r ? "new_ok" : o === r ? "old_ok" : "neither";
+  // Nodes that remark-gfm transforms create have no position, so any position matches them.
+  const unpositioned = (tree) =>
+    JSON.stringify(tree.map((node, k) => (remark[k]?.[2] === null ? [node[0], node[1], null, null, node[4]] : node)));
+  const [o2, n2] = [unpositioned(old), unpositioned(neu)];
+  if (o === n) return classes[n2 === r ? "same" : "both_wrong"].push({ c, old, neu, remark });
+  const cls = n2 === r ? (o2 === r ? "same" : "new_ok") : o2 === r ? "old_ok" : "neither";
   classes[cls].push({ c, old, neu, remark });
 });
 
 for (const [name, list] of Object.entries(classes)) console.log(`${name}: ${list.length}`);
 for (const [name, list] of Object.entries(classes)) {
-  if (name === "same" || (only && only !== name)) continue;
+  if (["same", "unmappable", "remark_error"].includes(name) || (only && only !== name)) continue;
   for (const { c, old, neu, remark } of list.slice(0, show)) {
     console.log(`\n--- ${name} ${JSON.stringify(c.md)}`);
     if (!remark) continue;

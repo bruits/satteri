@@ -109,7 +109,11 @@ fn math_end(src: &[u8], end: usize, parent: Option<Kind>) -> u32 {
             && parent == Some(Kind::ListItem)
             && starts_marker(&src[end..])
     };
-    if keeps { end as u32 } else { (end - eol) as u32 }
+    if keeps {
+        end as u32
+    } else {
+        (end - eol) as u32
+    }
 }
 
 fn starts_marker(rest: &[u8]) -> bool {
