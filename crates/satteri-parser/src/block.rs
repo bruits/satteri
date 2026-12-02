@@ -1463,7 +1463,7 @@ impl<'a> Parser<'a, '_> {
                 pos += 1;
                 digits += 1;
             }
-            if interrupts_paragraph && num != 1 {
+            if interrupts_paragraph && (num != 1 || digits != 1) {
                 return None;
             }
             let d = self.peek(pos);
@@ -1767,7 +1767,7 @@ fn parse_delimiter_row(row: &[u8]) -> Option<Vec<u8>> {
         saw_pipe = true;
         i += 1;
     }
-    if aligns.is_empty() || (!saw_pipe && aligns.len() == 1 && !leading_pipe) {
+    if aligns.is_empty() || (!saw_pipe && aligns == [0]) {
         return None;
     }
     Some(aligns)
@@ -1806,8 +1806,8 @@ fn split_row(src: &[u8], start: usize, end: usize, out: &mut Vec<Cell>) {
         }
         i += 1;
     }
-    if cell_start < end {
-        push_cell(src, cell_start, end, extent_start, end, out);
+    if cell_start < end || out.is_empty() {
+        push_cell(src, cell_start.min(end), end, extent_start, end, out);
     }
 }
 
