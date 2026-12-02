@@ -1961,6 +1961,17 @@ fn scan_link_title(text: &str, start: usize) -> Option<(usize, Cow<'_, str>)> {
             i += 1;
             mark = i;
         }
+        if matches!(c, b'\n' | b'\r') {
+            let eol_end = i + eol_len(bytes, i);
+            let content = skip_indent(bytes, eol_end);
+            if content > eol_end {
+                title.push_str(&text[mark..eol_end]);
+                owned = true;
+                mark = content;
+            }
+            i = content;
+            continue;
+        }
         i += 1;
     }
     None

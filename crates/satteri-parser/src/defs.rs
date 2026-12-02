@@ -183,7 +183,7 @@ fn scan_def_space(bytes: &[u8], mut i: usize) -> Option<(usize, usize)> {
     Some((i, newlines))
 }
 
-fn scan_def_title(text: &str) -> Option<(usize, &str)> {
+fn scan_def_title(text: &str) -> Option<(usize, Cow<'_, str>)> {
     let bytes = text.as_bytes();
     let close = match *bytes.first()? {
         b'\'' => b'\'',
@@ -191,6 +191,8 @@ fn scan_def_title(text: &str) -> Option<(usize, &str)> {
         b'(' => b')',
         _ => return None,
     };
+    let mut owned: Option<String> = None;
+    let mut mark = 1;
     let mut i = 1;
     while let Some(&c) = bytes.get(i) {
         match c {
@@ -206,6 +208,11 @@ fn scan_def_title(text: &str) -> Option<(usize, &str)> {
                 if scan_eol(&bytes[j..]).is_some() {
                     return None;
                 }
+                if j > i {
+                    owned.get_or_insert_with(String::new).push_str(&text[mark..i]);
+                    mark = j;
+                }
+                i = j;
             }
             b'\\' => {
                 i += 1;
@@ -213,7 +220,16 @@ fn scan_def_title(text: &str) -> Option<(usize, &str)> {
                     i += 1;
                 }
             }
-            c if c == close => return Some((i + 1, &text[1..i])),
+            c if c == close => {
+                let value = match owned {
+                    Some(mut s) => {
+                        s.push_str(&text[mark..i]);
+                        Cow::Owned(s)
+                    }
+                    None => Cow::Borrowed(&text[1..i]),
+                };
+                return Some((i + 1, value));
+            }
             _ => i += 1,
         }
     }
@@ -280,7 +296,11 @@ fn parse_definition(
     let label = definitions.val(text, base, unescape(raw_label));
     let url = definitions.val(text, base, unescape(dest));
     let title = match title {
-        Some(t) => definitions.val(text, base, unescape(t)),
+        Some(Cow::Borrowed(t)) => definitions.val(text, base, unescape(t)),
+        Some(Cow::Owned(t)) => {
+            let t = unescape(&t).into_owned();
+            definitions.own(&t)
+        }
         None => DefVal::Empty,
     };
     out.push(Definition {
