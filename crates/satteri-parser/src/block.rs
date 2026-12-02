@@ -1,10 +1,30 @@
 mod directive;
 mod math;
+#[cfg(feature = "mdx")]
+pub(crate) mod mdx;
+#[cfg(not(feature = "mdx"))]
+pub(crate) mod mdx {
+    pub(crate) fn esm_start(_: &[u8]) -> bool {
+        false
+    }
+
+    impl super::Parser<'_, '_> {
+        pub(super) fn mdx_esm(&mut self, _: &mut usize) -> bool {
+            false
+        }
+
+        pub(super) fn mdx_flow(&mut self, _: &mut usize, _: u8) -> bool {
+            false
+        }
+
+        pub(super) fn mdx_continue(&mut self, _: u32) {}
+    }
+}
 
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
-    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES, ENABLE_TASKLISTS,
-    ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
+    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_MDX, ENABLE_TABLES,
+    ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
 };
 
 const TAB_STOP: u32 = 4;
@@ -29,6 +49,8 @@ pub(crate) enum Kind {
     ContainerDirective,
     LeafDirective,
     DirectiveLabel,
+    #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
+    Mdx,
     Close,
 }
 
@@ -91,6 +113,8 @@ pub(crate) struct Blocks {
     pub aligns: Vec<u8>,
     /// Virtual spaces from partially consumed tabs, as (line index, count).
     pub pads: Vec<(u32, u8)>,
+    #[cfg(feature = "mdx")]
+    pub mdx_errors: Vec<(usize, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -138,10 +162,17 @@ impl Open {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LeafKind {
     Paragraph,
-    Fenced { ch: u8, len: u32, indent: u32 },
+    Fenced {
+        ch: u8,
+        len: u32,
+        indent: u32,
+    },
     Indented,
     Html(u8),
     Table,
+    /// MDX ESM or flow JSX and expressions, whose content ends at this offset.
+    #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
+    Mdx(u32),
 }
 
 #[derive(Clone, Copy)]
@@ -178,6 +209,10 @@ struct Parser<'a, 'd> {
     leaf_settled: bool,
     at_eof: bool,
     after_prefixes: usize,
+    /// Indent that makes indented code; MDX has none, so any indent may start a block.
+    code_indent: u32,
+    /// Lines that start before this offset continue the paragraph, without opening containers.
+    mdx_hold: usize,
 }
 
 impl Blocks {
@@ -188,6 +223,8 @@ impl Blocks {
         self.infos.clear();
         self.aligns.clear();
         self.pads.clear();
+        #[cfg(feature = "mdx")]
+        self.mdx_errors.clear();
     }
 }
 
@@ -224,6 +261,12 @@ pub(crate) fn parse_blocks(
         leaf_settled: false,
         at_eof: false,
         after_prefixes: 0,
+        code_indent: if options & ENABLE_MDX != 0 {
+            u32::MAX
+        } else {
+            CODE_INDENT
+        },
+        mdx_hold: 0,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -664,7 +707,7 @@ fn is_space_or_tab(b: u8) -> bool {
 
 static MAY_START: [bool; 256] = {
     let mut t = [false; 256];
-    let starts = b">#`~<-_*+=0123456789|:[$";
+    let starts = b">#`~<-_*+=0123456789|:[${";
     let mut i = 0;
     while i < starts.len() {
         t[starts[i] as usize] = true;
@@ -759,7 +802,9 @@ impl<'a> Parser<'a, '_> {
                 record,
                 ..
             }) => {
-                if (i < end && bytes[i] == b'\t') || (i - start <= 3 && i < end && bytes[i] == ch) {
+                if (i < end && bytes[i] == b'\t')
+                    || ((i - start) < self.code_indent as usize && i < end && bytes[i] == ch)
+                {
                     return false;
                 }
                 let from = start + (i - start).min(indent as usize);
@@ -796,6 +841,9 @@ impl<'a> Parser<'a, '_> {
                 l.record as usize
             }
             None => {
+                if self.options & ENABLE_MDX != 0 && i == start && mdx::esm_start(&bytes[i..]) {
+                    return false;
+                }
                 self.root.has_child = true;
                 self.root.last_child_blank = false;
                 self.root.last_child_inner_blank = false;
@@ -845,7 +893,7 @@ impl<'a> Parser<'a, '_> {
             let c = self.open[matched];
             let ok = match c.kind {
                 Kind::Blockquote => {
-                    if self.indent <= 3 && self.peek(self.first_nonspace) == b'>' {
+                    if self.indent < self.code_indent && self.peek(self.first_nonspace) == b'>' {
                         self.advance_to(self.first_nonspace + 1);
                         if is_space_or_tab(self.peek(self.offset)) {
                             self.advance_offset(1, true);
@@ -890,12 +938,25 @@ impl<'a> Parser<'a, '_> {
         }
 
         self.after_prefixes = self.offset;
+        if self.mdx_hold > start
+            && matches!(
+                self.leaf,
+                Some(Leaf {
+                    kind: LeafKind::Paragraph,
+                    ..
+                })
+            )
+            && !self.src[start..end].iter().all(|&b| is_space_or_tab(b))
+        {
+            self.add_leaf_line(self.offset);
+            return;
+        }
         let mut leaf_matched = false;
         if all_matched && let Some(leaf) = self.leaf {
             self.find_first_nonspace();
             match leaf.kind {
                 LeafKind::Fenced { ch, len, indent } => {
-                    if self.indent <= 3
+                    if self.indent < self.code_indent
                         && self.peek(self.first_nonspace) == ch
                         && self.closing_fence(ch, len)
                     {
@@ -935,6 +996,7 @@ impl<'a> Parser<'a, '_> {
                     }
                 }
                 LeafKind::Paragraph | LeafKind::Table => leaf_matched = !self.blank,
+                LeafKind::Mdx(end) => return self.mdx_continue(end),
             }
         }
 
@@ -967,9 +1029,15 @@ impl<'a> Parser<'a, '_> {
                 break;
             }
             self.find_first_nonspace();
-            let indented = self.indent >= CODE_INDENT;
+            let indented = self.indent >= self.code_indent;
             let c = self.peek(self.first_nonspace);
             if !indented && !MAY_START[c as usize] {
+                if self.options & ENABLE_MDX != 0
+                    && matches!(c, b'i' | b'e')
+                    && self.mdx_esm(&mut depth)
+                {
+                    return;
+                }
                 break;
             }
             let in_paragraph = leaf_is_container
@@ -1022,7 +1090,11 @@ impl<'a> Parser<'a, '_> {
                 self.set_blank_flags(depth, false);
                 return;
             }
-            if !indented
+            if self.options & ENABLE_MDX != 0 {
+                if matches!(c, b'<' | b'{') && self.mdx_flow(&mut depth, c) {
+                    return;
+                }
+            } else if !indented
                 && c == b'<'
                 && let Some(kind) = self.html_start(!in_paragraph)
             {
@@ -1063,7 +1135,7 @@ impl<'a> Parser<'a, '_> {
                 self.set_blank_flags(depth, false);
                 return;
             }
-            if self.indent < 4
+            if self.indent < self.code_indent
                 && let Some((width, marker, start_num)) = self.list_marker(interrupting)
             {
                 self.open_list_item(&mut depth, width, marker, start_num);
@@ -1174,6 +1246,7 @@ impl<'a> Parser<'a, '_> {
                     }
                 }
                 LeafKind::Table => self.add_table_row(),
+                LeafKind::Mdx(_) => self.add_leaf_line(self.offset),
             }
             return;
         }
@@ -1741,11 +1814,14 @@ impl<'a> Parser<'a, '_> {
         let save_offset = self.offset;
         let save_column = self.column;
         let save_partial = self.partial_tab;
-        while self.column - save_column <= 5 && is_space_or_tab(self.peek(self.offset)) {
+        let max = self.code_indent;
+        while self.column - save_column <= max.saturating_add(1)
+            && is_space_or_tab(self.peek(self.offset))
+        {
             self.advance_offset(1, true);
         }
         let i = self.column - save_column;
-        let padding = if !(1..5).contains(&i) || self.offset >= self.line_end {
+        let padding = if !(1..=max).contains(&i) || self.offset >= self.line_end {
             self.offset = save_offset;
             self.column = save_column;
             self.partial_tab = save_partial;

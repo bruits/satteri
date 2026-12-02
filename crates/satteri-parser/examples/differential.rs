@@ -141,6 +141,9 @@ struct Tally {
     panics: usize,
     old_panics: usize,
     failures: Vec<String>,
+    mdx: usize,
+    errors_same: usize,
+    error_failures: Vec<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -155,16 +158,6 @@ fn run_suite(
     mask: Option<u32>,
 ) {
     let keep_positions = keep_positions || linecol;
-    let new_parse = if linecol {
-        common::new_parse_positions
-    } else {
-        common::new_parse
-    };
-    let old_parse = if linecol {
-        common::old_parse_positions
-    } else {
-        common::old_parse
-    };
     let canon = if blocks {
         common::canonical_blocks
     } else {
@@ -181,43 +174,49 @@ fn run_suite(
             t.total -= 1;
             continue;
         }
-        let new_parse = if positions {
-            common::new_parse_positions
-        } else {
-            new_parse
-        };
-        let old_parse = if positions {
-            common::old_parse_positions
-        } else {
-            old_parse
-        };
+        let positions = positions || linecol;
         let keep_positions = keep_positions || positions;
         let new = std::panic::catch_unwind(|| {
-            let doc = new_parse(src, opts);
+            let (doc, errors) = common::new_parse_errors(src, opts, positions);
             (
                 common::html(&doc),
                 common::readable(&doc),
                 canon(doc, keep_positions),
+                errors.into_iter().next(),
             )
         });
-        let Ok((new_html, new_tree, new_canon)) = new else {
+        let Ok((new_html, new_tree, new_canon, new_error)) = new else {
             t.panics += 1;
             t.failures.push(format!("PANIC {}", case.name));
             continue;
         };
         let old = std::panic::catch_unwind(|| {
-            let doc = old_parse(src, opts);
+            let (doc, errors) = common::old_parse_errors(src, opts, positions);
             (
                 common::html(&doc),
                 common::readable(&doc),
                 canon(doc, keep_positions),
+                errors.into_iter().next(),
             )
         });
-        let Ok((old_html, old_tree, old_canon)) = old else {
+        let Ok((old_html, old_tree, old_canon, old_error)) = old else {
             t.total -= 1;
             t.old_panics += 1;
             continue;
         };
+        if opts & (1 << 17) != 0 {
+            t.mdx += 1;
+            if old_error == new_error {
+                t.errors_same += 1;
+            } else {
+                t.error_failures.push(case.name.clone());
+                if t.error_failures.len() <= show {
+                    println!("=== error {}", case.name);
+                    println!("{}", src.escape_debug());
+                    println!("old {old_error:?}\nnew {new_error:?}");
+                }
+            }
+        }
         let tree_same = old_canon == new_canon;
         let html_same = old_html == new_html;
         t.tree_same += tree_same as usize;
@@ -256,6 +255,14 @@ fn run_suite(
         t.total,
         t.panics
     );
+    if t.mdx > 0 {
+        println!(
+            "  mdx first error {}/{} ({:.1}%)",
+            t.errors_same,
+            t.mdx,
+            100.0 * t.errors_same as f64 / t.mdx as f64
+        );
+    }
     if t.old_panics > 0 {
         println!(
             "  skipped {} cases where the old parser panics",
@@ -264,6 +271,7 @@ fn run_suite(
     }
     if std::env::var_os("LIST").is_some() {
         println!("  failing: {}", t.failures.join(", "));
+        println!("  error failing: {}", t.error_failures.join(", "));
     }
 }
 

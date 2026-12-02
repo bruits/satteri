@@ -27,17 +27,14 @@ fn main() {
         std::io::stdin().read_to_string(&mut s).unwrap();
         s
     });
-    let (old, new) = if positions {
-        (
-            common::old_parse_positions(&src, options),
-            common::new_parse_positions(&src, options),
-        )
-    } else {
-        (
-            common::old_parse(&src, options),
-            common::new_parse(&src, options),
-        )
-    };
+    let (old, old_errors) = common::old_parse_errors(&src, options, positions);
+    let (new, new_errors) = common::new_parse_errors(&src, options, positions);
     println!("--- old\n{}{}", common::readable(&old), common::html(&old));
+    for e in &old_errors {
+        println!("error {e:?}");
+    }
     println!("--- new\n{}{}", common::readable(&new), common::html(&new));
+    for e in &new_errors {
+        println!("error {e:?}");
+    }
 }

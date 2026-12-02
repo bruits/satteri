@@ -36,6 +36,17 @@ pub fn new_parse_positions(src: &str, options: u32) -> Document<'_, Mdast> {
     satteri_parser::parse_with_positions(src, options, true, None)
 }
 
+pub type Errors = Vec<(usize, String)>;
+
+pub fn old_parse_errors(src: &str, options: u32, positions: bool) -> (Document<'_, Mdast>, Errors) {
+    let opts = satteri_pulldown_cmark::Options::from_bits_truncate(options);
+    satteri_pulldown_cmark::document::parse(src, opts, positions)
+}
+
+pub fn new_parse_errors(src: &str, options: u32, positions: bool) -> (Document<'_, Mdast>, Errors) {
+    satteri_parser::parse_with_errors(src, options, positions, None)
+}
+
 pub fn html(doc: &Document<'_, Mdast>) -> String {
     satteri_ast::mdast_to_html(doc)
 }
@@ -171,6 +182,8 @@ fn write_node(doc: &Document<'_, Mdast>, id: u32, depth: usize, out: &mut String
         ),
         19 => format!("id={} label={}", s(0), s(8)),
         21 => format!("align={:?}", &data[4.min(data.len())..]),
+        _ if is_jsx(node.node_type) => jsx_detail(doc, data),
+        _ if is_expression(node.node_type) => s(0),
         _ if data.is_empty() => String::new(),
         _ => format!("data={data:?}"),
     };
@@ -186,4 +199,44 @@ fn write_node(doc: &Document<'_, Mdast>, id: u32, depth: usize, out: &mut String
     for &child in doc.get_children(id) {
         write_node(doc, child, depth + 1, out);
     }
+}
+
+pub fn is_jsx(t: u8) -> bool {
+    matches!(
+        MdastNodeType::from_u8(t),
+        Some(MdastNodeType::MdxJsxFlowElement | MdastNodeType::MdxJsxTextElement)
+    )
+}
+
+pub fn is_expression(t: u8) -> bool {
+    matches!(
+        MdastNodeType::from_u8(t),
+        Some(
+            MdastNodeType::MdxFlowExpression
+                | MdastNodeType::MdxTextExpression
+                | MdastNodeType::MdxjsEsm
+        )
+    )
+}
+
+/// Name and `(kind, name, value)` attributes of a JSX element.
+pub fn jsx_parts(doc: &Document<'_, Mdast>, data: &[u8]) -> (String, Vec<(u8, String, String)>) {
+    let name = doc.get_str(sref(data, 0)).to_string();
+    let count = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+    let attrs = (0..count)
+        .map(|i| {
+            let base = 16 + i * 20;
+            (
+                data[base],
+                doc.get_str(sref(data, base + 4)).to_string(),
+                doc.get_str(sref(data, base + 12)).to_string(),
+            )
+        })
+        .collect();
+    (name, attrs)
+}
+
+fn jsx_detail(doc: &Document<'_, Mdast>, data: &[u8]) -> String {
+    let (name, attrs) = jsx_parts(doc, data);
+    format!("name={name:?} attrs={attrs:?}")
 }

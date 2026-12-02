@@ -12,6 +12,10 @@ const remarkMath = await load("remark-math");
 const remarkFrontmatter = await load("remark-frontmatter");
 const remarkDirective = await load("remark-directive");
 const remarkBreaks = await load("remark-breaks");
+const remarkMdx = await load("remark-mdx");
+const { remarkMarkAndUnravel } = await import(
+  require.resolve("@mdx-js/mdx").replace(/index\.js$/, "lib/plugin/remark-mark-and-unravel.js")
+);
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -26,6 +30,7 @@ const cases = readFileSync(args[0], "utf8").trim().split("\n").map(JSON.parse);
 const trees = readFileSync(args[1], "utf8").trim().split("\n").map(JSON.parse);
 
 const GFM_BITS = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 11);
+const MDX = 1 << 17;
 const DEFAULT_OPTIONS = 2078;
 
 function processor(options) {
@@ -40,6 +45,7 @@ function processor(options) {
   if (matters.length) p = p.use(remarkFrontmatter, matters);
   if (options & (1 << 16)) p = p.use(remarkDirective);
   if (options & (1 << 25)) p = p.use(remarkBreaks);
+  if (options & MDX) p = p.use(remarkMdx).use(remarkMarkAndUnravel);
   return p;
 }
 
@@ -47,7 +53,7 @@ function processor(options) {
 function parseTree(options, md) {
   const p = processor(options);
   const tree = p.parse(md);
-  return options & (1 << 25) ? p.runSync(tree) : tree;
+  return options & ((1 << 25) | MDX) ? p.runSync(tree) : tree;
 }
 
 function byteOffsets(src) {
@@ -92,6 +98,26 @@ function fields(node) {
     case "footnoteReference":
     case "footnoteDefinition":
       return { identifier: node.identifier, label: node.label };
+    case "mdxJsxFlowElement":
+    case "mdxJsxTextElement":
+      return {
+        name: node.name ?? null,
+        attributes: node.attributes
+          .map((a) =>
+            a.type === "mdxJsxExpressionAttribute"
+              ? [3, "", a.value]
+              : a.value === null || a.value === undefined
+                ? [0, a.name, ""]
+                : typeof a.value === "string"
+                  ? [1, a.name, a.value]
+                  : [2, a.name, a.value.value],
+          )
+          .sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : JSON.stringify(x) > JSON.stringify(y) ? 1 : 0)),
+      };
+    case "mdxFlowExpression":
+    case "mdxTextExpression":
+    case "mdxjsEsm":
+      return { value: node.value };
     case "containerDirective":
     case "leafDirective":
     case "textDirective":
@@ -146,18 +172,27 @@ const classes = {
   old_panic: [],
 };
 cases.forEach((c, i) => {
-  const { old, new: neu } = trees[i];
+  const { old, new: neu, old_error: oldError, new_error: newError } = trees[i];
   if (!mappable(c.options ?? DEFAULT_OPTIONS)) return classes.unmappable.push({ c });
   if (neu === null) return classes.panic.push({ c });
   if (old === null) return classes.old_panic.push({ c });
   const o = JSON.stringify(old);
   const n = JSON.stringify(neu);
-  if (o === n && !strict) return classes.same.push({ c });
+  const mdx = (c.options ?? DEFAULT_OPTIONS) & MDX;
+  const oldThrows = mdx && oldError !== null && oldError !== undefined;
+  const newThrows = mdx && newError !== null && newError !== undefined;
+  if (o === n && oldThrows === newThrows && !strict) return classes.same.push({ c });
   let remark;
   try {
     remark = flatten(parseTree(c.options ?? DEFAULT_OPTIONS, c.md), byteOffsets(c.md));
-  } catch {
-    return classes.remark_error.push({ c });
+  } catch (e) {
+    if (!mdx) return classes.remark_error.push({ c });
+    const cls = newThrows ? (oldThrows ? "same" : "new_ok") : oldThrows ? "old_ok" : "both_wrong";
+    return classes[cls].push({ c, old, neu, remark: [["throws", e.message]] });
+  }
+  if (newThrows || oldThrows) {
+    const cls = newThrows ? (oldThrows ? "both_wrong" : "old_ok") : "new_ok";
+    return classes[cls].push({ c, old, neu, remark });
   }
   const r = JSON.stringify(remark);
   // Nodes that remark-gfm transforms create have no position, so any position matches them.

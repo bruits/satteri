@@ -2,6 +2,50 @@ mod autolink;
 mod directive;
 mod entities;
 mod math;
+#[cfg(feature = "mdx")]
+pub(crate) mod mdx;
+#[cfg(not(feature = "mdx"))]
+mod mdx {
+    use satteri_arena::{DocumentBuilder, Mdast, NodePosition};
+
+    use super::{Ctx, Inlines, Mark};
+
+    impl Inlines {
+        pub(super) fn mdx_tag(&mut self, _: &[u8], pos: usize) -> usize {
+            pos + 1
+        }
+
+        pub(super) fn mdx_expression(&mut self, _: &[u8], pos: usize) -> usize {
+            pos + 1
+        }
+
+        pub(super) fn mdx_flush_errors(&mut self, _: &Ctx<'_>) {}
+
+        pub(super) fn mdx_emit_tag<'a>(
+            &mut self,
+            _: &Ctx<'_>,
+            _: &mut DocumentBuilder<'a, Mdast>,
+            _: &Mark,
+            _: NodePosition,
+        ) {
+        }
+
+        pub(super) fn mdx_emit_expression<'a>(
+            &mut self,
+            _: &Ctx<'_>,
+            _: &mut DocumentBuilder<'a, Mdast>,
+            _: &Mark,
+            _: NodePosition,
+        ) {
+        }
+
+        pub(super) fn mdx_orphan_close(&mut self, _: &Ctx<'_>, _: &Mark) -> bool {
+            false
+        }
+
+        pub(super) fn mdx_drain<'a>(&mut self, _: &Ctx<'_>, _: &mut DocumentBuilder<'a, Mdast>) {}
+    }
+}
 mod punct;
 pub(crate) mod scan;
 mod script;
@@ -18,8 +62,8 @@ use satteri_ast::mdast::{
 use crate::defs::Definitions;
 use crate::{
     ENABLE_BREAKS, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR,
-    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_STRIKETHROUGH, ENABLE_SUBSCRIPT, ENABLE_SUPERSCRIPT,
-    ENABLE_WIKILINKS, Span,
+    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_MDX, ENABLE_STRIKETHROUGH, ENABLE_SUBSCRIPT,
+    ENABLE_SUPERSCRIPT, ENABLE_WIKILINKS, Span,
 };
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
@@ -60,6 +104,10 @@ enum K {
     Link,
     FootnoteRef,
     Directive,
+    #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
+    Jsx,
+    #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
+    Expr,
 }
 
 // A power-of-two stride turns mark indexing into a shift.
@@ -214,9 +262,14 @@ pub(crate) struct Inlines {
     segmented: bool,
     guard: HtmlGuard,
     acc: TextAcc,
+    #[cfg(feature = "mdx")]
+    pub(crate) mdx: crate::mdx::Mdx,
+    mdx_pending: Vec<(u32, &'static str)>,
 }
 
 struct Ctx<'t> {
+    #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
+    source: &'t str,
     text: &'t str,
     base: u32,
     segmented: bool,
@@ -254,6 +307,7 @@ impl Inlines {
         let mut buf = std::mem::take(&mut self.buf);
         let ctx = if contiguous {
             Ctx {
+                source,
                 text: &source[start..end],
                 base: start as u32,
                 segmented: false,
@@ -297,6 +351,7 @@ impl Inlines {
                 }
             }
             Ctx {
+                source,
                 text: &buf,
                 base: 0,
                 segmented: true,
@@ -335,7 +390,10 @@ impl Inlines {
         self.in_table =
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.segmented = ctx.segmented;
-        self.scan(ctx.text, 0, options, definitions);
+        self.scan_text(ctx.text, 0, options, definitions);
+        if !self.mdx_pending.is_empty() {
+            self.mdx_flush_errors(ctx);
+        }
         if options & smart::ANY != 0 {
             self.smart_marks(ctx.text, options);
         }
@@ -372,7 +430,21 @@ impl Inlines {
         ix
     }
 
-    fn scan(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
+    fn scan_text(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
+        if options & ENABLE_MDX != 0 {
+            self.scan::<true>(text, start, options, definitions);
+        } else {
+            self.scan::<false>(text, start, options, definitions);
+        }
+    }
+
+    fn scan<const MDX: bool>(
+        &mut self,
+        text: &str,
+        start: usize,
+        options: u32,
+        definitions: &Definitions,
+    ) {
         let bytes = text.as_bytes();
         let n = bytes.len();
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
@@ -383,7 +455,7 @@ impl Inlines {
         let tildes = gfm || strikethrough;
         let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
         let mut base = start;
-        let mut mask = candidates64(bytes, start);
+        let mut mask = candidates64::<MDX>(bytes, start);
         let mut pos = start;
         loop {
             if pos >= base + 64 {
@@ -391,7 +463,7 @@ impl Inlines {
                     break;
                 }
                 base = pos;
-                mask = candidates64(bytes, pos);
+                mask = candidates64::<MDX>(bytes, pos);
             }
             let pending = mask & (u64::MAX << (pos - base));
             if pending == 0 {
@@ -399,7 +471,7 @@ impl Inlines {
                 if base >= n {
                     break;
                 }
-                mask = candidates64(bytes, base);
+                mask = candidates64::<MDX>(bytes, base);
                 pos = base;
                 continue;
             }
@@ -426,6 +498,8 @@ impl Inlines {
                 }
                 b'`' => self.code_span(bytes, pos),
                 b'$' if math => self.math_span(bytes, pos, options),
+                b'<' if MDX => self.mdx_tag(bytes, pos),
+                b'{' if MDX => self.mdx_expression(bytes, pos),
                 b'<' => {
                     if let Some((close, email)) = scan_autolink(bytes, pos + 1) {
                         let mut m = Mark::new(K::Autolink, pos, close + 1);
@@ -1339,6 +1413,7 @@ impl Inlines {
                 let Some((next, from, end, link)) = frames.pop() else {
                     break;
                 };
+                self.mdx_drain(ctx, b);
                 b.close_node();
                 link_depth -= u32::from(link);
                 cur = next;
@@ -1369,6 +1444,10 @@ impl Inlines {
                 K::LiteralBackslash => {
                     acc.raw(text, text_from, m.pos);
                     acc.synth(text, "\\", m.pos, m.pos + 1);
+                    text_from = m.end;
+                }
+                K::Jsx if self.mdx_orphan_close(ctx, &m) => {
+                    acc.raw(text, text_from, m.pos);
                     text_from = m.end;
                 }
                 K::HardBreak => {
@@ -1607,6 +1686,14 @@ impl Inlines {
                 Some((m.child, content_start, info.content_end))
             }
             K::Directive => self.emit_text_directive(ctx, b, m, pos),
+            K::Jsx => {
+                self.mdx_emit_tag(ctx, b, m, pos);
+                None
+            }
+            K::Expr => {
+                self.mdx_emit_expression(ctx, b, m, pos);
+                None
+            }
             _ => None,
         }
     }
@@ -1693,6 +1780,7 @@ impl Inlines {
                 K::Html => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
                 K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
+                K::Expr => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
                 K::SoftWs => alt.push_str(&text[m.data as usize..m.child as usize]),
                 K::HardBreak if m.flags & SOFT != 0 => {
                     alt.push_str(&text[(m.pos + m.count) as usize..m.data as usize]);
@@ -2155,7 +2243,10 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
     }
 }
 
-static CANDIDATES: [bool; 256] = {
+static CANDIDATES: [bool; 256] = candidate_table(false);
+static MDX_CANDIDATES: [bool; 256] = candidate_table(true);
+
+const fn candidate_table(mdx: bool) -> [bool; 256] {
     let mut table = [false; 256];
     let bytes = b"\\`*_[]!<&$\n\r~.:@^";
     let mut i = 0;
@@ -2163,17 +2254,23 @@ static CANDIDATES: [bool; 256] = {
         table[bytes[i] as usize] = true;
         i += 1;
     }
+    table[b'{' as usize] = mdx;
     table
-};
+}
 
 #[inline(always)]
-fn candidates64(bytes: &[u8], start: usize) -> u64 {
+fn candidates64<const MDX: bool>(bytes: &[u8], start: usize) -> u64 {
     if bytes.len() >= 16 && crate::simd::enabled() {
-        return crate::simd::candidates64(bytes, start);
+        return if MDX {
+            crate::simd::mdx_candidates64(bytes, start)
+        } else {
+            crate::simd::candidates64(bytes, start)
+        };
     }
+    let table = if MDX { &MDX_CANDIDATES } else { &CANDIDATES };
     let mut mask = 0u64;
     for (i, &b) in bytes[start..].iter().take(64).enumerate() {
-        if CANDIDATES[b as usize] {
+        if table[b as usize] {
             mask |= 1 << i;
         }
     }

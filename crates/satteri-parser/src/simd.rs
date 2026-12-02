@@ -24,6 +24,12 @@ fn candidate_bits<S: Simd>(simd: S, chunk: &[u8]) -> u64 {
 }
 
 #[inline(always)]
+fn mdx_candidate_bits<S: Simd>(simd: S, chunk: &[u8]) -> u64 {
+    let brace = u8x16::from_slice(simd, chunk).simd_eq(u8x16::splat(simd, b'{'));
+    candidate_bits(simd, chunk) | brace.to_bitmask()
+}
+
+#[inline(always)]
 fn newline_bits<S: Simd>(simd: S, chunk: &[u8]) -> u64 {
     u8x16::from_slice(simd, chunk)
         .simd_eq(u8x16::splat(simd, b'\n'))
@@ -58,6 +64,11 @@ pub(crate) fn enabled() -> bool {
 #[inline(always)]
 pub(crate) fn candidates64(bytes: &[u8], start: usize) -> u64 {
     dispatch!(Level::baseline(), simd => mask64(simd, bytes, start, candidate_bits))
+}
+
+#[inline(always)]
+pub(crate) fn mdx_candidates64(bytes: &[u8], start: usize) -> u64 {
+    dispatch!(Level::baseline(), simd => mask64(simd, bytes, start, mdx_candidate_bits))
 }
 
 #[inline(always)]

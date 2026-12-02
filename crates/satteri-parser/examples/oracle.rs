@@ -55,6 +55,12 @@ fn walk(doc: &Document<'_, Mdast>, id: u32, depth: usize, out: &mut Vec<Value>) 
         "footnoteReference" | "footnoteDefinition" => {
             json!({ "identifier": s(0), "label": s(8) })
         }
+        "mdxJsxFlowElement" | "mdxJsxTextElement" => {
+            let (name, mut attributes) = common::jsx_parts(doc, data);
+            attributes.sort();
+            json!({ "name": Some(name).filter(|n| !n.is_empty()), "attributes": attributes })
+        }
+        "mdxFlowExpression" | "mdxTextExpression" | "mdxjsEsm" => json!({ "value": s(0) }),
         "containerDirective" | "leafDirective" | "textDirective" => {
             let count = u32::from_le_bytes([data[8], data[9], data[10], data[11]]) as usize;
             let mut attributes: Vec<(String, String)> = (0..count)
@@ -93,10 +99,18 @@ fn run() {
         let case: Value = serde_json::from_str(line).unwrap();
         let src = case["md"].as_str().unwrap();
         let options = case["options"].as_u64().unwrap_or(u64::from(common::GFM)) as u32;
-        let old = std::panic::catch_unwind(|| flat(&common::old_parse_positions(src, options)))
-            .unwrap_or(Value::Null);
-        let new = std::panic::catch_unwind(|| flat(&common::new_parse_positions(src, options)))
-            .unwrap_or(Value::Null);
-        println!("{}", json!({ "old": old, "new": new }));
+        let run = |parse: fn(&str, u32, bool) -> (Document<'_, Mdast>, common::Errors)| {
+            std::panic::catch_unwind(|| {
+                let (doc, errors) = parse(src, options, true);
+                (flat(&doc), errors.first().map(|e| e.0))
+            })
+            .unwrap_or((Value::Null, None))
+        };
+        let (old, old_error) = run(common::old_parse_errors);
+        let (new, new_error) = run(common::new_parse_errors);
+        println!(
+            "{}",
+            json!({ "old": old, "new": new, "old_error": old_error, "new_error": new_error })
+        );
     }
 }

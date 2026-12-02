@@ -6,6 +6,8 @@ mod defs;
 mod directive;
 mod emit;
 mod inline;
+#[cfg(feature = "mdx")]
+mod mdx;
 mod simd;
 
 use std::cell::RefCell;
@@ -25,6 +27,7 @@ pub(crate) const ENABLE_SUPERSCRIPT: u32 = 1 << 13;
 pub(crate) const ENABLE_SUBSCRIPT: u32 = 1 << 14;
 pub(crate) const ENABLE_WIKILINKS: u32 = 1 << 15;
 pub(crate) const ENABLE_DIRECTIVE: u32 = 1 << 16;
+pub(crate) const ENABLE_MDX: u32 = 1 << 17;
 pub(crate) const ENABLE_SMART_QUOTES: u32 = 1 << 18;
 pub(crate) const ENABLE_SMART_DASHES: u32 = 1 << 19;
 pub(crate) const ENABLE_SMART_ELLIPSES: u32 = 1 << 20;
@@ -68,7 +71,19 @@ pub fn parse_with_positions<'a>(
     track_positions: bool,
     storage: Option<Document<'static, Mdast>>,
 ) -> Document<'a, Mdast> {
+    parse_with_errors(source, options, track_positions, storage).0
+}
+
+/// Like [`parse_with_positions`], also returning MDX errors as (byte offset, message), sorted by offset.
+pub fn parse_with_errors<'a>(
+    source: &'a str,
+    options: u32,
+    track_positions: bool,
+    storage: Option<Document<'static, Mdast>>,
+) -> (Document<'a, Mdast>, Vec<(usize, String)>) {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    #[cfg(not(feature = "mdx"))]
+    let options = options & !ENABLE_MDX;
     let options = if options & ENABLE_GFM != 0 {
         options | ENABLE_TABLES | ENABLE_STRIKETHROUGH | ENABLE_TASKLISTS
     } else {
@@ -95,13 +110,25 @@ pub fn parse_with_positions<'a>(
         &mut scratch.inlines,
         storage,
     );
+    #[cfg(feature = "mdx")]
+    let errors = if options & ENABLE_MDX != 0 {
+        document.mdx = true;
+        if memchr::memchr2(b'<', b'{', source.as_bytes()).is_some() {
+            mdx::mark_and_unravel(&mut document, options & ENABLE_BREAKS != 0);
+        }
+        scratch.inlines.mdx.take_errors(&blocks.mdx_errors)
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "mdx"))]
+    let errors = Vec::new();
     scratch.blocks = blocks;
     SCRATCH.with(|s| *s.borrow_mut() = Some(scratch));
     document.parse_options = options;
     if track_positions {
         fill_line_columns(source, &mut document);
     }
-    document
+    (document, errors)
 }
 
 #[derive(Default)]

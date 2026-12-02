@@ -35,6 +35,8 @@ pub(crate) fn emit<'a>(
         |storage| storage.rebind(source),
     );
     let mut b = DocumentBuilder::from_arena(document);
+    #[cfg(feature = "mdx")]
+    inlines.mdx.reset();
     b.open_node_with_position(
         MdastNodeType::Root as u8,
         position(0, source.len() as u32),
@@ -73,6 +75,10 @@ pub(crate) fn emit<'a>(
                     block.lines(blocks),
                     (block.first_line, block.pads(blocks)),
                 );
+                #[cfg(feature = "mdx")]
+                if inlines.mdx.has_open() {
+                    inlines.mdx.drain(source, &mut b);
+                }
                 b.close_node();
             }
             Kind::ThematicBreak => {
@@ -156,7 +162,15 @@ pub(crate) fn emit<'a>(
                 b.open_node_with_position(MdastNodeType::TableRow as u8, pos, &[]);
             }
             Kind::Close => {
+                #[cfg(feature = "mdx")]
+                if inlines.mdx.has_open() {
+                    inlines.mdx.drain(source, &mut b);
+                }
                 b.close_node();
+            }
+            Kind::Mdx => {
+                #[cfg(feature = "mdx")]
+                inlines.mdx.emit_block(source, blocks, block, &mut b);
             }
             Kind::Frontmatter => {
                 let value = blocks.infos[block.aux as usize];
@@ -178,6 +192,8 @@ pub(crate) fn emit<'a>(
             }
         }
     }
+    #[cfg(feature = "mdx")]
+    inlines.mdx.finish(source, &mut b);
     b.close_node();
     b.finish()
 }
