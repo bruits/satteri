@@ -634,28 +634,11 @@ impl Inlines {
         if !can_open && !can_close {
             return end;
         }
-        let flags = (if can_open { OPEN } else { 0 }) | (if can_close { CLOSE } else { 0 });
-        let first = self.marks.len() as u32;
-        self.marks.extend((0..count).map(|i| Mark {
-            kind: K::Delim,
-            c,
-            flags,
-            count: (count - i) as u32,
-            pos: (pos + i) as u32,
-            end: (pos + i + 1) as u32,
-            next: first + i as u32 + 1,
-            child: NONE,
-            data: 0,
-        }));
-        let last = self.marks.len() - 1;
-        self.marks[last].next = NONE;
-        if self.tail == NONE {
-            self.head = first;
-        } else {
-            self.marks[self.tail as usize].next = first;
-        }
-        self.tail = last as u32;
-        self.floor = end as u32;
+        let mut m = Mark::new(K::Delim, pos, end);
+        m.c = c;
+        m.flags = (if can_open { OPEN } else { 0 }) | (if can_close { CLOSE } else { 0 });
+        m.count = count as u32;
+        self.push(m);
         if c == b'~' {
             self.tilde_marks += 1;
         }
@@ -1039,9 +1022,7 @@ impl Inlines {
         match found {
             Some((ix, el)) => {
                 for above in &self.delims.stack[ix + 1..] {
-                    for i in 0..above.count {
-                        self.marks[(above.start + i) as usize].kind = K::Text;
-                    }
+                    self.marks[above.start as usize].kind = K::Text;
                 }
                 self.delims.stack.truncate(ix);
                 for bound in &mut self.delims.lower_bounds {
@@ -1063,87 +1044,76 @@ impl Inlines {
         let mut prev = NONE;
         let mut cur = start;
         while cur != NONE {
-            let mut cur_ix = cur;
-            let m = self.marks[cur_ix as usize];
+            let m = self.marks[cur as usize];
             match m.kind {
-                K::Delim => {
-                    let mut count = m.count;
-                    let run_length = count;
-                    let c = m.c;
-                    if c == b'~' {
-                        let p = cur_ix + count - 1;
-                        prev = p;
-                        cur = self.marks[p as usize].next;
-                        continue;
-                    }
+                K::Delim if m.c != b'~' => {
                     let can_open = m.flags & OPEN != 0;
-                    let can_close = m.flags & CLOSE != 0;
-                    let both = can_open && can_close;
-                    if can_close {
-                        while let Some(el) = self.find_match(c, count, both) {
+                    let both = can_open && m.flags & CLOSE != 0;
+                    let mut count = m.count;
+                    if m.flags & CLOSE != 0 {
+                        while let Some(el) = self.find_match(m.c, count, both) {
                             if prev != NONE {
                                 self.marks[prev as usize].next = NONE;
                             }
-                            let match_count = 2.min(count.min(el.count));
-                            let mut end = cur_ix - 1;
-                            let mut start = el.start + el.count;
-                            while start > el.start + el.count - match_count {
-                                let inc = if start > el.start + el.count - match_count + 1 {
-                                    2
+                            let n = 2.min(count.min(el.count));
+                            count -= n;
+                            let opener = self.marks[el.start as usize];
+                            let node = Mark {
+                                kind: if n == 2 { K::Strong } else { K::Emphasis },
+                                c: 0,
+                                flags: 0,
+                                count: n,
+                                pos: opener.pos + el.count - n,
+                                end: m.end - count,
+                                next: if count > 0 { cur } else { m.next },
+                                child: if opener.next == cur {
+                                    NONE
                                 } else {
-                                    1
-                                };
-                                let root = start - inc;
-                                end += inc;
-                                let end_pos = self.marks[end as usize].end;
-                                let r = &mut self.marks[root as usize];
-                                r.kind = if inc == 2 { K::Strong } else { K::Emphasis };
-                                r.count = inc;
-                                r.end = end_pos;
-                                r.child = if start == cur_ix { NONE } else { start };
-                                r.next = NONE;
-                                start = root;
-                            }
-                            let p = el.start + el.count - match_count;
-                            prev = p;
-                            cur = self.marks[(cur_ix + match_count - 1) as usize].next;
-                            self.marks[p as usize].next = cur;
-                            if el.count > match_count {
+                                    opener.next
+                                },
+                                data: 0,
+                            };
+                            prev = if el.count > n {
+                                let ix = self.marks.len() as u32;
+                                self.marks.push(node);
+                                self.marks[el.start as usize].next = ix;
                                 self.delims.stack.push(InlineEl {
-                                    count: el.count - match_count,
+                                    count: el.count - n,
                                     ..el
                                 });
-                            }
-                            count -= match_count;
-                            if count > 0 {
-                                cur_ix = cur;
+                                ix
                             } else {
+                                self.marks[el.start as usize] = node;
+                                el.start
+                            };
+                            if count == 0 {
                                 break;
                             }
                         }
                     }
-                    if count > 0 {
-                        if can_open {
-                            self.delims.stack.push(InlineEl {
-                                start: cur_ix,
-                                count,
-                                run_length,
-                                c,
-                                both,
-                            });
-                        } else {
-                            for i in 0..count {
-                                self.marks[(cur_ix + i) as usize].kind = K::Text;
-                            }
-                        }
-                        let p = cur_ix + count - 1;
-                        prev = p;
-                        cur = self.marks[p as usize].next;
+                    if count == 0 {
+                        cur = m.next;
+                        continue;
                     }
+                    if can_open {
+                        // Closing consumed this run from the left; opening consumes from the right.
+                        self.marks[cur as usize].pos = m.end - count;
+                        self.delims.stack.push(InlineEl {
+                            start: cur,
+                            count,
+                            run_length: m.count,
+                            c: m.c,
+                            both,
+                        });
+                    } else {
+                        self.marks[cur as usize].kind = K::Text;
+                    }
+                    prev = cur;
+                    cur = m.next;
                 }
                 K::HardBreak if m.flags & BACKSLASH != 0 => {
                     if m.next == NONE && m.end >= scope_end {
-                        self.marks[cur_ix as usize].kind = K::LiteralBackslash;
+                        self.marks[cur as usize].kind = K::LiteralBackslash;
                     }
                     prev = cur;
                     cur = m.next;
@@ -1155,9 +1125,7 @@ impl Inlines {
             }
         }
         for el in self.delims.stack.drain(..) {
-            for i in 0..el.count {
-                self.marks[(el.start + i) as usize].kind = K::Text;
-            }
+            self.marks[el.start as usize].kind = K::Text;
         }
         self.delims.lower_bounds = [0; 8];
     }
@@ -1168,95 +1136,45 @@ impl Inlines {
         let mut cur = start;
         let mut prev = NONE;
         while cur != NONE {
-            let mut cur_ix = cur;
-            let m = self.marks[cur_ix as usize];
+            let m = self.marks[cur as usize];
             if m.kind == K::Delim && m.c == b'~' {
-                let run_length = m.count;
-                let mut remaining = m.count;
-                let can_open = m.flags & OPEN != 0;
-                if m.flags & CLOSE != 0 {
-                    while remaining > 0 {
-                        let Some(mi) = stack.iter().rposition(|el| el.run_length == run_length)
-                        else {
-                            break;
-                        };
-                        let el = stack[mi];
-                        if prev != NONE {
-                            self.marks[prev as usize].next = NONE;
-                        }
-                        for above in &stack[mi + 1..] {
-                            for i in 0..above.count {
-                                self.marks[(above.start + i) as usize].kind = K::Text;
-                            }
-                        }
-                        stack.truncate(mi);
-                        let match_count = 2.min(remaining.min(el.count));
-                        let mut end = cur_ix - 1;
-                        let mut sub = el.start + el.count;
-                        while sub > el.start + el.count - match_count {
-                            let inc = if sub > el.start + el.count - match_count + 1 {
-                                2
-                            } else {
-                                1
-                            };
-                            let root = sub - inc;
-                            end += inc;
-                            let end_pos = self.marks[end as usize].end;
-                            let r = &mut self.marks[root as usize];
-                            r.kind = K::Delete;
-                            r.count = inc;
-                            r.end = end_pos;
-                            r.child = if sub == cur_ix { NONE } else { sub };
-                            r.next = NONE;
-                            sub = root;
-                        }
-                        let new_prev = el.start + el.count - match_count;
-                        let new_cur = self.marks[(cur_ix + match_count - 1) as usize].next;
-                        self.marks[new_prev as usize].next = new_cur;
-                        prev = new_prev;
-                        if el.count > match_count {
-                            stack.push(InlineEl {
-                                count: el.count - match_count,
-                                ..el
-                            });
-                        }
-                        remaining -= match_count;
-                        if remaining > 0 && new_cur != NONE {
-                            cur_ix = new_cur;
-                        } else {
-                            break;
-                        }
+                if m.flags & CLOSE != 0
+                    && let Some(mi) = stack.iter().rposition(|el| el.run_length == m.count)
+                {
+                    let opener = stack[mi].start;
+                    for above in &stack[mi + 1..] {
+                        self.marks[above.start as usize].kind = K::Text;
                     }
+                    stack.truncate(mi);
+                    if prev != NONE {
+                        self.marks[prev as usize].next = NONE;
+                    }
+                    let o = &mut self.marks[opener as usize];
+                    o.kind = K::Delete;
+                    o.child = if o.next == cur { NONE } else { o.next };
+                    o.end = m.end;
+                    o.next = m.next;
+                    prev = opener;
+                    cur = m.next;
+                    continue;
                 }
-                if remaining > 0 {
-                    if can_open {
-                        stack.push(InlineEl {
-                            start: cur_ix,
-                            count: remaining,
-                            run_length,
-                            c: b'~',
-                            both: false,
-                        });
-                    } else {
-                        for i in 0..remaining {
-                            self.marks[(cur_ix + i) as usize].kind = K::Text;
-                        }
-                    }
-                    let p = cur_ix + remaining - 1;
-                    prev = p;
-                    cur = self.marks[p as usize].next;
+                if m.flags & OPEN != 0 {
+                    stack.push(InlineEl {
+                        start: cur,
+                        count: m.count,
+                        run_length: m.count,
+                        c: b'~',
+                        both: false,
+                    });
                 } else {
-                    cur = self.marks[prev as usize].next;
+                    self.marks[cur as usize].kind = K::Text;
                 }
-                continue;
             }
             prev = cur;
             cur = m.next;
         }
         for el in stack.drain(..) {
-            for i in 0..el.count {
-                self.marks[(el.start + i) as usize].kind = K::Text;
-            }
+            self.marks[el.start as usize].kind = K::Text;
         }
         self.tildes = stack;
     }
