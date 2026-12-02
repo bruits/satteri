@@ -14,7 +14,7 @@ use crate::defs::Definitions;
 use crate::{ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_STRIKETHROUGH, Span};
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
-    is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_eol, scan_inline_html,
+    is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_inline_html,
     scan_link_dest, scan_link_label_rest, unescape, unescape_backslashes,
 };
 
@@ -887,26 +887,21 @@ impl Inlines {
 
     fn scan_inline_link(&mut self, text: &str, open: usize) -> Option<(usize, Val, Val)> {
         let bytes = text.as_bytes();
-        let mut ix = open + 1;
-        let separator = |ix: &mut usize| {
-            *ix += scan::scan_while(&bytes[*ix..], is_space_or_tab);
-            if let Some(n) = scan_eol(&bytes[*ix..]) {
-                *ix += n;
-            }
-            *ix += scan::scan_while(&bytes[*ix..], is_space_or_tab);
+        let separator = |ix: usize| {
+            let ix = skip_indent(bytes, ix);
+            skip_indent(bytes, ix + eol_len(bytes, ix))
         };
-        separator(&mut ix);
+        let mut ix = separator(open + 1);
         let (dest_len, dest) = scan_link_dest(text, ix, LINK_MAX_NESTED_PARENS)?;
         ix += dest_len;
         let dest_end = ix;
-        separator(&mut ix);
+        ix = separator(ix);
         let mut title = None;
         if ix > dest_end
             && let Some((len, t)) = scan_link_title(text, ix)
         {
             title = Some(t);
-            ix += len;
-            separator(&mut ix);
+            ix = separator(ix + len);
         }
         if bytes.get(ix) != Some(&b')') {
             return None;
