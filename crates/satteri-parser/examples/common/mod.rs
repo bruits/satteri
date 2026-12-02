@@ -174,14 +174,19 @@ fn write_node(doc: &Document<'_, Mdast>, id: u32, depth: usize, out: &mut String
         _ if data.is_empty() => String::new(),
         _ => format!("data={data:?}"),
     };
+    let node_data = doc
+        .get_node_data(id)
+        .map(|d| format!(" {}", String::from_utf8_lossy(d)))
+        .unwrap_or_default();
     let _ = writeln!(
         out,
-        "{}{} [{}..{}] {}",
+        "{}{} [{}..{}] {}{}",
         "  ".repeat(depth),
         type_name(node.node_type),
         node.start_offset,
         node.end_offset,
-        detail
+        detail,
+        node_data
     );
     for &child in doc.get_children(id) {
         write_node(doc, child, depth + 1, out);

@@ -1,6 +1,7 @@
 //! Single-pass Markdown parser that writes Sätteri's MDAST arena directly.
 #![forbid(unsafe_code)]
 
+mod attributes;
 mod block;
 mod defs;
 mod directive;
@@ -17,10 +18,12 @@ pub(crate) const ENABLE_FOOTNOTES: u32 = 1 << 2;
 pub(crate) const ENABLE_STRIKETHROUGH: u32 = 1 << 3;
 pub(crate) const ENABLE_TASKLISTS: u32 = 1 << 4;
 pub(crate) const ENABLE_SMART_PUNCTUATION: u32 = 1 << 5;
+pub(crate) const ENABLE_HEADING_ATTRIBUTES: u32 = 1 << 6;
 pub(crate) const ENABLE_YAML_FRONTMATTER: u32 = 1 << 7;
 pub(crate) const ENABLE_TOML_FRONTMATTER: u32 = 1 << 8;
 pub(crate) const ENABLE_MATH: u32 = 1 << 10;
 pub(crate) const ENABLE_GFM: u32 = 1 << 11;
+pub(crate) const ENABLE_DEFINITION_LIST: u32 = 1 << 12;
 pub(crate) const ENABLE_SUPERSCRIPT: u32 = 1 << 13;
 pub(crate) const ENABLE_SUBSCRIPT: u32 = 1 << 14;
 pub(crate) const ENABLE_WIKILINKS: u32 = 1 << 15;
@@ -28,8 +31,10 @@ pub(crate) const ENABLE_DIRECTIVE: u32 = 1 << 16;
 pub(crate) const ENABLE_SMART_QUOTES: u32 = 1 << 18;
 pub(crate) const ENABLE_SMART_DASHES: u32 = 1 << 19;
 pub(crate) const ENABLE_SMART_ELLIPSES: u32 = 1 << 20;
+pub(crate) const ENABLE_GITHUB_ALERTS: u32 = 1 << 21;
 pub(crate) const ENABLE_MATH_SINGLE_DOLLAR: u32 = 1 << 22;
 pub(crate) const ENABLE_MATH_MULTI_DOLLAR: u32 = 1 << 23;
+pub(crate) const ENABLE_ATTRIBUTES: u32 = 1 << 24;
 pub(crate) const ENABLE_BREAKS: u32 = 1 << 25;
 
 /// One line of leaf content in the source, without its line ending; the ending, if any, starts at `end`.

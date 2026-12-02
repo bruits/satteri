@@ -1,11 +1,17 @@
+mod alert;
+mod attributes;
+mod deflist;
 mod directive;
 mod math;
 
+use crate::attributes::DeferredBlock;
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{
-    ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES, ENABLE_TASKLISTS,
-    ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
+    ENABLE_ATTRIBUTES, ENABLE_DEFINITION_LIST, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES,
+    ENABLE_GITHUB_ALERTS, ENABLE_HEADING_ATTRIBUTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_TABLES,
+    ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
 };
+use alert::ALERT_BODY;
 
 const TAB_STOP: u32 = 4;
 const CODE_INDENT: u32 = 4;
@@ -18,6 +24,8 @@ pub(crate) enum Kind {
     Blockquote,
     List,
     ListItem,
+    DescriptionDetails,
+    DescriptionList,
     Html,
     Code,
     Definition,
@@ -33,13 +41,18 @@ pub(crate) enum Kind {
 }
 
 pub(crate) const SPREAD: u8 = 1;
+pub(crate) const DESCRIPTION_TERM: u8 = 1;
 pub(crate) const ORDERED: u8 = 2;
 pub(crate) const FENCED: u8 = 1;
 pub(crate) const UNCHECKED: u8 = 2;
 pub(crate) const KEEPS_FINAL_EOL: u8 = 2;
+pub(crate) const DEFERRED_ATTRIBUTES: u8 = 2;
 pub(crate) const KEEP_FIRST_INDENT: u8 = 4;
 /// The paragraph follows a task marker, so its text cannot start with a definition.
 const AFTER_TASK_MARKER: u8 = 8;
+pub(crate) const HEADING_TAIL: u8 = 32;
+pub(crate) const EMPTY_LAST_LINE: u8 = 64;
+pub(crate) const HAS_ATTRIBUTES: u8 = 128;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -91,6 +104,9 @@ pub(crate) struct Blocks {
     pub aligns: Vec<u8>,
     /// Virtual spaces from partially consumed tabs, as (line index, count).
     pub pads: Vec<(u32, u8)>,
+    /// Attribute block contents by block record, in record order.
+    pub attributes: Vec<(u32, Span)>,
+    pub deferred: Vec<DeferredBlock>,
 }
 
 #[derive(Clone, Copy)]
@@ -178,6 +194,8 @@ struct Parser<'a, 'd> {
     leaf_settled: bool,
     at_eof: bool,
     after_prefixes: usize,
+    /// The last description list closed, as (record, index of its close), which a following term may reopen.
+    closed_description_list: Option<(u32, u32)>,
 }
 
 impl Blocks {
@@ -188,6 +206,8 @@ impl Blocks {
         self.infos.clear();
         self.aligns.clear();
         self.pads.clear();
+        self.attributes.clear();
+        self.deferred.clear();
     }
 }
 
@@ -224,6 +244,7 @@ pub(crate) fn parse_blocks(
         leaf_settled: false,
         at_eof: false,
         after_prefixes: 0,
+        closed_description_list: None,
     };
     p.out.items.reserve(source.len() / 40 + 4);
     p.out.lines.reserve(source.len() / 30 + 4);
@@ -299,6 +320,9 @@ pub(crate) fn parse_blocks(
         p.close_container();
     }
     extend_quoted_container_ends(bytes, &mut p.out.items);
+    if p.options & ENABLE_ATTRIBUTES != 0 {
+        p.place_block_attributes();
+    }
     p.out
 }
 
@@ -326,6 +350,8 @@ fn extend_quoted_container_ends(src: &[u8], items: &mut [Block]) {
                 | Kind::Table
                 | Kind::TableRow
                 | Kind::ContainerDirective
+                | Kind::DescriptionList
+                | Kind::DescriptionDetails
         ) {
             let (blockquotes_above, list_item_above) = stack.last().map_or((0, false), |f| {
                 (
@@ -856,7 +882,7 @@ impl<'a> Parser<'a, '_> {
                         false
                     }
                 }
-                Kind::ListItem => {
+                Kind::ListItem | Kind::DescriptionDetails => {
                     if self.blank && !c.has_child {
                         false
                     } else if self.indent >= c.content_indent {
@@ -990,6 +1016,9 @@ impl<'a> Parser<'a, '_> {
                 let start = self.first_nonspace;
                 self.add_container(&mut depth, Kind::Blockquote, start);
                 self.open[depth - 1].marker_line_end = self.line_end as u32;
+                if self.options & ENABLE_GITHUB_ALERTS != 0 && self.open_alert(&mut depth) {
+                    return;
+                }
                 leaf_is_container = false;
                 opened = true;
                 interrupt = interrupting;
@@ -1063,6 +1092,16 @@ impl<'a> Parser<'a, '_> {
                 self.set_blank_flags(depth, false);
                 return;
             }
+            if !indented
+                && (c == b':' || c == b'~')
+                && self.options & ENABLE_DEFINITION_LIST != 0
+                && self.open_definition(&mut depth, in_paragraph)
+            {
+                leaf_is_container = false;
+                opened = true;
+                interrupt = false;
+                continue;
+            }
             if self.indent < 4
                 && let Some((width, marker, start_num)) = self.list_marker(interrupting)
             {
@@ -1081,9 +1120,12 @@ impl<'a> Parser<'a, '_> {
             if indented && (opened || !maybe_lazy) && !self.blank {
                 // Micromark rejects lazy lines for indented code right after a closed quote or item.
                 let one_line = after_empty_item
-                    || self.open[depth..]
-                        .iter()
-                        .any(|c| matches!(c.kind, Kind::Blockquote | Kind::ListItem));
+                    || self.open[depth..].iter().any(|c| {
+                        matches!(
+                            c.kind,
+                            Kind::Blockquote | Kind::ListItem | Kind::DescriptionDetails
+                        )
+                    });
                 let start = self.offset + usize::from(self.partial_tab);
                 self.advance_offset(CODE_INDENT, true);
                 self.add_leaf(&mut depth, LeafKind::Indented, Kind::Code, start);
@@ -1214,7 +1256,7 @@ impl<'a> Parser<'a, '_> {
         }
         container.last_line_blank = blank
             && container.kind != Kind::Blockquote
-            && !(container.kind == Kind::ListItem
+            && !(matches!(container.kind, Kind::ListItem | Kind::DescriptionDetails)
                 && !container.has_child
                 && container.start_line == line);
         if depth > 0 {
@@ -1239,10 +1281,9 @@ impl<'a> Parser<'a, '_> {
         }
         self.close_leaf();
         let flagged = self.empty_item_closed;
-        let outermost_empty_item = self
-            .open
-            .get(depth)
-            .is_some_and(|c| c.kind == Kind::ListItem && !c.has_child);
+        let outermost_empty_item = self.open.get(depth).is_some_and(|c| {
+            matches!(c.kind, Kind::ListItem | Kind::DescriptionDetails) && !c.has_child
+        });
         while self.open.len() > depth {
             self.close_container();
         }
@@ -1259,6 +1300,7 @@ impl<'a> Parser<'a, '_> {
             };
             let ok = match parent {
                 Some(Kind::List) => kind == Kind::ListItem,
+                Some(Kind::DescriptionList) => kind == Kind::DescriptionDetails,
                 _ => kind != Kind::ListItem,
             };
             if ok {
@@ -1274,6 +1316,10 @@ impl<'a> Parser<'a, '_> {
         if parent.has_child && parent.last_child_ends_blank() {
             match parent.kind {
                 Kind::ListItem | Kind::List => {
+                    let record = parent.record as usize;
+                    self.out.items[record].flags |= SPREAD;
+                }
+                Kind::DescriptionDetails if parent.last_child_blank => {
                     let record = parent.record as usize;
                     self.out.items[record].flags |= SPREAD;
                 }
@@ -1426,7 +1472,7 @@ impl<'a> Parser<'a, '_> {
 
     fn close_container(&mut self) {
         let Some(c) = self.open.pop() else { return };
-        if c.kind == Kind::ListItem && !c.has_child {
+        if matches!(c.kind, Kind::ListItem | Kind::DescriptionDetails) && !c.has_child {
             self.empty_item_closed = true;
         }
         let record = c.record as usize;
@@ -1441,18 +1487,26 @@ impl<'a> Parser<'a, '_> {
         }
         self.out.items[record].end = end;
         self.out.items.push(Block::new(Kind::Close, 0));
+        if c.kind == Kind::DescriptionList {
+            self.note_closed_description_list(c.record);
+        }
         let depth = self.open.len();
         let ends_blank = c.ends_with_blank();
         let inner = c.last_child_ends_blank();
         let parent = self.container_mut(depth);
         parent.last_child_blank = c.last_line_blank;
-        parent.last_child_inner_blank = matches!(c.kind, Kind::List | Kind::ListItem) && inner;
+        parent.last_child_inner_blank = matches!(
+            c.kind,
+            Kind::List | Kind::ListItem | Kind::DescriptionList | Kind::DescriptionDetails
+        ) && inner;
         let _ = ends_blank;
     }
 
     fn finish_paragraph(&mut self, record: usize) {
         let p = self.out.items[record];
-        if p.flags & AFTER_TASK_MARKER != 0 {
+        if p.flags & (AFTER_TASK_MARKER | ALERT_BODY) != 0
+            && (p.flags & AFTER_TASK_MARKER != 0 || self.settle_alert_body(record))
+        {
             return;
         }
         let lines = &self.out.lines[p.first_line as usize..(p.first_line + p.line_count) as usize];
@@ -1549,11 +1603,23 @@ impl<'a> Parser<'a, '_> {
             i += 1;
         }
         let mut end = self.trimmed_line_end().max(i);
+        let block = if self.options & (ENABLE_HEADING_ATTRIBUTES | ENABLE_ATTRIBUTES) != 0 {
+            self.heading_block(i, end)
+        } else {
+            None
+        };
+        let tail = block.and_then(|block| block.tail.map(|tail| (tail, end)));
+        if let Some(block) = block {
+            end = block.open;
+            while end > i && is_space_or_tab(bytes[end - 1]) {
+                end -= 1;
+            }
+        }
         let mut closing = end;
-        while closing > i && bytes[closing - 1] == b'#' {
+        while tail.is_none() && closing > i && bytes[closing - 1] == b'#' {
             closing -= 1;
         }
-        if closing == i || is_space_or_tab(bytes[closing - 1]) {
+        if tail.is_none() && (closing == i || is_space_or_tab(bytes[closing - 1])) {
             end = closing;
             while end > i && is_space_or_tab(bytes[end - 1]) {
                 end -= 1;
@@ -1570,7 +1636,17 @@ impl<'a> Parser<'a, '_> {
             b.line_count = 1;
             self.out.lines.push(Span::new(i, end));
         }
-        self.push_child(*depth, b);
+        if let Some((tail, tail_end)) = tail {
+            if b.line_count == 0 {
+                b.flags |= KEEP_FIRST_INDENT;
+            }
+            b.line_count += 1;
+            self.out.lines.push(Span::new(tail, tail_end));
+        }
+        let record = self.push_child(*depth, b);
+        if let Some(block) = block {
+            self.record_attributes(record, Span::new(block.open + 1, block.close));
+        }
     }
 
     fn open_fence(&self, ch: u8) -> Option<u32> {
@@ -1609,7 +1685,15 @@ impl<'a> Parser<'a, '_> {
             }
             i
         };
-        let info_end = self.line_end.max(info_start);
+        let mut info_end = self.line_end.max(info_start);
+        let attributes = if self.options & ENABLE_ATTRIBUTES != 0 {
+            self.fence_attributes(info_start, info_end)
+        } else {
+            None
+        };
+        if let Some((before, _)) = attributes {
+            info_end = before;
+        }
         self.add_leaf(
             depth,
             LeafKind::Fenced { ch, len, indent },
@@ -1624,6 +1708,10 @@ impl<'a> Parser<'a, '_> {
         b.flags = FENCED;
         b.aux = info;
         b.end = end;
+        if let Some((_, inner)) = attributes {
+            let record = self.leaf.map_or(0, |l| l.record as usize);
+            self.record_attributes(record, inner);
+        }
     }
 
     fn setext_level(&self, c: u8) -> Option<u8> {
@@ -1643,6 +1731,9 @@ impl<'a> Parser<'a, '_> {
     fn make_setext(&mut self, level: u8) -> bool {
         let Some(leaf) = self.leaf else { return false };
         let record = leaf.record as usize;
+        if self.out.items[record].line_count == 0 {
+            return false;
+        }
         let before = self.out.items.len();
         let paragraph_start = self.out.items[record].start;
         let definitions_before = self.out.definitions.len();
@@ -1661,6 +1752,9 @@ impl<'a> Parser<'a, '_> {
             return false;
         }
         let last = self.out.items.len() - 1;
+        if self.options & (ENABLE_HEADING_ATTRIBUTES | ENABLE_ATTRIBUTES) != 0 {
+            self.setext_attributes(last);
+        }
         let end = self.line_end as u32;
         let took_definitions = self.out.definitions.len() > definitions_before;
         let b = &mut self.out.items[last];

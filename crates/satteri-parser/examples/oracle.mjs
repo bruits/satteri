@@ -12,6 +12,7 @@ const remarkMath = await load("remark-math");
 const remarkFrontmatter = await load("remark-frontmatter");
 const remarkDirective = await load("remark-directive");
 const remarkBreaks = await load("remark-breaks");
+const { remarkDefinitionList } = await import(require.resolve("remark-definition-list"));
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -40,6 +41,7 @@ function processor(options) {
   if (matters.length) p = p.use(remarkFrontmatter, matters);
   if (options & (1 << 16)) p = p.use(remarkDirective);
   if (options & (1 << 25)) p = p.use(remarkBreaks);
+  if (options & (1 << 12)) p = p.use(remarkDefinitionList);
   return p;
 }
 
@@ -106,12 +108,16 @@ function fields(node) {
   }
 }
 
+// Definition list nodes keep their own source spans in Sätteri, so only their shape is compared.
+const DEFINITION_LIST_TYPES = { defList: "descriptionList", defListTerm: "descriptionTerm", defListDescription: "descriptionDetails" };
+
 function flatten(tree, map) {
   const out = [];
   const walk = (node, depth) => {
-    const start = node.position ? map[node.position.start.offset] : null;
-    const end = node.position ? map[node.position.end.offset] : null;
-    out.push([depth, node.type, start, end, fields(node)]);
+    const deflist = DEFINITION_LIST_TYPES[node.type];
+    const start = node.position && !deflist ? map[node.position.start.offset] : null;
+    const end = node.position && !deflist ? map[node.position.end.offset] : null;
+    out.push([depth, deflist ?? node.type, start, end, fields(node)]);
     for (const child of node.children ?? []) walk(child, depth + 1);
   };
   walk(tree, 0);
@@ -125,8 +131,9 @@ function firstDiff(a, b) {
   return -1;
 }
 
-// Smart punctuation, sub/superscript and wikilinks have no remark plugin installed.
-const NO_REFERENCE = (1 << 5) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 18) | (1 << 19) | (1 << 20);
+// Smart punctuation, heading attributes, sub/superscript, wikilinks, alerts and attributes have no remark plugin installed.
+const NO_REFERENCE =
+  (1 << 5) | (1 << 6) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 24);
 
 // remark-gfm is all-or-nothing, and remark-math cannot turn off display math.
 const mappable = (o) =>

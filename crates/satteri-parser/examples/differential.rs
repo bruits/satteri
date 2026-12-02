@@ -140,7 +140,9 @@ struct Tally {
     html_same: usize,
     panics: usize,
     old_panics: usize,
+    old_panic_cases: Vec<serde_json::Value>,
     failures: Vec<String>,
+    failed_cases: Vec<serde_json::Value>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -216,6 +218,11 @@ fn run_suite(
         let Ok((old_html, old_tree, old_canon)) = old else {
             t.total -= 1;
             t.old_panics += 1;
+            t.old_panic_cases.push(serde_json::json!({
+                "md": src,
+                "options": opts,
+                "positions": positions,
+            }));
             continue;
         };
         let tree_same = old_canon == new_canon;
@@ -224,6 +231,13 @@ fn run_suite(
         t.html_same += html_same as usize;
         if !tree_same {
             t.failures.push(case.name.clone());
+            t.failed_cases.push(serde_json::json!({
+                "md": src,
+                "options": opts,
+                "positions": positions,
+                "old_html": old_html,
+                "new_html": new_html,
+            }));
             if t.failures.len() <= show {
                 println!(
                     "=== {} (html {})",
@@ -247,23 +261,30 @@ fn run_suite(
         }
     }
     println!(
-        "{label}: {} cases, tree {}/{} ({:.1}%), html {}/{}, panics {}",
+        "{label}: {} cases, tree {}/{} ({:.1}%), html {}/{}, panics {}{}",
         t.total,
         t.tree_same,
         t.total,
         100.0 * t.tree_same as f64 / t.total.max(1) as f64,
         t.html_same,
         t.total,
-        t.panics
+        t.panics,
+        if t.old_panics > 0 {
+            format!(", skipped {} old-parser panics", t.old_panics)
+        } else {
+            String::new()
+        }
     );
-    if t.old_panics > 0 {
-        println!(
-            "  skipped {} cases where the old parser panics",
-            t.old_panics
-        );
-    }
     if std::env::var_os("LIST").is_some() {
         println!("  failing: {}", t.failures.join(", "));
+    }
+    if let Some(path) = std::env::var_os("OLD_PANICS") {
+        let lines: String = t.old_panic_cases.iter().map(|c| format!("{c}\n")).collect();
+        std::fs::write(path, lines).unwrap();
+    }
+    if let Some(path) = std::env::var_os("FAILS") {
+        let lines: String = t.failed_cases.iter().map(|c| format!("{c}\n")).collect();
+        std::fs::write(path, lines).unwrap();
     }
 }
 
