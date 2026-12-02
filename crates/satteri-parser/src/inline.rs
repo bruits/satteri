@@ -1,3 +1,4 @@
+mod autolink;
 mod entities;
 mod punct;
 pub(crate) mod scan;
@@ -10,7 +11,7 @@ use satteri_ast::mdast::{
 };
 
 use crate::defs::Definitions;
-use crate::{ENABLE_FOOTNOTES, ENABLE_STRIKETHROUGH, Span};
+use crate::{ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_STRIKETHROUGH, Span};
 use scan::{
     HtmlGuard, LINK_MAX_NESTED_PARENS, classify_delimiter_run, is_ascii_punctuation,
     is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_eol, scan_inline_html,
@@ -22,6 +23,9 @@ const OPEN: u8 = 1;
 const CLOSE: u8 = 2;
 const BACKSLASH: u8 = 4;
 const IMAGE: u8 = 8;
+const LITERAL_URL: u8 = 0;
+const LITERAL_WWW: u8 = 1;
+const LITERAL_EMAIL: u8 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum K {
@@ -36,6 +40,7 @@ enum K {
     Code,
     Html,
     Autolink,
+    Literal,
     Emphasis,
     Strong,
     Delete,
@@ -171,15 +176,17 @@ pub(crate) struct Inlines {
     synth: String,
     text: String,
     alt: String,
-    work: Vec<u32>,
-    frames: Vec<(u32, u32, u32)>,
+    work: Vec<(u32, u32)>,
+    frames: Vec<(u32, u32, u32, bool)>,
     alt_frames: Vec<(u32, u32, u32)>,
     head: u32,
     tail: u32,
     delim_marks: u32,
     tilde_marks: u32,
     code_failed: u64,
+    floor: u32,
     guard: HtmlGuard,
+    acc: TextAcc,
 }
 
 /// The leaf's logical text: its lines joined by their line endings, prefixes stripped.
@@ -278,12 +285,13 @@ impl Inlines {
         self.delim_marks = 0;
         self.tilde_marks = 0;
         self.code_failed = 0;
+        self.floor = 0;
         self.guard = HtmlGuard::default();
         self.scan(ctx.text, options, definitions);
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
         }
-        self.emit(ctx, b);
+        self.emit(ctx, b, options & ENABLE_GFM != 0);
     }
 
     fn push(&mut self, mark: Mark) -> u32 {
@@ -295,6 +303,7 @@ impl Inlines {
             self.marks[self.tail as usize].next = ix;
         }
         self.tail = ix;
+        self.floor = mark.end;
         ix
     }
 
@@ -302,6 +311,14 @@ impl Inlines {
         let bytes = text.as_bytes();
         let n = bytes.len();
         let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
+        let gfm = options & ENABLE_GFM != 0;
+        let special = if gfm {
+            &SPECIAL_GFM
+        } else if strikethrough {
+            &SPECIAL_STRIKE
+        } else {
+            &SPECIAL_CM
+        };
         let nlines = self.line_ends.len();
         let mut line = 0;
         let mut line_end = if nlines > 0 {
@@ -311,7 +328,7 @@ impl Inlines {
         };
         let mut pos = 0;
         loop {
-            while pos < line_end && !is_special(bytes[pos], strikethrough) {
+            while pos < line_end && !special[bytes[pos] as usize] {
                 pos += 1;
             }
             if pos >= line_end {
@@ -319,8 +336,7 @@ impl Inlines {
                     break;
                 }
                 let (le, next) = self.line_ends[line];
-                self.line_break(bytes, le as usize, next as usize);
-                pos = next as usize;
+                pos = self.line_break(bytes, le as usize, next as usize);
                 line += 1;
                 line_end = if line < nlines {
                     self.line_ends[line].0 as usize
@@ -332,7 +348,7 @@ impl Inlines {
             pos = match bytes[pos] {
                 b'\\' => {
                     if pos + 1 == line_end && line < nlines {
-                        let next = self.line_ends[line].1 as usize;
+                        let next = skip_indent(bytes, self.line_ends[line].1 as usize);
                         let mut m = Mark::new(K::HardBreak, pos, next);
                         m.flags = BACKSLASH;
                         self.push(m);
@@ -398,6 +414,13 @@ impl Inlines {
                     }
                 }
                 b']' => self.close_bracket(text, pos, options, definitions),
+                b'.' => self.www(bytes, pos).unwrap_or(pos + 1),
+                b':' => self.protocol(bytes, pos).unwrap_or(pos + 1),
+                b'@' => self.email(bytes, pos).unwrap_or(pos + 1),
+                b'_' if gfm => match self.email_through(bytes, pos) {
+                    Some(end) => end,
+                    None => self.delimiter_run(text, pos, b'_', strikethrough),
+                },
                 c => self.delimiter_run(text, pos, c, strikethrough),
             };
             while line < nlines && pos > self.line_ends[line].0 as usize {
@@ -411,22 +434,109 @@ impl Inlines {
         }
     }
 
-    fn line_break(&mut self, bytes: &[u8], le: usize, next: usize) {
+    fn line_break(&mut self, bytes: &[u8], le: usize, next: usize) -> usize {
+        let resume = skip_indent(bytes, next);
         let mut spaces = 0;
         while spaces < le && bytes[le - spaces - 1] == b' ' {
             spaces += 1;
         }
         if spaces >= 2 && !(le > spaces && bytes[le - spaces - 1] == b'\t') {
-            self.push(Mark::new(K::HardBreak, le - spaces, next));
-            return;
+            self.push(Mark::new(K::HardBreak, le - spaces, resume));
+            return resume;
         }
         let mut ws = spaces;
         while ws < le && is_space_or_tab(bytes[le - ws - 1]) {
             ws += 1;
         }
-        if ws > 0 {
-            self.push(Mark::new(K::SoftWs, le - ws, le));
+        if ws > 0 || resume > next {
+            let mut m = Mark::new(K::SoftWs, le - ws, resume);
+            m.data = le as u32;
+            m.child = next as u32;
+            self.push(m);
         }
+        resume
+    }
+
+    fn literal(&mut self, start: usize, end: usize, kind: u8) -> Option<usize> {
+        let mut m = Mark::new(K::Literal, start, end);
+        m.flags = kind;
+        self.push(m);
+        Some(end)
+    }
+
+    fn www(&mut self, bytes: &[u8], dot: usize) -> Option<usize> {
+        let s = dot.checked_sub(3)?;
+        if s < self.floor as usize
+            || !bytes[s..dot].iter().all(|&b| b | 0x20 == b'w')
+            || !self.brackets.is_empty()
+        {
+            return None;
+        }
+        let prev = autolink::char_before(bytes, s);
+        if !autolink::previous_www(prev) {
+            return None;
+        }
+        if autolink::previous_email(prev) {
+            let mut at = s;
+            while at < bytes.len() && autolink::is_atext(bytes[at]) {
+                at += 1;
+            }
+            if bytes.get(at) == Some(&b'@')
+                && let Some(end) = autolink::email_construct(bytes, at)
+            {
+                return self.literal(s, end, LITERAL_EMAIL);
+            }
+        }
+        let end = autolink::www_construct(bytes, s)?;
+        self.literal(s, end, LITERAL_WWW)
+    }
+
+    fn protocol(&mut self, bytes: &[u8], colon: usize) -> Option<usize> {
+        if bytes.get(colon + 1..colon + 3) != Some(b"//") {
+            return None;
+        }
+        let s = if colon >= 5 && bytes[colon - 5..colon].eq_ignore_ascii_case(b"https") {
+            colon - 5
+        } else if colon >= 4 && bytes[colon - 4..colon].eq_ignore_ascii_case(b"http") {
+            colon - 4
+        } else {
+            return None;
+        };
+        if s < self.floor as usize
+            || !self.brackets.is_empty()
+            || !autolink::previous_protocol(autolink::char_before(bytes, s))
+        {
+            return None;
+        }
+        let end = autolink::protocol_construct(bytes, colon + 3)?;
+        self.literal(s, end, LITERAL_URL)
+    }
+
+    fn email(&mut self, bytes: &[u8], at: usize) -> Option<usize> {
+        let mut s = at;
+        while s > 0 && autolink::is_atext(bytes[s - 1]) {
+            s -= 1;
+        }
+        if s == at
+            || s < self.floor as usize
+            || !self.brackets.is_empty()
+            || !autolink::previous_email(autolink::char_before(bytes, s))
+        {
+            return None;
+        }
+        let end = autolink::email_construct(bytes, at)?;
+        self.literal(s, end, LITERAL_EMAIL)
+    }
+
+    fn email_through(&mut self, bytes: &[u8], from: usize) -> Option<usize> {
+        let mut at = from;
+        while at < bytes.len() && autolink::is_atext(bytes[at]) {
+            at += 1;
+        }
+        if bytes.get(at) != Some(&b'@') {
+            return None;
+        }
+        self.email(bytes, at)
     }
 
     fn code_span(&mut self, bytes: &[u8], pos: usize) -> usize {
@@ -567,6 +677,7 @@ impl Inlines {
         m.data = ix;
         self.collapse(bracket.mark);
         self.brackets.clear();
+        self.floor = close as u32 + 1;
     }
 
     fn footnote_label_defined(
@@ -705,6 +816,7 @@ impl Inlines {
         m.end = end as u32;
         m.data = link;
         self.wrap(bracket.mark);
+        self.floor = end as u32;
         if !bracket.image {
             for b in &mut self.brackets {
                 if !b.image {
@@ -757,15 +869,15 @@ impl Inlines {
             && self.first_marker(text) == Some(b'~');
         self.work.clear();
         let mut first = true;
-        self.work.push(self.head);
-        while let Some(start) = self.work.pop() {
+        self.work.push((self.head, text.len() as u32));
+        while let Some((start, scope_end)) = self.work.pop() {
             let st = if first { st_first } else { true };
             first = false;
             if strikethrough && st {
                 self.resolve_tildes(start);
-                self.resolve_emphasis(start);
+                self.resolve_emphasis(start, scope_end);
             } else {
-                self.resolve_emphasis(start);
+                self.resolve_emphasis(start, scope_end);
                 if strikethrough {
                     self.resolve_tildes(start);
                 }
@@ -773,10 +885,17 @@ impl Inlines {
             let mut cur = start;
             while cur != NONE {
                 let m = self.marks[cur as usize];
-                if matches!(m.kind, K::Emphasis | K::Strong | K::Delete | K::Link)
-                    && m.child != NONE
-                {
-                    self.work.push(m.child);
+                if m.child != NONE {
+                    match m.kind {
+                        K::Emphasis | K::Strong | K::Delete => {
+                            self.work.push((m.child, m.end - m.count));
+                        }
+                        K::Link => {
+                            let end = self.links[m.data as usize].content_end;
+                            self.work.push((m.child, end));
+                        }
+                        _ => {}
+                    }
                 }
                 cur = m.next;
             }
@@ -804,7 +923,7 @@ impl Inlines {
             let m = self.marks[cur as usize];
             match m.kind {
                 K::Delim => return Some(m.c),
-                K::Text | K::Bracket | K::SoftWs => from = from.max(m.pos as usize + 1),
+                K::Text | K::Bracket => from = from.max(m.pos as usize + 1),
                 _ => from = m.end as usize,
             }
             cur = m.next;
@@ -850,7 +969,7 @@ impl Inlines {
         }
     }
 
-    fn resolve_emphasis(&mut self, start: u32) {
+    fn resolve_emphasis(&mut self, start: u32, scope_end: u32) {
         let mut prev = NONE;
         let mut cur = start;
         while cur != NONE {
@@ -933,7 +1052,7 @@ impl Inlines {
                     }
                 }
                 K::HardBreak if m.flags & BACKSLASH != 0 => {
-                    if m.next == NONE {
+                    if m.next == NONE && m.end >= scope_end {
                         self.marks[cur_ix as usize].kind = K::LiteralBackslash;
                     }
                     prev = cur;
@@ -1052,23 +1171,25 @@ impl Inlines {
         self.tildes = stack;
     }
 
-    fn emit<'a>(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'a, Mdast>) {
+    fn emit<'a>(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'a, Mdast>, gfm: bool) {
         let text = ctx.text;
-        let mut acc = TextAcc::default();
-        let mut buf = std::mem::take(&mut self.text);
+        let mut acc = std::mem::take(&mut self.acc);
+        acc.active = false;
         let mut frames = std::mem::take(&mut self.frames);
         frames.clear();
         let mut cur = self.head;
         let mut text_from = 0u32;
         let mut content_end = text.len() as u32;
+        let mut link_depth = 0u32;
         loop {
             if cur == NONE {
-                acc.raw(&mut buf, text, text_from, content_end);
-                acc.flush(&mut buf, ctx, &self.segs, b);
-                let Some((next, from, end)) = frames.pop() else {
+                acc.raw(text, text_from, content_end);
+                acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
+                let Some((next, from, end, link)) = frames.pop() else {
                     break;
                 };
                 b.close_node();
+                link_depth -= u32::from(link);
                 cur = next;
                 text_from = from;
                 content_end = end;
@@ -1078,29 +1199,30 @@ impl Inlines {
             match m.kind {
                 K::Text | K::Delim | K::Bracket => {}
                 K::Escape => {
-                    acc.raw(&mut buf, text, text_from, m.pos);
+                    acc.raw(text, text_from, m.pos);
                     let value = &text[m.pos as usize + 1..m.end as usize];
-                    acc.synth(&mut buf, text, value, m.pos, m.end);
+                    acc.synth(text, value, m.pos, m.end);
                     text_from = m.end;
                 }
                 K::Entity => {
-                    acc.raw(&mut buf, text, text_from, m.pos);
+                    acc.raw(text, text_from, m.pos);
                     let value = &self.synth[m.data as usize..(m.data + m.child) as usize];
-                    acc.synth(&mut buf, text, value, m.pos, m.end);
+                    acc.synth(text, value, m.pos, m.end);
                     text_from = m.end;
                 }
                 K::SoftWs => {
-                    acc.raw(&mut buf, text, text_from, m.pos);
+                    acc.raw(text, text_from, m.pos);
+                    acc.raw(text, m.data, m.child);
                     text_from = m.end;
                 }
                 K::LiteralBackslash => {
-                    acc.raw(&mut buf, text, text_from, m.pos);
-                    acc.synth(&mut buf, text, "\\", m.pos, m.pos + 1);
+                    acc.raw(text, text_from, m.pos);
+                    acc.synth(text, "\\", m.pos, m.pos + 1);
                     text_from = m.end;
                 }
                 K::HardBreak => {
-                    acc.raw(&mut buf, text, text_from, m.pos);
-                    acc.flush(&mut buf, ctx, &self.segs, b);
+                    acc.raw(text, text_from, m.pos);
+                    acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
                     b.add_leaf_with_position(
                         MdastNodeType::Break as u8,
                         ctx.position(&self.segs, m.pos, m.end),
@@ -1109,11 +1231,13 @@ impl Inlines {
                     text_from = m.end;
                 }
                 _ => {
-                    acc.raw(&mut buf, text, text_from, m.pos);
-                    acc.flush(&mut buf, ctx, &self.segs, b);
+                    acc.raw(text, text_from, m.pos);
+                    acc.flush(ctx, &self.segs, b, gfm && link_depth == 0);
                     text_from = m.end;
                     if let Some((child, from, end)) = self.emit_construct(ctx, b, &m) {
-                        frames.push((m.next, text_from, content_end));
+                        let link = m.kind == K::Link;
+                        frames.push((m.next, text_from, content_end, link));
+                        link_depth += u32::from(link);
                         cur = child;
                         text_from = from;
                         content_end = end;
@@ -1123,7 +1247,7 @@ impl Inlines {
             }
             cur = m.next;
         }
-        self.text = buf;
+        self.acc = acc;
         self.frames = frames;
     }
 
@@ -1171,6 +1295,33 @@ impl Inlines {
                     ctx.position(&self.segs, m.pos + 1, m.end - 1),
                     &inner.as_bytes(),
                 );
+                None
+            }
+            K::Literal => {
+                let value = ctx.str_ref(&self.segs, b, m.pos, m.end);
+                let url = match m.flags {
+                    LITERAL_URL => value,
+                    kind => {
+                        let prefix = if kind == LITERAL_WWW {
+                            "http://"
+                        } else {
+                            "mailto:"
+                        };
+                        let prefix = b.alloc_string(prefix);
+                        b.arena_mut()
+                            .append_string(prefix, &text[m.pos as usize..m.end as usize])
+                    }
+                };
+                let link = b.add_leaf_with_position(
+                    MdastNodeType::Link as u8,
+                    pos,
+                    &LinkData {
+                        url,
+                        title: StringRef::empty(),
+                    }
+                    .to_bytes(),
+                );
+                b.add_only_child_with_position(link, MdastNodeType::Text as u8, pos, &value.as_bytes());
                 None
             }
             K::Emphasis | K::Strong | K::Delete => {
@@ -1316,6 +1467,8 @@ impl Inlines {
                 K::Code => alt.push_str(&text[m.data as usize..m.child as usize]),
                 K::Html => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
+                K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
+                K::SoftWs => alt.push_str(&text[m.data as usize..m.child as usize]),
                 K::Emphasis | K::Strong | K::Delete => {
                     frames.push((m.next, m.end, content_end));
                     cur = m.child;
@@ -1346,10 +1499,22 @@ struct TextAcc {
     end: u32,
     active: bool,
     clean: bool,
+    buf: String,
+    pieces: Vec<(u32, u32, u32)>,
+    items: Vec<(u32, u32, &'static str)>,
 }
 
 impl TextAcc {
-    fn raw(&mut self, buf: &mut String, text: &str, a: u32, e: u32) {
+    fn dirty(&mut self, text: &str) {
+        self.buf.clear();
+        self.pieces.clear();
+        self.buf
+            .push_str(&text[self.start as usize..self.end as usize]);
+        self.pieces.push((0, self.start, self.end));
+        self.clean = false;
+    }
+
+    fn raw(&mut self, text: &str, a: u32, e: u32) {
         if a >= e {
             return;
         }
@@ -1365,53 +1530,174 @@ impl TextAcc {
                 self.end = e;
                 return;
             }
-            buf.clear();
-            buf.push_str(&text[self.start as usize..self.end as usize]);
-            self.clean = false;
+            self.dirty(text);
         }
-        buf.push_str(&text[a as usize..e as usize]);
+        self.pieces.push((self.buf.len() as u32, a, e));
+        self.buf.push_str(&text[a as usize..e as usize]);
         self.end = e;
     }
 
-    fn synth(&mut self, buf: &mut String, text: &str, value: &str, a: u32, e: u32) {
+    fn synth(&mut self, text: &str, value: &str, a: u32, e: u32) {
         if !self.active {
             self.active = true;
             self.clean = false;
             self.start = a;
-            buf.clear();
+            self.buf.clear();
+            self.pieces.clear();
         } else if self.clean {
-            buf.clear();
-            buf.push_str(&text[self.start as usize..self.end as usize]);
-            self.clean = false;
+            self.dirty(text);
         }
-        buf.push_str(value);
+        self.pieces.push((self.buf.len() as u32, a, e));
+        self.buf.push_str(value);
         self.end = e;
+    }
+
+    fn map(&self, off: u32, is_end: bool) -> u32 {
+        if self.clean {
+            return self.start + off;
+        }
+        let probe = if is_end { off.saturating_sub(1) } else { off };
+        let i = self
+            .pieces
+            .partition_point(|p| p.0 <= probe)
+            .saturating_sub(1);
+        let (v, a, e) = self.pieces[i];
+        let next_v = self.pieces.get(i + 1).map_or(self.buf.len() as u32, |p| p.0);
+        if next_v - v == e - a {
+            a + (off - v)
+        } else if is_end {
+            e
+        } else {
+            a
+        }
+    }
+
+    fn value_ref<'a>(
+        &self,
+        ctx: &Ctx<'_>,
+        segs: &[Seg],
+        b: &mut DocumentBuilder<'a, Mdast>,
+        a: u32,
+        e: u32,
+    ) -> StringRef {
+        if self.clean {
+            ctx.str_ref(segs, b, self.start + a, self.start + e)
+        } else {
+            b.alloc_string(&self.buf[a as usize..e as usize])
+        }
     }
 
     fn flush<'a>(
         &mut self,
-        buf: &mut String,
         ctx: &Ctx<'_>,
         segs: &[Seg],
         b: &mut DocumentBuilder<'a, Mdast>,
+        autolinks: bool,
     ) {
         if !self.active {
             return;
         }
         self.active = false;
-        let value = if self.clean {
-            ctx.str_ref(segs, b, self.start, self.end)
+        let len = if self.clean {
+            self.end - self.start
         } else {
-            if buf.is_empty() {
-                return;
-            }
-            b.alloc_string(buf)
+            self.buf.len() as u32
         };
+        if len == 0 {
+            return;
+        }
+        if autolinks && self.find_autolinks(ctx.text) {
+            let items = std::mem::take(&mut self.items);
+            for &(a, e, prefix) in &items {
+                let pos = ctx.position(segs, self.map(a, false), self.map(e, true));
+                let value = self.value_ref(ctx, segs, b, a, e);
+                if prefix == TEXT_ITEM {
+                    b.add_leaf_with_position(MdastNodeType::Text as u8, pos, &value.as_bytes());
+                    continue;
+                }
+                let url = if prefix == URL_PREFIX {
+                    value
+                } else {
+                    let prefix_ref = b.alloc_string(prefix);
+                    let raw = if self.clean {
+                        &ctx.text[(self.start + a) as usize..(self.start + e) as usize]
+                    } else {
+                        &self.buf[a as usize..e as usize]
+                    };
+                    b.arena_mut().append_string(prefix_ref, raw)
+                };
+                let link = b.add_leaf_with_position(
+                    MdastNodeType::Link as u8,
+                    pos,
+                    &LinkData {
+                        url,
+                        title: StringRef::empty(),
+                    }
+                    .to_bytes(),
+                );
+                b.add_only_child_with_position(link, MdastNodeType::Text as u8, pos, &value.as_bytes());
+            }
+            self.items = items;
+            return;
+        }
+        let value = self.value_ref(ctx, segs, b, 0, len);
         b.add_leaf_with_position(
             MdastNodeType::Text as u8,
-            ctx.position(segs, self.start, self.end),
+            ctx.position(segs, self.map(0, false), self.map(len, true)),
             &value.as_bytes(),
         );
+    }
+
+    /// Splits the pending text with the find-and-replace stage; false when nothing matched.
+    fn find_autolinks(&mut self, text: &str) -> bool {
+        let value = if self.clean {
+            &text.as_bytes()[self.start as usize..self.end as usize]
+        } else {
+            self.buf.as_bytes()
+        };
+        if !autolink::may_autolink(value) {
+            return false;
+        }
+        self.items.clear();
+        let mut start = 0;
+        let mut from = 0;
+        while let Some((found, trail_end)) = autolink::find_url(value, from) {
+            push_emails(&mut self.items, value, start, found.start);
+            self.items
+                .push((found.start as u32, found.end as u32, link_prefix(found.prefix)));
+            push_emails(&mut self.items, value, found.end, trail_end);
+            start = trail_end;
+            from = trail_end;
+        }
+        push_emails(&mut self.items, value, start, value.len());
+        self.items.len() > 1 || self.items.first().is_some_and(|i| i.2 != TEXT_ITEM)
+    }
+}
+
+const TEXT_ITEM: &str = "";
+const URL_PREFIX: &str = "\0";
+
+fn link_prefix(prefix: &'static str) -> &'static str {
+    if prefix.is_empty() { URL_PREFIX } else { prefix }
+}
+
+fn push_emails(items: &mut Vec<(u32, u32, &'static str)>, value: &[u8], a: usize, e: usize) {
+    if a >= e {
+        return;
+    }
+    let sub = &value[a..e];
+    let mut start = 0;
+    let mut from = 0;
+    while let Some(found) = autolink::find_email(sub, from) {
+        if found.start > start {
+            items.push(((a + start) as u32, (a + found.start) as u32, TEXT_ITEM));
+        }
+        items.push(((a + found.start) as u32, (a + found.end) as u32, found.prefix));
+        start = found.end;
+        from = found.end;
+    }
+    if start < sub.len() {
+        items.push(((a + start) as u32, e as u32, TEXT_ITEM));
     }
 }
 
@@ -1534,10 +1820,29 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
     }
 }
 
-#[inline(always)]
-fn is_special(c: u8, strikethrough: bool) -> bool {
-    matches!(
-        c,
-        b'\\' | b'`' | b'*' | b'_' | b'[' | b']' | b'!' | b'<' | b'&'
-    ) || (c == b'~' && strikethrough)
+const fn special_table(extra: &[u8]) -> [bool; 256] {
+    let mut table = [false; 256];
+    let base = b"\\`*_[]!<&";
+    let mut i = 0;
+    while i < base.len() {
+        table[base[i] as usize] = true;
+        i += 1;
+    }
+    let mut i = 0;
+    while i < extra.len() {
+        table[extra[i] as usize] = true;
+        i += 1;
+    }
+    table
+}
+
+static SPECIAL_CM: [bool; 256] = special_table(b"");
+static SPECIAL_STRIKE: [bool; 256] = special_table(b"~");
+static SPECIAL_GFM: [bool; 256] = special_table(b"~.:@");
+
+fn skip_indent(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && is_space_or_tab(bytes[i]) {
+        i += 1;
+    }
+    i
 }
