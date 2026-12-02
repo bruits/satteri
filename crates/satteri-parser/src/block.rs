@@ -879,7 +879,13 @@ impl<'a> Parser<'a, '_> {
             return true;
         }
         let class = START[bytes[i] as usize];
-        if class & MAY_START != 0 {
+        if class != 0
+            && (class & MAY_START != 0
+                || (leaf.is_none()
+                    && i == start
+                    && self.options & ENABLE_MDX != 0
+                    && mdx::esm_start(&bytes[i..])))
+        {
             return false;
         }
         self.root.last_line_blank = false;
@@ -890,13 +896,6 @@ impl<'a> Parser<'a, '_> {
                 l.record as usize
             }
             None => {
-                if class & MAY_START_ESM != 0
-                    && i == start
-                    && self.options & ENABLE_MDX != 0
-                    && mdx::esm_start(&bytes[i..])
-                {
-                    return false;
-                }
                 self.root.has_child = true;
                 self.root.last_child_blank = false;
                 self.root.last_child_inner_blank = false;
