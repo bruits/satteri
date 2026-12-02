@@ -1059,7 +1059,11 @@ impl<'a> Parser<'a, '_> {
             {
                 let start = self.first_nonspace;
                 let label = Span::new(start + 2, after - 2);
-                self.advance_to(after);
+                let spaces = self.src[after..self.line_end]
+                    .iter()
+                    .take_while(|&&c| is_space_or_tab(c))
+                    .count();
+                self.advance_to(after + spaces);
                 self.add_container(&mut depth, Kind::FootnoteDefinition, start);
                 self.open[depth - 1].marker_line_end = self.line_end as u32;
                 let record = self.open.last().unwrap().record as usize;
