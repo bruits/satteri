@@ -10,6 +10,7 @@ const THIRD_PARTY: &str = concat!(
 struct Case {
     name: String,
     source: String,
+    extra_options: u32,
 }
 
 fn commonmark_examples() -> Vec<Case> {
@@ -24,6 +25,7 @@ fn commonmark_examples() -> Vec<Case> {
                 ex["section"].as_str().unwrap_or("")
             ),
             source: ex["markdown"].as_str().unwrap().to_string(),
+            extra_options: 0,
         })
         .collect()
 }
@@ -55,9 +57,31 @@ fn gfm_examples() -> Vec<Case> {
         cases.push(Case {
             name: format!("gfm#{n}"),
             source: markdown.replace('→', "\t"),
+            extra_options: 0,
         });
     }
     cases
+}
+
+fn jsonl_cases(path: &str) -> Vec<Case> {
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    text.lines()
+        .filter_map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).ok()?;
+            let source = v["md"].as_str()?.to_string();
+            let fm = v["fm"].as_bool().unwrap_or(false);
+            seen.insert((source.clone(), fm)).then(|| Case {
+                name: format!(
+                    "js{} {:?}",
+                    if fm { "+fm" } else { "" },
+                    source.chars().take(60).collect::<String>()
+                ),
+                source,
+                extra_options: if fm { (1 << 7) | (1 << 8) } else { 0 },
+            })
+        })
+        .collect()
 }
 
 fn collect_files(path: &Path, out: &mut Vec<PathBuf>) {
@@ -88,6 +112,7 @@ fn file_cases(paths: &[String]) -> Vec<Case> {
             Some(Case {
                 name: f.display().to_string(),
                 source,
+                extra_options: 0,
             })
         })
         .collect()
@@ -132,7 +157,7 @@ fn run_suite(
         t.total += 1;
         let src = case.source.as_str();
         let new = std::panic::catch_unwind(|| {
-            let doc = new_parse(src, options);
+            let doc = new_parse(src, options | case.extra_options);
             (
                 common::html(&doc),
                 common::readable(&doc),
@@ -144,7 +169,7 @@ fn run_suite(
             t.failures.push(format!("PANIC {}", case.name));
             continue;
         };
-        let old = old_parse(src, options);
+        let old = old_parse(src, options | case.extra_options);
         let old_html = common::html(&old);
         let old_tree = common::readable(&old);
         let old_canon = canon(old, keep_positions);
@@ -211,6 +236,7 @@ fn main() {
             "--show" => show = args.next().unwrap().parse().unwrap(),
             "--only" => filter = args.next(),
             "spec" | "gfm" => suites.push(arg),
+            _ if arg.ends_with(".jsonl") => suites.push(arg),
             _ => paths.push(arg),
         }
     }
@@ -226,8 +252,10 @@ fn main() {
     for suite in &suites {
         let cases = keep(if suite == "spec" {
             commonmark_examples()
-        } else {
+        } else if suite == "gfm" {
             gfm_examples()
+        } else {
+            jsonl_cases(suite)
         });
         run_suite(
             suite,
