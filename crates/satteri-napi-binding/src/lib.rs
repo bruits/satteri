@@ -15,8 +15,6 @@ use satteri_ast::hast::mdast_arena_to_hast_arena_into;
 use satteri_mdxjs::{compile_hast_arena, parse_error_to_message, simplify_plain_mdx_nodes};
 use satteri_plugin_api::apply_mdast_commands_lenient_with_options;
 use satteri_pulldown_cmark::Options;
-#[cfg(not(feature = "parser-v2"))]
-use satteri_pulldown_cmark::document::parse_reusing;
 
 mod generated;
 
@@ -286,10 +284,7 @@ fn parse_source<'a>(
     track_positions: bool,
     storage: Option<SourceDocument<'static>>,
 ) -> (SourceDocument<'a>, Vec<(usize, String)>) {
-    #[cfg(feature = "parser-v2")]
-    return satteri_parser::parse_with_errors(source, options.bits(), track_positions, storage);
-    #[cfg(not(feature = "parser-v2"))]
-    parse_reusing(source, options, track_positions, storage)
+    satteri_parser::parse_with_errors(source, options.bits(), track_positions, storage)
 }
 
 fn parse_owned(
@@ -1387,8 +1382,8 @@ mod document_pool_tests {
     fn oversized_documents_are_dropped_but_small_ones_are_recycled() {
         MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().clear());
         let options = DEFAULT_OPTIONS;
-        // Code block values are owned, unlike plain source-backed text.
-        let source = format!("```\n{}\n```", "x".repeat(ARENA_POOL_MAX_RETAINED_BYTES));
+        // Text borrows from the source, so only node storage can outgrow the limit.
+        let source = "a\n\n".repeat(ARENA_POOL_MAX_RETAINED_BYTES / 16);
         with_source_document(&source, options, |doc, _| {
             assert!(doc.retained_bytes() > ARENA_POOL_MAX_RETAINED_BYTES);
             Ok::<_, ()>(())

@@ -10,21 +10,20 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-satteri-parser = { path = "../satteri-parser", optional = true, default-features = false }
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
 satteri-arena = { workspace = true }
 satteri-ast = { workspace = true }
 satteri-mdxjs = { workspace = true, optional = true }
+satteri-parser = { workspace = true }
 satteri-plugin-api = { workspace = true }
 satteri-pulldown-cmark = { workspace = true, features = ["std"] }
 
 [features]
 default = ["mdx", "from-html"]
-parser-v2 = ["dep:satteri-parser"]
 mdx = [
   "dep:satteri-mdxjs",
-  "satteri-parser?/mdx",
+  "satteri-parser/mdx",
   "satteri-pulldown-cmark/mdx",
   "satteri-ast/mdx",
   "satteri-plugin-api/mdx",
