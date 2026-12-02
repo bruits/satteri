@@ -1234,9 +1234,10 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn close_unmatched(&mut self, depth: usize) {
-        if self.open.len() > depth {
-            self.close_leaf();
+        if self.open.len() <= depth {
+            return;
         }
+        self.close_leaf();
         let flagged = self.empty_item_closed;
         let outermost_empty_item = self
             .open
@@ -1499,9 +1500,7 @@ impl<'a> Parser<'a, '_> {
             }
         }
         let after_blanks = count < b.line_count;
-        let keep_eol = if after_blanks {
-            !in_quote
-        } else if self.at_eof {
+        let keep_eol = if after_blanks || self.at_eof {
             !in_quote
         } else {
             let rest = &self.src
