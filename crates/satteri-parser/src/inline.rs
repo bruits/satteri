@@ -47,7 +47,9 @@ enum K {
     FootnoteRef,
 }
 
+// A power-of-two stride turns mark indexing into a shift.
 #[derive(Clone, Copy, Debug)]
+#[repr(align(32))]
 struct Mark {
     kind: K,
     c: u8,
