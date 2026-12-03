@@ -336,6 +336,9 @@ fn parse_blocks_with<const MDX: bool>(
         };
         p.line_number += 1;
         p.process_line(pos, line_end);
+        if p.line_pending & EMPTY_ITEM != 0 {
+            p.drop_empty_item_after_content(pos, line_end);
+        }
         pos = next;
     }
     if let Some(leaf) = p.leaf {
@@ -927,6 +930,23 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         b.line_count += 1;
         b.end = end as u32;
         true
+    }
+
+    /// A line that closes an empty item and opens anything but indented code ends its effect on later lines.
+    #[cold]
+    #[inline(never)]
+    fn drop_empty_item_after_content(&mut self, start: usize, end: usize) {
+        let blank = self.src[start..end].iter().all(|&b| is_space_or_tab(b));
+        let code = matches!(
+            self.leaf,
+            Some(Leaf {
+                kind: LeafKind::Indented,
+                ..
+            })
+        );
+        if !blank && !code {
+            self.line_pending &= !EMPTY_ITEM;
+        }
     }
 
     fn process_line(&mut self, start: usize, end: usize) {
@@ -2102,7 +2122,12 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             return false;
         };
         let mut header_line = self.out.lines[(p.first_line + p.line_count - 1) as usize];
+        let content_start = header_line.start as usize;
         header_line.start = skip_spaces(self.src, header_line.start);
+        // Like indented code, a header row four columns in can't start a table.
+        if indent_columns(self.src, content_start, header_line.start as usize) >= CODE_INDENT {
+            return false;
+        }
         // A lone pipe has no cells; only body rows pad it to one empty cell.
         if self.src[header_line.start as usize..header_line.end as usize].trim_ascii_end() == b"|" {
             return false;
@@ -2253,6 +2278,21 @@ fn parse_delimiter_row(row: &[u8]) -> Option<Vec<u8>> {
 struct Cell {
     content: Span,
     extent: Span,
+}
+
+/// Columns of the whitespace from `from` to `to`, with tab stops counted from the start of the line.
+fn indent_columns(src: &[u8], from: usize, to: usize) -> u32 {
+    let line_start = memchr::memrchr2(b'\n', b'\r', &src[..from]).map_or(0, |i| i + 1);
+    let column = |end: usize| {
+        src[line_start..end].iter().fold(0, |col, &b| {
+            if b == b'\t' {
+                col + 4 - col % 4
+            } else {
+                col + 1
+            }
+        })
+    };
+    column(to) - column(from)
 }
 
 fn split_row(src: &[u8], start: usize, row_end: usize, out: &mut Vec<Cell>) {
