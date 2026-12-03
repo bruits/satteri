@@ -51,7 +51,7 @@ jobs:
         run: cargo codspeed build -p satteri-bench
 
       - name: Run the benchmarks
-        uses: CodSpeedHQ/action@a4a36bb07c0638b0b4ca52bf1f3dad1b4289e52f # v4.18.1
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: simulation
           run: cargo codspeed run -p satteri-bench
@@ -88,7 +88,7 @@ jobs:
         working-directory: packages/satteri
 
       - name: Run the benchmarks
-        uses: CodSpeedHQ/action@a4a36bb07c0638b0b4ca52bf1f3dad1b4289e52f # v4.18.1
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: simulation
           run: pnpm run bench
