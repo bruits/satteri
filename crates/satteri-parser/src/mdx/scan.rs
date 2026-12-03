@@ -844,7 +844,8 @@ pub(crate) fn scan_mdx_esm(bytes: &[u8]) -> Option<usize> {
             }
         }
     }
-    Some(ix)
+    // An escape or string skip at the end of the source steps past it.
+    Some(ix.min(len))
 }
 
 pub(crate) fn scan_mdx_jsx_block(

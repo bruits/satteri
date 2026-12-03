@@ -458,6 +458,22 @@ fn esm_not_in_list() {
 }
 
 #[test]
+fn esm_ending_in_an_escape_stays_in_the_source() {
+    for source in [
+        "export `\0\\",
+        "export `\\",
+        "import x from `\\",
+        "export '\\",
+        "export /[\\",
+    ] {
+        assert!(
+            matches!(mdx_events(source).as_slice(), [Event::MdxEsm(value)] if value == source),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
 fn esm_not_in_blockquote() {
     let ev = mdx_events("> export default c\n");
     assert!(
