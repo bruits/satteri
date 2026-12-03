@@ -31,13 +31,22 @@ impl Inlines {
         if target_end <= start {
             return None;
         }
-        self.brackets.pop();
-        for b in &mut self.brackets {
-            if !b.image || b.mark == open.mark {
-                b.active = false;
+        // The wikilink's own brackets go, so a later `]` can still close a bracket around it.
+        match self.brackets.iter().rposition(|b| b.mark == open.mark) {
+            Some(i) => self.brackets.truncate(i),
+            None => {
+                self.brackets.pop();
             }
         }
-        self.links_closed = self.links_closed.wrapping_add(1);
+        // An embed is an image, so like any image it leaves the brackets around it able to form a link.
+        if !open.image {
+            for b in &mut self.brackets {
+                if !b.image {
+                    b.active = false;
+                }
+            }
+            self.links_closed = self.links_closed.wrapping_add(1);
+        }
         let ix = self.links.len() as u32;
         self.links.push(LinkInfo {
             content_end: close as u32,

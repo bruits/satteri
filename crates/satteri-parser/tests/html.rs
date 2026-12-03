@@ -11,6 +11,27 @@ fn parse_to_html_ext(input: &str, opts: Options) -> String {
 }
 
 #[test]
+fn wikilinks_and_embeds_nest_like_links_and_images() {
+    let opts = Options::ENABLE_WIKILINKS;
+    for (wiki, plain) in [
+        ("[f![[a]]oo](/uri)", "[f![a](a)oo](/uri)"),
+        ("![![[a]]foo](<url>)", "![![a](a)foo](<url>)"),
+        (
+            "[link ![[a]]bar][ref]\n\n[ref]: /uri",
+            "[link ![a](a)bar][ref]\n\n[ref]: /uri",
+        ),
+        ("![foo [[a|b]]](/u)", "![foo [b](a)](/u)"),
+        ("[x [[a]] y](/u)", "[x [a](a) y](/u)"),
+    ] {
+        assert_eq!(
+            parse_to_html_ext(wiki, opts),
+            parse_to_html_ext(plain, opts),
+            "{wiki:?}"
+        );
+    }
+}
+
+#[test]
 fn attribute_blocks_read_quotes_dashes_and_colons_as_written() {
     let opts =
         Options::ENABLE_ATTRIBUTES | Options::ENABLE_SMART_PUNCTUATION | Options::ENABLE_DIRECTIVE;
