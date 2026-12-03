@@ -198,7 +198,7 @@ const ALNUM = "abcdefghijklmnopqrstuvwxyz 0123456789".split("");
 
 // Spec examples expose feature interactions that small random inputs rarely reach.
 const SPEC_DIR = fileURLToPath(
-  new URL("../../../../../crates/satteri-pulldown-cmark/third_party/", import.meta.url),
+  new URL("../../../../../crates/satteri-parser/third_party/", import.meta.url),
 );
 
 function loadSpecMarkdown(relPath: string): string[] {

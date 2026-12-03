@@ -1,5 +1,10 @@
+use satteri_arena::{Document, Mdast};
 use satteri_ast::mdast_to_html;
-use satteri_pulldown_cmark::{DEFAULT_OPTIONS, parse, parse_no_positions as parse_unpositioned};
+use satteri_parser::{DEFAULT_OPTIONS, Options, parse};
+
+fn parse_unpositioned(source: &str, options: Options) -> Document<'_, Mdast> {
+    satteri_parser::parse_document(source, options, false, None).0
+}
 
 /// End-to-end Rust pipeline benchmarks using divan.
 ///
@@ -84,7 +89,7 @@ fn parse_markdown(bencher: divan::Bencher) {
 /// Parse MDX source into an Arena.
 #[divan::bench]
 fn parse_mdx(bencher: divan::Bencher) {
-    let opts = satteri_pulldown_cmark::MDX_OPTIONS;
+    let opts = satteri_parser::MDX_OPTIONS;
     bencher.bench(|| parse(MDX, opts));
 }
 
@@ -146,7 +151,7 @@ fn mdx_compile(bencher: divan::Bencher) {
         satteri_mdxjs::compile(
             MDX,
             &satteri_mdxjs::Options::default(),
-            satteri_pulldown_cmark::MDX_OPTIONS,
+            satteri_parser::MDX_OPTIONS,
         )
         .unwrap()
     });
@@ -159,8 +164,7 @@ fn mdx_compile_optimize_static(bencher: divan::Bencher) {
         optimize_static: Some(satteri_mdxjs::OptimizeStaticConfig::default()),
         ..Default::default()
     };
-    bencher
-        .bench(|| satteri_mdxjs::compile(MDX, &opts, satteri_pulldown_cmark::MDX_OPTIONS).unwrap());
+    bencher.bench(|| satteri_mdxjs::compile(MDX, &opts, satteri_parser::MDX_OPTIONS).unwrap());
 }
 
 /// MDX compile with optimize_static + source has `export const components`.
@@ -171,11 +175,6 @@ fn mdx_compile_optimize_static_with_overrides(bencher: divan::Bencher) {
         ..Default::default()
     };
     bencher.bench(|| {
-        satteri_mdxjs::compile(
-            MDX_WITH_OVERRIDES,
-            &opts,
-            satteri_pulldown_cmark::MDX_OPTIONS,
-        )
-        .unwrap()
+        satteri_mdxjs::compile(MDX_WITH_OVERRIDES, &opts, satteri_parser::MDX_OPTIONS).unwrap()
     });
 }

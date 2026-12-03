@@ -13,8 +13,8 @@ use satteri_arena::{Arena, ArenaKind, Document, OffsetUnit};
 use satteri_ast::hast::mdast_arena_to_hast_arena_into;
 #[cfg(feature = "mdx")]
 use satteri_mdxjs::{compile_hast_arena, parse_error_to_message, simplify_plain_mdx_nodes};
+use satteri_parser::Options;
 use satteri_plugin_api::apply_mdast_commands_lenient_with_options;
-use satteri_pulldown_cmark::Options;
 
 mod generated;
 
@@ -350,7 +350,8 @@ use std::sync::Mutex;
 
 use napi::bindgen_prelude::Either;
 use satteri_arena::{Hast, Mdast};
-use satteri_pulldown_cmark::document::SourceDocument;
+
+type SourceDocument<'a> = Document<'a, Mdast>;
 
 type MdastHandle = External<Mutex<Arena<Mdast>>>;
 type HastHandle = External<Mutex<Arena<Hast>>>;
@@ -362,7 +363,7 @@ fn parse_source<'a>(
     track_positions: bool,
     storage: Option<SourceDocument<'static>>,
 ) -> (SourceDocument<'a>, Vec<(usize, String)>) {
-    satteri_parser::parse_with_errors(source, options.bits(), track_positions, storage)
+    satteri_parser::parse_document(source, options, track_positions, storage)
 }
 
 fn parse_owned(
@@ -1406,7 +1407,7 @@ mod pool_tests {
 #[cfg(test)]
 mod document_pool_tests {
     use satteri_ast::mdast_to_html;
-    use satteri_pulldown_cmark::{DEFAULT_OPTIONS, parse, parse_into};
+    use satteri_parser::DEFAULT_OPTIONS;
 
     use super::*;
 
@@ -1430,7 +1431,7 @@ mod document_pool_tests {
     fn direct_and_owned_parses_share_storage_without_stale_state() {
         MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().clear());
         let options = DEFAULT_OPTIONS;
-        let (mut old, _) = parse("**old**", options);
+        let (mut old, _) = parse_owned("**old**", options, true, None);
         old.set_node_data(0, br#"{"hName":"aside"}"#.to_vec());
         old.mdx = true;
         release_mdast_arena(old);
@@ -1443,7 +1444,7 @@ mod document_pool_tests {
         .unwrap();
         assert_eq!(rendered, "<p>new 雪</p>\n");
 
-        let (owned, errors) = parse_into("next α", options, acquire_mdast_arena());
+        let (owned, errors) = parse_owned("next α", options, true, Some(acquire_mdast_arena()));
         assert!(errors.is_empty());
         assert_eq!(owned.source(), "next α");
         assert_eq!(mdast_to_html(&owned), "<p>next α</p>\n");

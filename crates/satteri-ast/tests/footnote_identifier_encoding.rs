@@ -6,7 +6,7 @@ use satteri_ast::mdast_to_html;
 fn html_for(identifier: &str) -> String {
     let md =
         format!("Text[^{identifier}].\n\nAgain[^{identifier}].\n\n[^{identifier}]: Note body.\n");
-    let (arena, _) = satteri_pulldown_cmark::parse(&md, satteri_pulldown_cmark::DEFAULT_OPTIONS);
+    let (arena, _) = satteri_parser::parse(&md, satteri_parser::DEFAULT_OPTIONS);
     mdast_to_html(&arena)
 }
 

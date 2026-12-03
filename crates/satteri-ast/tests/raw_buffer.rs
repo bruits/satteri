@@ -23,15 +23,13 @@ fn assert_restored<K: ArenaKind>(arena: &Arena<K>) {
 }
 
 fn parse_mixed_width_hast() -> Arena<Hast> {
-    let (mdast, _) =
-        satteri_pulldown_cmark::parse(MIXED_WIDTH_MDX, satteri_pulldown_cmark::MDX_OPTIONS);
+    let (mdast, _) = satteri_parser::parse(MIXED_WIDTH_MDX, satteri_parser::MDX_OPTIONS);
     mdast_arena_to_hast_arena(&mdast)
 }
 
 #[test]
 fn parsed_mdast_round_trips() {
-    let (mdast, _) =
-        satteri_pulldown_cmark::parse(MIXED_WIDTH_MDX, satteri_pulldown_cmark::MDX_OPTIONS);
+    let (mdast, _) = satteri_parser::parse(MIXED_WIDTH_MDX, satteri_parser::MDX_OPTIONS);
     assert_restored(&mdast);
 }
 

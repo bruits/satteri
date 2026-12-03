@@ -115,6 +115,36 @@ pub(crate) fn scan_entity(bytes: &[u8]) -> Option<(usize, Decoded)> {
     None
 }
 
+pub(crate) fn decode_entities(s: &str) -> Cow<'_, str> {
+    let bytes = s.as_bytes();
+    let Some(first) = memchr::memchr(b'&', bytes) else {
+        return Cow::Borrowed(s);
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut copied = 0;
+    let mut at = first;
+    loop {
+        match scan_entity(&bytes[at..]) {
+            Some((len, value)) => {
+                out.push_str(&s[copied..at]);
+                value.push_to(&mut out);
+                copied = at + len;
+                at = copied;
+            }
+            None => at += 1,
+        }
+        match memchr::memchr(b'&', &bytes[at.min(bytes.len())..]) {
+            Some(i) => at += i,
+            None => break,
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(s);
+    }
+    out.push_str(&s[copied..]);
+    Cow::Owned(out)
+}
+
 pub(crate) fn unescape(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
     let Some(first) = find2(bytes, b'\\', b'&') else {

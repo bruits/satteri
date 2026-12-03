@@ -1,11 +1,11 @@
 //! Recycled (pooled) arenas must behave exactly like fresh ones: a dirty arena from a previous document must never leak content into the next.
 
-use satteri_arena::{Arena, ArenaKind, Hast};
+use satteri_arena::{Arena, ArenaKind, Hast, Mdast};
 use satteri_ast::hast::{
     ConvertOptions, hast_arena_to_html, mdast_arena_to_hast_arena_into,
     mdast_arena_to_hast_arena_with_options,
 };
-use satteri_pulldown_cmark::Options;
+use satteri_parser::Options;
 
 const DOC: &str = "# Héllo wörld\n\nSome *ünïcode…* text with [a link](https://example.com) and `code`.\n\n- one\n- twö\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
 
@@ -21,6 +21,17 @@ fn dirty_arena<K: ArenaKind>() -> Arena<K> {
     arena.mdx = true;
     arena.parse_options = 0xDEAD_BEEF;
     arena
+}
+
+fn parse(
+    source: &str,
+    options: Options,
+    positions: bool,
+    storage: Option<Arena<Mdast>>,
+) -> Arena<Mdast> {
+    satteri_parser::parse_document(source, options, positions, storage)
+        .0
+        .into_owned()
 }
 
 fn assert_arena_eq<K: ArenaKind>(fresh: &Arena<K>, reused: &Arena<K>, what: &str) {
@@ -54,10 +65,10 @@ fn assert_arena_eq<K: ArenaKind>(fresh: &Arena<K>, reused: &Arena<K>, what: &str
 }
 
 #[test]
-fn parse_into_dirty_arena_matches_fresh_parse() {
+fn reusing_dirty_storage_matches_a_fresh_parse() {
     let opts = Options::ENABLE_GFM | Options::ENABLE_TABLES;
-    let (fresh, _) = satteri_pulldown_cmark::parse(DOC, opts);
-    let (reused, _) = satteri_pulldown_cmark::parse_into(DOC, opts, dirty_arena());
+    let fresh = parse(DOC, opts, true, None);
+    let reused = parse(DOC, opts, true, Some(dirty_arena()));
     assert!(
         !fresh.utf16_offsets.is_empty(),
         "non-ASCII doc must populate utf16_offsets or the comparison is vacuous"
@@ -66,17 +77,17 @@ fn parse_into_dirty_arena_matches_fresh_parse() {
 }
 
 #[test]
-fn parse_no_positions_into_dirty_arena_matches_fresh_parse() {
+fn reusing_dirty_storage_without_positions_matches_a_fresh_parse() {
     let opts = Options::ENABLE_GFM | Options::ENABLE_TABLES;
-    let (fresh, _) = satteri_pulldown_cmark::parse_no_positions(DOC, opts);
-    let (reused, _) = satteri_pulldown_cmark::parse_no_positions_into(DOC, opts, dirty_arena());
+    let fresh = parse(DOC, opts, false, None);
+    let reused = parse(DOC, opts, false, Some(dirty_arena()));
     assert_arena_eq(&fresh, &reused, "parse_no_positions_into");
 }
 
 #[test]
 fn convert_into_dirty_hast_arena_matches_fresh_convert() {
     let opts = Options::ENABLE_GFM | Options::ENABLE_TABLES;
-    let (mdast, _) = satteri_pulldown_cmark::parse(DOC, opts);
+    let mdast = parse(DOC, opts, true, None);
     let convert_opts = ConvertOptions::default();
     let fresh = mdast_arena_to_hast_arena_with_options(&mdast, &convert_opts);
     let reused = mdast_arena_to_hast_arena_into(&mdast, &convert_opts, dirty_arena::<Hast>());
@@ -91,8 +102,8 @@ fn convert_into_dirty_hast_arena_matches_fresh_convert() {
 #[test]
 fn back_to_back_reuse_of_the_same_arena_stays_clean() {
     let opts = Options::ENABLE_GFM;
-    let (first, _) = satteri_pulldown_cmark::parse_into("first *doc*\n", opts, dirty_arena());
-    let (second, _) = satteri_pulldown_cmark::parse_into(DOC, opts, first);
-    let (fresh, _) = satteri_pulldown_cmark::parse(DOC, opts);
+    let first = parse("first *doc*\n", opts, true, Some(dirty_arena()));
+    let second = parse(DOC, opts, true, Some(first));
+    let fresh = parse(DOC, opts, true, None);
     assert_arena_eq(&fresh, &second, "second reuse");
 }

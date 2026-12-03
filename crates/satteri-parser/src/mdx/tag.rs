@@ -7,7 +7,7 @@ use super::scan::{
     char_len_utf8, is_jsx_name_continue, is_jsx_name_start, is_mdx_unicode_whitespace,
     scan_mdx_expression_end,
 };
-use crate::inline::scan::scan_entity;
+use crate::inline::scan::decode_entities;
 
 pub(crate) struct JsxTag<'a> {
     pub(crate) name: Cow<'a, str>,
@@ -469,34 +469,4 @@ pub(crate) fn validate_jsx_expressions(
             ));
         }
     }
-}
-
-fn decode_entities(s: &str) -> Cow<'_, str> {
-    let bytes = s.as_bytes();
-    let Some(first) = memchr::memchr(b'&', bytes) else {
-        return Cow::Borrowed(s);
-    };
-    let mut out = String::with_capacity(s.len());
-    let mut copied = 0;
-    let mut at = first;
-    loop {
-        match scan_entity(&bytes[at..]) {
-            Some((len, value)) => {
-                out.push_str(&s[copied..at]);
-                value.push_to(&mut out);
-                copied = at + len;
-                at = copied;
-            }
-            None => at += 1,
-        }
-        match memchr::memchr(b'&', &bytes[at.min(bytes.len())..]) {
-            Some(i) => at += i,
-            None => break,
-        }
-    }
-    if copied == 0 {
-        return Cow::Borrowed(s);
-    }
-    out.push_str(&s[copied..]);
-    Cow::Owned(out)
 }

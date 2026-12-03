@@ -19,7 +19,7 @@ stacker = "0.1"
 
 [dev-dependencies]
 pulldown-cmark-escape = "0.11"
-satteri-pulldown-cmark = { path = "../satteri-pulldown-cmark", features = ["std", "mdx"] }
+satteri-parser = { path = "../satteri-parser", features = ["mdx"] }
 
 [features]
 default = ["mdx"]

@@ -104,7 +104,7 @@ pub fn parse_esm_to_estree_json(source: &str) -> Option<String> {
 /// use satteri_mdxjs::compile;
 /// # fn main() -> Result<(), satteri_arena::mdx_types::Message> {
 ///
-/// let result = compile("# Hi!", &Default::default(), satteri_pulldown_cmark::MDX_OPTIONS)?;
+/// let result = compile("# Hi!", &Default::default(), satteri_parser::MDX_OPTIONS)?;
 /// assert!(result.contains("function _createMdxContent"));
 /// # Ok(())
 /// # }
@@ -117,7 +117,7 @@ pub fn parse_esm_to_estree_json(source: &str) -> Option<String> {
 pub fn compile(
     value: &str,
     options: &Options,
-    parse_options: satteri_pulldown_cmark::Options,
+    parse_options: satteri_parser::Options,
 ) -> Result<String, message::Message> {
     compile_with_convert_options(
         value,
@@ -136,7 +136,7 @@ pub fn compile(
 pub fn compile_with_convert_options(
     value: &str,
     options: &Options,
-    parse_options: satteri_pulldown_cmark::Options,
+    parse_options: satteri_parser::Options,
     convert_options: &satteri_ast::hast::ConvertOptions,
 ) -> Result<String, message::Message> {
     let normalised;
@@ -146,14 +146,14 @@ pub fn compile_with_convert_options(
     } else {
         value
     };
-    let (arena, mdx_errors) = satteri_pulldown_cmark::parse(value, parse_options);
+    let (arena, mdx_errors) = satteri_parser::parse_document(value, parse_options, true, None);
     if let Some((offset, msg)) = mdx_errors.first() {
         return Err(parse_error_to_message(value, *offset, msg));
     }
     let mut hast_arena =
         satteri_ast::hast::mdast_arena_to_hast_arena_with_options(&arena, convert_options);
     // The conversion doesn't carry the flag over.
-    hast_arena.mdx = parse_options.contains(satteri_pulldown_cmark::Options::ENABLE_MDX);
+    hast_arena.mdx = parse_options.contains(satteri_parser::Options::ENABLE_MDX);
     compile_hast_arena(&hast_arena, options)
 }
 
@@ -594,13 +594,13 @@ pub fn mdx_plugin_recma_jsx_rewrite<'a>(
     Ok(())
 }
 
-/// Build a positioned [`message::Message`] from a pulldown-cmark MDX parse
+/// Build a positioned [`message::Message`] from an MDX parse
 /// error (a `(byte_offset, reason)` pair). The Rust `compile` entry points and
 /// the NAPI parse functions share this so a parse error surfaces a source
 /// line/column instead of a bare byte offset.
 #[must_use]
 pub fn parse_error_to_message(source: &str, offset: usize, reason: &str) -> message::Message {
-    let source = satteri_pulldown_cmark::strip_leading_bom(source);
+    let source = satteri_parser::strip_leading_bom(source);
     let location = Location::new(source);
     message::Message {
         place: location

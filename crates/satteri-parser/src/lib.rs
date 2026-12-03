@@ -9,36 +9,43 @@ mod emit;
 mod inline;
 #[cfg(feature = "mdx")]
 mod mdx;
+mod options;
 mod simd;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
-use satteri_arena::{Document, LineIndex, Mdast};
+use satteri_arena::{Arena, Document, LineIndex, Mdast};
 
-pub(crate) const ENABLE_TABLES: u32 = 1 << 1;
-pub(crate) const ENABLE_FOOTNOTES: u32 = 1 << 2;
-pub(crate) const ENABLE_STRIKETHROUGH: u32 = 1 << 3;
-pub(crate) const ENABLE_TASKLISTS: u32 = 1 << 4;
-pub(crate) const ENABLE_SMART_PUNCTUATION: u32 = 1 << 5;
-pub(crate) const ENABLE_HEADING_ATTRIBUTES: u32 = 1 << 6;
-pub(crate) const ENABLE_YAML_FRONTMATTER: u32 = 1 << 7;
-pub(crate) const ENABLE_TOML_FRONTMATTER: u32 = 1 << 8;
-pub(crate) const ENABLE_MATH: u32 = 1 << 10;
-pub(crate) const ENABLE_GFM: u32 = 1 << 11;
-pub(crate) const ENABLE_DEFINITION_LIST: u32 = 1 << 12;
-pub(crate) const ENABLE_SUPERSCRIPT: u32 = 1 << 13;
-pub(crate) const ENABLE_SUBSCRIPT: u32 = 1 << 14;
-pub(crate) const ENABLE_WIKILINKS: u32 = 1 << 15;
-pub(crate) const ENABLE_DIRECTIVE: u32 = 1 << 16;
-pub(crate) const ENABLE_MDX: u32 = 1 << 17;
-pub(crate) const ENABLE_SMART_QUOTES: u32 = 1 << 18;
-pub(crate) const ENABLE_SMART_DASHES: u32 = 1 << 19;
-pub(crate) const ENABLE_SMART_ELLIPSES: u32 = 1 << 20;
-pub(crate) const ENABLE_GITHUB_ALERTS: u32 = 1 << 21;
-pub(crate) const ENABLE_MATH_SINGLE_DOLLAR: u32 = 1 << 22;
-pub(crate) const ENABLE_MATH_MULTI_DOLLAR: u32 = 1 << 23;
-pub(crate) const ENABLE_ATTRIBUTES: u32 = 1 << 24;
-pub(crate) const ENABLE_BREAKS: u32 = 1 << 25;
+#[cfg(feature = "mdx")]
+pub use options::MDX_OPTIONS;
+pub use options::{DEFAULT_OPTIONS, Options};
+
+pub(crate) const ENABLE_TABLES: u32 = Options::ENABLE_TABLES.bits();
+pub(crate) const ENABLE_FOOTNOTES: u32 = Options::ENABLE_FOOTNOTES.bits();
+pub(crate) const ENABLE_STRIKETHROUGH: u32 = Options::ENABLE_STRIKETHROUGH.bits();
+pub(crate) const ENABLE_TASKLISTS: u32 = Options::ENABLE_TASKLISTS.bits();
+pub(crate) const ENABLE_SMART_PUNCTUATION: u32 = Options::ENABLE_SMART_PUNCTUATION.bits();
+pub(crate) const ENABLE_HEADING_ATTRIBUTES: u32 = Options::ENABLE_HEADING_ATTRIBUTES.bits();
+pub(crate) const ENABLE_YAML_FRONTMATTER: u32 = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS.bits();
+pub(crate) const ENABLE_TOML_FRONTMATTER: u32 =
+    Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS.bits();
+pub(crate) const ENABLE_MATH: u32 = Options::ENABLE_MATH.bits();
+pub(crate) const ENABLE_GFM: u32 = Options::ENABLE_GFM.bits();
+pub(crate) const ENABLE_DEFINITION_LIST: u32 = Options::ENABLE_DEFINITION_LIST.bits();
+pub(crate) const ENABLE_SUPERSCRIPT: u32 = Options::ENABLE_SUPERSCRIPT.bits();
+pub(crate) const ENABLE_SUBSCRIPT: u32 = Options::ENABLE_SUBSCRIPT.bits();
+pub(crate) const ENABLE_WIKILINKS: u32 = Options::ENABLE_WIKILINKS.bits();
+pub(crate) const ENABLE_DIRECTIVE: u32 = Options::ENABLE_DIRECTIVE.bits();
+pub(crate) const ENABLE_MDX: u32 = Options::ENABLE_MDX.bits();
+pub(crate) const ENABLE_SMART_QUOTES: u32 = Options::ENABLE_SMART_QUOTES.bits();
+pub(crate) const ENABLE_SMART_DASHES: u32 = Options::ENABLE_SMART_DASHES.bits();
+pub(crate) const ENABLE_SMART_ELLIPSES: u32 = Options::ENABLE_SMART_ELLIPSES.bits();
+pub(crate) const ENABLE_GITHUB_ALERTS: u32 = Options::ENABLE_GITHUB_ALERTS.bits();
+pub(crate) const ENABLE_MATH_SINGLE_DOLLAR: u32 = Options::ENABLE_MATH_SINGLE_DOLLAR.bits();
+pub(crate) const ENABLE_MATH_MULTI_DOLLAR: u32 = Options::ENABLE_MATH_MULTI_DOLLAR.bits();
+pub(crate) const ENABLE_ATTRIBUTES: u32 = Options::ENABLE_ATTRIBUTES.bits();
+pub(crate) const ENABLE_BREAKS: u32 = Options::ENABLE_BREAKS.bits();
 
 /// One line of leaf content in the source, without its line ending; the ending, if any, starts at `end`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,33 +67,24 @@ impl Span {
     }
 }
 
-/// Parse `source` with the same option bits as `satteri_pulldown_cmark::Options`.
-pub fn parse<'a>(
-    source: &'a str,
-    options: u32,
-    storage: Option<Document<'static, Mdast>>,
-) -> Document<'a, Mdast> {
-    parse_with_positions(source, options, false, storage)
+/// Parse `source` into an owned MDAST arena with positions, and MDX errors as (byte offset, message) sorted by offset.
+///
+/// Offsets are relative to [`strip_leading_bom`]`(source)`.
+pub fn parse(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, String)>) {
+    let (document, errors) = parse_document(source, options, true, None);
+    (document.into_owned(), errors)
 }
 
-/// Like [`parse`], also filling line and column for every node when `track_positions` is set.
-pub fn parse_with_positions<'a>(
+/// Like [`parse`], but text borrows from `source`, line and column are only filled when `track_positions` is set,
+/// and `storage` from [`Document::into_reusable`] lends its allocations.
+pub fn parse_document<'a>(
     source: &'a str,
-    options: u32,
+    options: Options,
     track_positions: bool,
-    storage: Option<Document<'static, Mdast>>,
-) -> Document<'a, Mdast> {
-    parse_with_errors(source, options, track_positions, storage).0
-}
-
-/// Like [`parse_with_positions`], also returning MDX errors as (byte offset, message), sorted by offset.
-pub fn parse_with_errors<'a>(
-    source: &'a str,
-    options: u32,
-    track_positions: bool,
-    storage: Option<Document<'static, Mdast>>,
+    storage: Option<Arena<Mdast>>,
 ) -> (Document<'a, Mdast>, Vec<(usize, String)>) {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let source = strip_leading_bom(source);
+    let options = options.bits();
     #[cfg(not(feature = "mdx"))]
     let options = options & !ENABLE_MDX;
     let options = if options & ENABLE_GFM != 0 {
@@ -135,6 +133,17 @@ pub fn parse_with_errors<'a>(
         fill_line_columns(source, &mut document);
     }
     (document, errors)
+}
+
+/// The source positions count from: a leading BOM is dropped before parsing.
+#[must_use]
+pub fn strip_leading_bom(source: &str) -> &str {
+    source.strip_prefix('\u{feff}').unwrap_or(source)
+}
+
+/// Decode HTML character references (`&gt;`, `&#x3C;`, …) in `s`, leaving unrecognized `&` runs as they are.
+pub fn decode_html_entities(s: &str) -> Cow<'_, str> {
+    inline::scan::decode_entities(s)
 }
 
 #[derive(Default)]

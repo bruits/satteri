@@ -64,26 +64,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bincode"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740"
-dependencies = [
- "bincode_derive",
- "serde",
- "unty",
-]
-
-[[package]]
-name = "bincode_derive"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf95709a440f45e986983918d0e8a1f30a9b1df04918fc828670606804ac3c09"
-dependencies = [
- "virtue",
-]
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1317,7 +1297,7 @@ version = "0.2.17"
 dependencies = [
  "satteri-ast",
  "satteri-mdxjs",
- "satteri-pulldown-cmark",
+ "satteri-parser",
 ]
 
 [[package]]
@@ -1337,8 +1317,8 @@ dependencies = [
  "pulldown-cmark-escape",
  "rustc-hash",
  "satteri-arena",
+ "satteri-parser",
  "satteri-property-info",
- "satteri-pulldown-cmark",
  "serde",
  "serde_json",
  "stacker",
@@ -1354,7 +1334,7 @@ dependencies = [
  "satteri-arena",
  "satteri-ast",
  "satteri-mdxjs",
- "satteri-pulldown-cmark",
+ "satteri-parser",
 ]
 
 [[package]]
@@ -1377,7 +1357,7 @@ dependencies = [
  "rustc-hash",
  "satteri-arena",
  "satteri-ast",
- "satteri-pulldown-cmark",
+ "satteri-parser",
  "serde",
  "unicode-id-start",
 ]
@@ -1394,14 +1374,14 @@ dependencies = [
  "satteri-mdxjs",
  "satteri-parser",
  "satteri-plugin-api",
- "satteri-pulldown-cmark",
  "simdutf8",
 ]
 
 [[package]]
 name = "satteri-parser"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
+ "bitflags",
  "fearless_simd",
  "memchr",
  "oxc_allocator",
@@ -1412,7 +1392,6 @@ dependencies = [
  "rustc-hash",
  "satteri-arena",
  "satteri-ast",
- "satteri-pulldown-cmark",
  "serde_json",
  "unicode-id-start",
 ]
@@ -1431,27 +1410,6 @@ dependencies = [
 [[package]]
 name = "satteri-property-info"
 version = "0.2.1"
-
-[[package]]
-name = "satteri-pulldown-cmark"
-version = "0.6.7"
-dependencies = [
- "bincode",
- "bitflags",
- "memchr",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_parser",
- "oxc_span",
- "rustc-hash",
- "satteri-arena",
- "satteri-ast",
- "serde",
- "serde_json",
- "unicase",
- "unicode-id-start",
-]
 
 [[package]]
 name = "scopeguard"
@@ -1742,12 +1700,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "unicase"
-version = "2.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
-
-[[package]]
 name = "unicode-id-start"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1772,12 +1724,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
-name = "unty"
-version = "0.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
-
-[[package]]
 name = "utf8_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1791,12 +1737,6 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
-
-[[package]]
-name = "virtue"
-version = "0.0.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "051eb1abcf10076295e815102942cc58f9d5e3b4560e46e53c21e8ff6f3af7b1"
 
 [[package]]
 name = "vsimd"
