@@ -2103,6 +2103,10 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         };
         let mut header_line = self.out.lines[(p.first_line + p.line_count - 1) as usize];
         header_line.start = skip_spaces(self.src, header_line.start);
+        // A lone pipe has no cells; only body rows pad it to one empty cell.
+        if self.src[header_line.start as usize..header_line.end as usize].trim_ascii_end() == b"|" {
+            return false;
+        }
         self.table_cells.clear();
         split_row(
             self.src,
