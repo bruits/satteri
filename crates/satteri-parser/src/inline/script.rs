@@ -27,7 +27,7 @@ impl Inlines {
         if self.first_marker == NONE {
             self.first_marker = pos as u32;
         }
-        if c == b'~' && (count > 2 || count == 2 && !strikethrough) {
+        if c == b'~' && count > 2 {
             return end;
         }
         let prev = side_before(text, pos, strikethrough);

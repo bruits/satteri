@@ -1351,13 +1351,22 @@ impl Inlines {
 
     fn resolve_tildes(&mut self, start: u32, options: u32) {
         if options & (ENABLE_SUBSCRIPT | ENABLE_SUPERSCRIPT) == 0 {
-            self.pair_tildes::<false>(start, false);
+            self.pair_tildes::<false>(start, false, true);
         } else {
-            self.pair_tildes::<true>(start, options & ENABLE_SUBSCRIPT != 0);
+            self.pair_tildes::<true>(
+                start,
+                options & ENABLE_SUBSCRIPT != 0,
+                options & ENABLE_STRIKETHROUGH != 0,
+            );
         }
     }
 
-    fn pair_tildes<const SCRIPTS: bool>(&mut self, start: u32, subscript: bool) {
+    fn pair_tildes<const SCRIPTS: bool>(
+        &mut self,
+        start: u32,
+        subscript: bool,
+        strikethrough: bool,
+    ) {
         let mut stack = std::mem::take(&mut self.tildes);
         stack.clear();
         let mut cur = start;
@@ -1375,6 +1384,14 @@ impl Inlines {
                         self.marks[above.start as usize].kind = K::Text;
                     }
                     stack.truncate(mi);
+                    // Without strikethrough a `~~` pair stays text, but still closes the runs inside it.
+                    if SCRIPTS && !strikethrough && m.count == 2 && run_char(&m) == b'~' {
+                        self.marks[opener as usize].kind = K::Text;
+                        self.marks[cur as usize].kind = K::Text;
+                        prev = cur;
+                        cur = m.next;
+                        continue;
+                    }
                     if prev != NONE {
                         self.marks[prev as usize].next = NONE;
                     }
