@@ -969,8 +969,11 @@ impl Inlines {
         let bytes = text.as_bytes();
         let footnotes = options & ENABLE_FOOTNOTES != 0;
         let label_open = bracket.pos as usize + usize::from(bracket.image);
-        let footnote_call = footnotes && !bracket.image && bytes.get(label_open + 1) == Some(&b'^');
-        if footnote_call && self.footnote_label_defined(text, label_open, pos, true, definitions) {
+        let footnote_call = footnotes && bytes.get(label_open + 1) == Some(&b'^');
+        if footnote_call
+            && !bracket.image
+            && self.footnote_label_defined(text, label_open, pos, true, definitions)
+        {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
         }
@@ -989,7 +992,11 @@ impl Inlines {
             self.finish_link(bracket, end, ix);
             return end;
         }
-        if footnote_call && self.footnote_label_defined(text, label_open, pos, false, definitions) {
+        // An image over a footnote label stays one only with a link or a full reference that resolves.
+        if footnote_call
+            && !(bracket.image && full_reference_resolves(text, pos + 1, definitions))
+            && self.footnote_label_defined(text, label_open, pos, false, definitions)
+        {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
         }
@@ -2230,6 +2237,13 @@ impl Ctx<'_> {
     }
 }
 
+fn full_reference_resolves(text: &str, at: usize, definitions: &Definitions) -> bool {
+    matches!(
+        scan_link_label(text, at, true),
+        Some((_, Label::Link(label))) if definitions.has_link(&normalize_identifier(&label))
+    )
+}
+
 enum Label<'t> {
     Link(Cow<'t, str>),
     Footnote,
@@ -2240,10 +2254,14 @@ fn scan_link_label(text: &str, start: usize, footnotes: bool) -> Option<(usize, 
     if bytes.len() < start + 2 || bytes[start] != b'[' {
         return None;
     }
+    // A footnote label holds no whitespace; one that does is a link label.
     if footnotes
         && bytes[start + 1] == b'^'
         && bytes.get(start + 2) != Some(&b']')
         && let Some((n, _)) = scan_link_label_rest(&text[start + 2..], false)
+        && !bytes[start + 2..start + 1 + n]
+            .iter()
+            .any(u8::is_ascii_whitespace)
     {
         return Some((n + 2, Label::Footnote));
     }

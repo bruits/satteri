@@ -1034,17 +1034,21 @@ fn emit_footnotes_section<S: ConvertSink>(ctx: &EmitCtx<'_, '_>, sink: &mut S, d
         sink.finish_attrs();
         sink.newline();
 
-        let children = view.get_children(def_id);
-        // Nested definitions render nothing, so the backref joins the last paragraph before them.
-        let last_rendered = children.iter().rposition(|&cid| {
-            !matches!(
-                MdastNodeType::from_u8(view.get_node(cid).node_type),
-                Some(MdastNodeType::Definition | MdastNodeType::FootnoteDefinition)
-            )
-        });
-        let ends_in_paragraph = last_rendered.is_some_and(|i| {
-            view.get_node(children[i]).node_type == MdastNodeType::Paragraph as u8
-        });
+        // Nested definitions render nothing, so they neither separate blocks nor hold the backref.
+        let children: Vec<u32> = view
+            .get_children(def_id)
+            .iter()
+            .copied()
+            .filter(|&cid| {
+                !matches!(
+                    MdastNodeType::from_u8(view.get_node(cid).node_type),
+                    Some(MdastNodeType::Definition | MdastNodeType::FootnoteDefinition)
+                )
+            })
+            .collect();
+        let ends_in_paragraph = children
+            .last()
+            .is_some_and(|&cid| view.get_node(cid).node_type == MdastNodeType::Paragraph as u8);
         let total_refs = ctx
             .refs
             .footnote_ref_totals
@@ -1060,7 +1064,7 @@ fn emit_footnotes_section<S: ConvertSink>(ctx: &EmitCtx<'_, '_>, sink: &mut S, d
                 if i > 0 {
                     sink.newline();
                 }
-                if ends_in_paragraph && Some(i) == last_rendered {
+                if ends_in_paragraph && i + 1 == children.len() {
                     emit_paragraph_with_backrefs(
                         child_id,
                         &safe_id,
