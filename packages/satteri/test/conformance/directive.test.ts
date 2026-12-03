@@ -341,6 +341,46 @@ describe("Directive MDAST conformance", () => {
     });
   });
 
+  describe("attribute and label syntax", () => {
+    test("a character an attribute can't hold makes the block text", () => {
+      for (const attrs of ["{=}", "{#}", "{c=d=e}", '{c="x"d}', "{c=<}", "{c=`}", "{—}", "{c d}"]) {
+        assertExtMdastConformance(`a :b${attrs}`, DIR);
+      }
+    });
+
+    test("a backslash doesn't escape a quote in a value", () => {
+      assertExtMdastConformance('a :b{c="d\\"e"}', DIR);
+    });
+
+    test("names may be non-ASCII and `=` may have spaces around it", () => {
+      assertExtMdastConformance("a :b{é=1} :c{é} :d{ e = f }", DIR);
+    });
+
+    test("values decode character references", () => {
+      assertExtMdastConformance('a :b{title="a&amp;b" #c&#64;d}', DIR);
+    });
+
+    test("a text directive's label and attributes may span lines", () => {
+      assertExtMdastConformance("a :b[x\ny]", DIR);
+      assertExtMdastConformance("a :b{\nc}", DIR);
+      assertExtMdastConformance("a :b{c=d\n}", DIR);
+    });
+
+    test("a label ends at its 33rd open bracket", () => {
+      for (const depth of [32, 33]) {
+        assertExtMdastConformance(`a :b[${"[".repeat(depth)}${"]".repeat(depth)}]`, DIR);
+        assertExtMdastConformance(`${":a[".repeat(depth + 1)}x${"]".repeat(depth + 1)}`, DIR);
+      }
+    });
+
+    test("unclosed labels and attributes parse in linear time", () => {
+      for (const unit of [":a[", ":a{#", ':a{b="']) {
+        const tree = markdownToMdast(unit.repeat(100000), { features: { directive: true } });
+        expect(tree.children).toHaveLength(1);
+      }
+    });
+  });
+
   describe("MDX JSX inside directive labels", () => {
     const labelChildren = (md: string, depth: number): any[] => {
       let node: any = mdxToMdast(md, { features: { directive: true } });

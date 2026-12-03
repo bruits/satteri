@@ -1,5 +1,5 @@
 mod attributes;
-mod autolink;
+pub(crate) mod autolink;
 mod directive;
 mod entities;
 mod math;
@@ -265,6 +265,7 @@ pub(crate) struct Inlines {
     atext_run: (u32, u32),
     /// An `@` no address could end at, which every `_` before it in its run would retry.
     email_failed_at: u32,
+    attribute_failures: crate::directive::AttributeFailures,
     floor: u32,
     first_marker: u32,
     first_marker_wrapped: bool,
@@ -405,6 +406,7 @@ impl Inlines {
         self.paren_title_failed = u32::MAX;
         self.atext_run = (0, 0);
         self.email_failed_at = u32::MAX;
+        self.attribute_failures.clear();
         self.floor = 0;
         self.first_marker = NONE;
         self.first_marker_wrapped = false;

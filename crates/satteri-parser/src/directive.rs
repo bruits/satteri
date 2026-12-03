@@ -1,7 +1,11 @@
+use std::borrow::Cow;
+
 use satteri_arena::{DocumentBuilder, Mdast, StringRef};
 use satteri_ast::mdast::{MdastNodeType, encode_directive_data};
 
 use crate::block::{Block, Blocks, Kind};
+use crate::inline::autolink::is_js_whitespace;
+use crate::inline::scan::is_punctuation;
 
 /// Byte ranges of one directive's parts; `label` and `attributes` exclude their brackets.
 #[derive(Clone, Copy)]
@@ -13,6 +17,15 @@ pub(crate) struct Parts {
 }
 
 pub(crate) fn parse(bytes: &[u8], start: usize) -> Option<Parts> {
+    parse_remembering(bytes, start, None)
+}
+
+/// Like [`parse`], skipping attribute scans that reach a state an earlier failed scan in `failures` reached.
+pub(crate) fn parse_remembering(
+    bytes: &[u8],
+    start: usize,
+    failures: Option<&mut AttributeFailures>,
+) -> Option<Parts> {
     let name_end = name_end(bytes, start)?;
     let mut end = name_end;
     let mut label = None;
@@ -24,7 +37,7 @@ pub(crate) fn parse(bytes: &[u8], start: usize) -> Option<Parts> {
     }
     let mut attributes = None;
     if bytes.get(end) == Some(&b'{')
-        && let Some(close) = attributes_close(bytes, end)
+        && let Some(close) = attributes_close(bytes, end, failures)
     {
         attributes = Some((end + 1, close));
         end = close + 1;
@@ -94,23 +107,30 @@ fn name_end(bytes: &[u8], start: usize) -> Option<usize> {
     (!matches!(bytes[end - 1], b'-' | b'_')).then_some(end)
 }
 
+/// The `]` closing the label opened at `open`. As in `micromark-extension-directive`, a label ends at
+/// its 33rd open bracket or 1000th escape, and only `[`, `\` and `]` are escaped.
 fn label_close(bytes: &[u8], open: usize) -> Option<usize> {
-    let mut depth = 1u32;
+    let mut balance = 0u32;
+    let mut escapes = 0u32;
     let mut i = open + 1;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' if i + 1 < bytes.len() => {
+            b'\\' if matches!(bytes.get(i + 1), Some(b'[' | b'\\' | b']')) => {
+                escapes += 1;
+                if escapes > 999 {
+                    return None;
+                }
                 i += 2;
                 continue;
             }
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
+            b'[' => {
+                balance += 1;
+                if balance > 32 {
+                    return None;
                 }
             }
-            b'\n' | b'\r' => return None,
+            b']' if balance == 0 => return Some(i),
+            b']' => balance -= 1,
             _ => {}
         }
         i += 1;
@@ -118,26 +138,204 @@ fn label_close(bytes: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-fn attributes_close(bytes: &[u8], open: usize) -> Option<usize> {
-    let mut i = open + 1;
-    let mut quote = None;
-    loop {
-        let c = *bytes.get(i)?;
-        match (quote, c) {
-            (_, b'\\') if i + 1 < bytes.len() => i += 2,
-            (Some(q), c) if c == q => {
-                quote = None;
-                i += 1;
-            }
-            (Some(_), _) => i += 1,
-            (None, b'\'' | b'"') => {
-                quote = Some(c);
-                i += 1;
-            }
-            (None, b'}') => return Some(i),
-            (None, b'\n' | b'\r') => return None,
-            (None, _) => i += 1,
+/// Positions and states that failed attribute scans of one text passed through; the scan is
+/// deterministic, so any scan reaching one of them fails as well.
+#[derive(Default)]
+pub(crate) struct AttributeFailures {
+    from: usize,
+    states: Vec<u16>,
+    run: Vec<(usize, u8)>,
+}
+
+impl AttributeFailures {
+    pub(crate) fn clear(&mut self) {
+        self.states.clear();
+    }
+
+    fn failed(&self, at: usize, state: u8) -> bool {
+        at.checked_sub(self.from)
+            .and_then(|i| self.states.get(i))
+            .is_some_and(|s| s & (1 << state) != 0)
+    }
+
+    fn record_run(&mut self) {
+        let (Some(&(first, _)), Some(&(last, _))) = (self.run.first(), self.run.last()) else {
+            return;
+        };
+        if first < self.from || first > self.from + self.states.len() {
+            self.from = first;
+            self.states.clear();
         }
+        if self.states.len() <= last - self.from {
+            self.states.resize(last - self.from + 1, 0);
+        }
+        for &(at, state) in &self.run {
+            self.states[at - self.from] |= 1 << state;
+        }
+    }
+}
+
+fn attributes_close(
+    bytes: &[u8],
+    open: usize,
+    failures: Option<&mut AttributeFailures>,
+) -> Option<usize> {
+    let Some(failures) = failures else {
+        return scan_attributes(bytes, open, |_, _| {}, |_, _| false);
+    };
+    failures.run.clear();
+    let close = scan_attributes(
+        bytes,
+        open,
+        |_, _| {},
+        |at, state| {
+            if failures.failed(at, state) {
+                return true;
+            }
+            failures.run.push((at, state));
+            false
+        },
+    );
+    if close.is_none() {
+        failures.record_run();
+    }
+    close
+}
+
+#[derive(Clone, Copy)]
+enum Attr {
+    Between,
+    Shortcut(&'static str, usize),
+    Name(usize),
+    NameAfter(usize, usize),
+    ValueBefore(usize, usize),
+    Unquoted(usize, usize, usize),
+    Quoted(char, usize, usize, usize),
+    QuotedAfter,
+}
+
+impl Attr {
+    /// What decides how the scan goes on: the state, and for a shortcut whether it is still empty.
+    fn kind(self, at: usize) -> u8 {
+        match self {
+            Attr::Between => 0,
+            Attr::Shortcut(_, start) if at == start => 1,
+            Attr::Shortcut(..) => 2,
+            Attr::Name(_) => 3,
+            Attr::NameAfter(..) => 4,
+            Attr::ValueBefore(..) => 5,
+            Attr::Unquoted(..) => 6,
+            Attr::Quoted('"', ..) => 7,
+            Attr::Quoted(..) => 8,
+            Attr::QuotedAfter => 9,
+        }
+    }
+}
+
+/// The `}` closing the attribute block opened at `open`, read as `micromark-extension-directive` reads
+/// it; any character it rejects makes the block text. `pair` gets each attribute as it completes, and
+/// `known_failure` can end the scan at a state that is known to fail.
+fn scan_attributes(
+    bytes: &[u8],
+    open: usize,
+    mut pair: impl FnMut(Text, Text),
+    mut known_failure: impl FnMut(usize, u8) -> bool,
+) -> Option<usize> {
+    let mut state = Attr::Between;
+    let mut i = open + 1;
+    loop {
+        if known_failure(i, state.kind(i)) {
+            return None;
+        }
+        let (c, len) = char_at(bytes, i)?;
+        let space = matches!(c, ' ' | '\t' | '\n' | '\r');
+        let forbidden = matches!(c, '"' | '\'' | '<' | '=' | '>' | '`');
+        state = match state {
+            Attr::Between if c == '#' || c == '.' => {
+                i += 1;
+                Attr::Shortcut(if c == '#' { "id" } else { "class" }, i)
+            }
+            Attr::Between if space => {
+                i += 1;
+                Attr::Between
+            }
+            Attr::Between if c != '-' && c != '_' && (is_js_whitespace(c) || is_punctuation(c)) => {
+                return (c == '}').then_some(i);
+            }
+            Attr::Between => {
+                i += len;
+                Attr::Name(i - len)
+            }
+            Attr::Shortcut(key, start) => {
+                let ends = matches!(c, '#' | '.' | '}') || space;
+                if forbidden || ends && i == start {
+                    return None;
+                }
+                if ends {
+                    pair(Text::Lit(key), Text::Src(start, i));
+                    Attr::Between
+                } else {
+                    i += len;
+                    state
+                }
+            }
+            Attr::Name(start) => {
+                if space
+                    || is_js_whitespace(c)
+                    || is_punctuation(c) && !matches!(c, '-' | '.' | ':' | '_')
+                {
+                    Attr::NameAfter(start, i)
+                } else {
+                    i += len;
+                    state
+                }
+            }
+            Attr::NameAfter(..) if space => {
+                i += 1;
+                state
+            }
+            Attr::NameAfter(start, end) if c == '=' => {
+                i += 1;
+                Attr::ValueBefore(start, end)
+            }
+            Attr::NameAfter(start, end) => {
+                pair(Text::Src(start, end), Text::Src(end, end));
+                Attr::Between
+            }
+            Attr::ValueBefore(..) if matches!(c, '<' | '=' | '>' | '`' | '}') => return None,
+            Attr::ValueBefore(start, end) if c == '"' || c == '\'' => {
+                i += 1;
+                Attr::Quoted(c, start, end, i)
+            }
+            Attr::ValueBefore(..) if space => {
+                i += 1;
+                state
+            }
+            Attr::ValueBefore(start, end) => {
+                i += len;
+                Attr::Unquoted(start, end, i - len)
+            }
+            Attr::Unquoted(..) if forbidden => return None,
+            Attr::Unquoted(start, end, value) if c == '}' || space => {
+                pair(Text::Src(start, end), Text::Src(value, i));
+                Attr::Between
+            }
+            Attr::Unquoted(..) => {
+                i += len;
+                state
+            }
+            Attr::Quoted(quote, start, end, value) if c == quote => {
+                pair(Text::Src(start, end), Text::Src(value, i));
+                i += 1;
+                Attr::QuotedAfter
+            }
+            Attr::Quoted(..) => {
+                i += len;
+                state
+            }
+            Attr::QuotedAfter if c == '}' || space => Attr::Between,
+            Attr::QuotedAfter => return None,
+        };
     }
 }
 
@@ -158,10 +356,6 @@ impl Text {
     }
 }
 
-fn is_shortcut_end(c: u8) -> bool {
-    matches!(c, b'#' | b'.' | b'}' | b' ' | b'\t')
-}
-
 /// A later key replaces an earlier value in place, except that classes join.
 fn set_attribute(text: &str, attrs: &mut Vec<(Text, Text)>, key: Text, value: Text) {
     let name = key.get(text);
@@ -174,67 +368,22 @@ fn set_attribute(text: &str, attrs: &mut Vec<(Text, Text)>, key: Text, value: Te
     }
 }
 
-fn attributes(text: &str, start: usize, end: usize) -> Vec<(Text, Text)> {
-    let bytes = text.as_bytes();
+/// The attributes of a block `scan_attributes` accepted, whose content runs from `start`.
+fn attributes(text: &str, start: usize) -> Vec<(Text, Text)> {
     let mut attrs = Vec::new();
-    let mut i = start;
-    while i < end {
-        match bytes[i] {
-            b' ' | b'\t' => i += 1,
-            shortcut @ (b'#' | b'.') => {
-                i += 1;
-                let value_start = i;
-                while i < end && !is_shortcut_end(bytes[i]) {
-                    i += 1;
-                }
-                if i > value_start {
-                    let key = if shortcut == b'#' { "id" } else { "class" };
-                    set_attribute(text, &mut attrs, Text::Lit(key), Text::Src(value_start, i));
-                }
-            }
-            _ => {
-                let name_start = i;
-                while i < end
-                    && (bytes[i].is_ascii_alphanumeric()
-                        || matches!(bytes[i], b'-' | b'.' | b':' | b'_'))
-                {
-                    i += 1;
-                }
-                if i == name_start {
-                    i += 1;
-                    continue;
-                }
-                let key = Text::Src(name_start, i);
-                if i >= end || bytes[i] != b'=' {
-                    set_attribute(text, &mut attrs, key, Text::Src(i, i));
-                    continue;
-                }
-                i += 1;
-                if i < end && matches!(bytes[i], b'"' | b'\'') {
-                    let quote = bytes[i];
-                    i += 1;
-                    let value_start = i;
-                    while i < end && bytes[i] != quote {
-                        if bytes[i] == b'\\' && i + 1 < end {
-                            i += 1;
-                        }
-                        i += 1;
-                    }
-                    let value = Text::Src(value_start, i.min(end));
-                    if i < end {
-                        i += 1;
-                    }
-                    set_attribute(text, &mut attrs, key, value);
-                } else {
-                    let value_start = i;
-                    while i < end && !matches!(bytes[i], b' ' | b'\t' | b'}') {
-                        i += 1;
-                    }
-                    set_attribute(text, &mut attrs, key, Text::Src(value_start, i));
-                }
-            }
-        }
-    }
+    let decoded = |value: Text| match value {
+        Text::Src(a, e) => match crate::decode_html_entities(&text[a..e]) {
+            Cow::Owned(s) => Text::Owned(s),
+            Cow::Borrowed(_) => value,
+        },
+        _ => value,
+    };
+    scan_attributes(
+        text.as_bytes(),
+        start - 1,
+        |key, value| set_attribute(text, &mut attrs, key, decoded(value)),
+        |_, _| false,
+    );
     attrs
 }
 
@@ -246,10 +395,10 @@ pub(crate) fn encode<'a>(
     mut src_ref: impl FnMut(&mut DocumentBuilder<'a, Mdast>, usize, usize) -> StringRef,
 ) -> Vec<u8> {
     let name = src_ref(b, name.0, name.1);
-    let Some((start, end)) = attrs else {
+    let Some((start, _)) = attrs else {
         return encode_directive_data(name, &[]);
     };
-    let attrs = attributes(text, start, end);
+    let attrs = attributes(text, start);
     let mut resolve = |b: &mut DocumentBuilder<'a, Mdast>, t: &Text| match t {
         Text::Src(a, e) if a < e => src_ref(b, *a, *e),
         Text::Src(..) => StringRef::empty(),

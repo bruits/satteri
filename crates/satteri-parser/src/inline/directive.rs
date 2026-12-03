@@ -4,7 +4,7 @@ use satteri_ast::mdast::MdastNodeType;
 use super::scan::is_space_or_tab;
 use super::{Ctx, Inlines, K, Mark};
 use crate::defs::Definitions;
-use crate::directive::{encode, parse};
+use crate::directive::{encode, parse, parse_remembering};
 
 impl Inlines {
     /// The label is scanned as its own scope, so its brackets and delimiters never pair with outer ones.
@@ -20,7 +20,7 @@ impl Inlines {
         if pos > 0 && bytes[pos - 1] == b':' {
             return None;
         }
-        let parts = parse(bytes, pos + 1)?;
+        let parts = parse_remembering(bytes, pos + 1, Some(&mut self.attribute_failures))?;
         if parts.end == parts.name_end && bytes.get(parts.end) == Some(&b':') {
             return None;
         }
@@ -35,6 +35,8 @@ impl Inlines {
         if start < end {
             let brackets = std::mem::take(&mut self.brackets);
             let wikis = std::mem::take(&mut self.wikis);
+            // The label's text ends early, so what fails in it may not fail in the whole text.
+            let attribute_failures = std::mem::take(&mut self.attribute_failures);
             let saved = (
                 self.code_failed,
                 self.math_failed,
@@ -62,6 +64,7 @@ impl Inlines {
             ) = saved;
             self.brackets = brackets;
             self.wikis = wikis;
+            self.attribute_failures = attribute_failures;
             self.wrap(ix);
         }
         self.floor = parts.end as u32;

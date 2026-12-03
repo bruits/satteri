@@ -31,6 +31,20 @@ describe("deeply nested documents", () => {
     expect(result.stdout).toBe("25000");
   }, 30_000);
 
+  test("compiles a 100000 deep directive label nest without crashing", () => {
+    const script = `
+      import { markdownToHtml } from ${JSON.stringify(entry)};
+      const md = ":a[".repeat(100000) + "x" + "]".repeat(100000);
+      markdownToHtml(md, { features: { directive: true } });
+      process.stdout.write("ok");
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8",
+    });
+    expect(result.signal).toBeNull();
+    expect(result.stdout).toBe("ok");
+  });
+
   test("compiles a 100000 deep blockquote and list nest in linear time", () => {
     const result = compileNestedBlockquotes(100000, "> - ");
     expect(result.signal).toBeNull();
