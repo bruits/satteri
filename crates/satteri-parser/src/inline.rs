@@ -1461,9 +1461,12 @@ impl Inlines {
         acc.active = false;
         let mut frames = std::mem::take(&mut self.frames);
         frames.clear();
+        let mut content_end = text.len() as u32;
+        if self.deferred.is_some() {
+            self.keep_deferred_block_as_written(ctx, content_end);
+        }
         let mut cur = self.head;
         let mut text_from = 0u32;
-        let mut content_end = text.len() as u32;
         let mut link_depth = 0u32;
         loop {
             if cur == NONE {
@@ -1488,7 +1491,7 @@ impl Inlines {
                 text_from = from;
                 content_end = end;
                 if self.inline_attributes {
-                    text_from = self.read_attributes(ctx, b, next, end, text_from);
+                    (text_from, cur) = self.read_attributes(ctx, b, next, end, text_from);
                 }
                 continue;
             }
@@ -1545,7 +1548,9 @@ impl Inlines {
                         continue;
                     }
                     if self.inline_attributes && m.kind != K::Literal {
-                        text_from = self.read_attributes(ctx, b, m.next, content_end, text_from);
+                        (text_from, cur) =
+                            self.read_attributes(ctx, b, m.next, content_end, text_from);
+                        continue;
                     }
                 }
             }

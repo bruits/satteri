@@ -252,8 +252,8 @@ pub(crate) fn chain_start(text: &str, open: usize) -> usize {
     start
 }
 
-/// A block is read only from text no inline construct forms in: no escape, entity, code span, HTML, math or directive.
-pub(crate) fn plain(bytes: &[u8], math: bool, directives: bool) -> bool {
+/// A block is read only from text no inline construct but a directive forms in: no escape, entity, code span, HTML or math.
+pub(crate) fn plain(bytes: &[u8], math: bool) -> bool {
     let backticks = bytes.iter().filter(|&&c| c == b'`').count();
     bytes.iter().enumerate().all(|(i, &c)| match c {
         b'\\' => !bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation),
@@ -263,7 +263,6 @@ pub(crate) fn plain(bytes: &[u8], math: bool, directives: bool) -> bool {
             .is_some_and(|&n| n.is_ascii_alphabetic() || matches!(n, b'/' | b'!' | b'?')),
         b'&' => scan_entity(&bytes[i..]).is_none(),
         b'$' => !math,
-        b':' => !directives || crate::directive::parse(bytes, i + 1).is_none(),
         _ => true,
     })
 }

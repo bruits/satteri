@@ -303,7 +303,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             .count()
             % 2
             == 1;
-        if escaped || !plain(&self.src[open..end], math, directives) {
+        if escaped || !plain(&self.src[open..end], math) {
             return false;
         }
         !(directives

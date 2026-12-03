@@ -11,6 +11,36 @@ fn parse_to_html_ext(input: &str, opts: Options) -> String {
 }
 
 #[test]
+fn attribute_blocks_read_quotes_dashes_and_colons_as_written() {
+    let opts =
+        Options::ENABLE_ATTRIBUTES | Options::ENABLE_SMART_PUNCTUATION | Options::ENABLE_DIRECTIVE;
+    for (input, expected) in [
+        (
+            r#"![x](a.png){style="float:left; margin:0 1rem"}"#,
+            "<p><img src=\"a.png\" alt=\"x\" style=\"float:left; margin:0 1rem\"></p>\n",
+        ),
+        (
+            "![x](a.png)\n{style=\"float:right\"}",
+            "<p style=\"float:right\"><img src=\"a.png\" alt=\"x\"></p>\n",
+        ),
+        (
+            r#"It's "quoted" text.{style="color:red; margin:0"}"#,
+            "<p style=\"color:red; margin:0\">It’s “quoted” text.</p>\n",
+        ),
+        (
+            r#"Text...{title="a -- b..."}"#,
+            "<p title=\"a -- b...\">Text…</p>\n",
+        ),
+        (
+            r#"Text :abbr[HTML] more {title="a:b"}"#,
+            "<p title=\"a:b\">Text  more</p>\n",
+        ),
+    ] {
+        assert_eq!(parse_to_html_ext(input, opts), expected, "{input:?}");
+    }
+}
+
+#[test]
 fn ordered_list_after_indented_code_block_preserves_start_number() {
     let input = "    x\n\n2. a\n";
     let expected = "<pre><code>x\n</code></pre>\n<ol start=\"2\">\n<li>a</li>\n</ol>\n";
