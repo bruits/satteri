@@ -366,6 +366,21 @@ describe("Directive MDAST conformance", () => {
       assertExtMdastConformance("a :b{c=d\n}", DIR);
     });
 
+    test("a text directive may follow an escaped colon", () => {
+      assertExtMdastConformance("a \\::b c \\\\::d \\::e[f]{g}", DIR);
+    });
+
+    test("a leaf directive spans the whitespace after it", () => {
+      assertExtMdastConformance("::a \n\n::b[c]{d} \t\nx", DIR);
+      assertExtMdastConformance("> ::a \n", DIR);
+    });
+
+    test("an unclosed container runs to the end of the input outside a quote", () => {
+      assertExtMdastConformance(":::a\nb\n\n\n", DIR);
+      assertExtMdastConformance("- :::a\n  b\n", DIR);
+      assertExtMdastConformance("> :::a\n> b\n", DIR);
+    });
+
     test("a label ends at its 33rd open bracket", () => {
       for (const depth of [32, 33]) {
         assertExtMdastConformance(`a :b[${"[".repeat(depth)}${"]".repeat(depth)}]`, DIR);

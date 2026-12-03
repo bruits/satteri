@@ -17,7 +17,13 @@ impl Inlines {
         definitions: &Definitions,
     ) -> Option<usize> {
         let bytes = text.as_bytes();
-        if pos > 0 && bytes[pos - 1] == b':' {
+        // An escaped colon is text, so a directive may start right after it.
+        let escapes = bytes[..pos.saturating_sub(1)]
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'\\')
+            .count();
+        if pos > 0 && bytes[pos - 1] == b':' && escapes % 2 == 0 {
             return None;
         }
         let parts = parse_remembering(bytes, pos + 1, Some(&mut self.attribute_failures))?;

@@ -79,7 +79,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             self.ensure_can_contain(depth, Kind::LeafDirective);
             let mut b = Block::new(Kind::LeafDirective, s);
             b.flags = KEEP_FIRST_INDENT;
-            b.end = parts.end as u32;
+            b.end = self.line_end as u32;
             b.aux = aux;
             b.first_line = self.out.lines.len() as u32;
             if let Some((a, e)) = label {
@@ -195,6 +195,10 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
 
     /// A directive left open owns every line up to the one that closes it, except trailing empty ones.
     pub(super) fn unclosed_directive_end(&self) -> u32 {
+        // At the end of the input only a quote, which needs its marker on every line, stops before the last line ending.
+        if self.at_eof && !self.open.iter().any(|c| c.kind == Kind::Blockquote) {
+            return self.src.len() as u32;
+        }
         let mut end = if self.at_eof {
             self.src.len()
         } else {
