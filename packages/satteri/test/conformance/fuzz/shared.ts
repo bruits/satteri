@@ -1203,8 +1203,53 @@ function compareSingle(input: string, level: FuzzLevel, source: FuzzSource): Fuz
     if (isAlignAttributeDivergence(input, level, actual, expected)) {
       return null;
     }
+    if (isListAfterIndentedCodeDivergence(input, level)) {
+      return null;
+    }
     return { input, level, source, kind: classifyKind(level, actual, expected), expected, actual };
   }
+}
+
+interface TreeNode {
+  type: string;
+  children?: TreeNode[];
+  position?: { start: { offset: number } };
+}
+
+// Sätteri reads a list after indented code where remark keeps a paragraph, as docs/divergences.md describes.
+function isListAfterIndentedCodeDivergence(input: string, level: FuzzLevel): boolean {
+  const prefix = level.includes("-") ? level.slice(0, level.indexOf("-") + 1) : "";
+  const { parse, ref } = LEVEL_FUNS[`${prefix}mdast` as FuzzLevel];
+  try {
+    return firstDifferenceIsListAfterCode(input, parse(input) as TreeNode, ref(input) as TreeNode);
+  } catch {
+    return false;
+  }
+}
+
+function firstDifferenceIsListAfterCode(
+  input: string,
+  actual: TreeNode,
+  expected: TreeNode,
+): boolean {
+  const a = actual.children ?? [];
+  const e = expected.children ?? [];
+  const same = (x: TreeNode, y: TreeNode | undefined) =>
+    JSON.stringify(stripPositions(x)) === JSON.stringify(stripPositions(y));
+  const i = a.findIndex((child, j) => !same(child, e[j]));
+  const actualChild = a[i];
+  const expectedChild = e[i];
+  if (!actualChild) return false;
+  if (expectedChild && actualChild.type === expectedChild.type) {
+    return firstDifferenceIsListAfterCode(input, actualChild, expectedChild);
+  }
+  const code = e[i - 1];
+  return (
+    actualChild.type === "list" &&
+    expectedChild?.type === "paragraph" &&
+    code?.type === "code" &&
+    !/^[ \t]*(```|~~~)/.test(input.slice(code.position?.start.offset ?? 0))
+  );
 }
 
 function isFrontmatterReferenceBug(
