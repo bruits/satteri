@@ -261,6 +261,10 @@ pub(crate) struct Inlines {
     math_failed: u64,
     /// A `(` title opening after this offset has no closing `)` either.
     paren_title_failed: u32,
+    /// The last atext run scanned for a following `@`, as (first offset scanned from, end).
+    atext_run: (u32, u32),
+    /// An `@` no address could end at, which every `_` before it in its run would retry.
+    email_failed_at: u32,
     floor: u32,
     first_marker: u32,
     first_marker_wrapped: bool,
@@ -399,6 +403,8 @@ impl Inlines {
         self.code_failed = 0;
         self.math_failed = 0;
         self.paren_title_failed = u32::MAX;
+        self.atext_run = (0, 0);
+        self.email_failed_at = u32::MAX;
         self.floor = 0;
         self.first_marker = NONE;
         self.first_marker_wrapped = false;
@@ -607,10 +613,7 @@ impl Inlines {
                 }),
                 b'_' if gfm => match self.email_through(bytes, pos, options) {
                     Some(end) => end,
-                    None => {
-                        self.fnr |= email_follows(bytes, pos);
-                        self.delimiter_run(text, pos, b'_', strikethrough)
-                    }
+                    None => self.delimiter_run(text, pos, b'_', strikethrough),
                 },
                 b'*' | b'_' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
                 b'~' if options & ENABLE_SUBSCRIPT != 0 => {
@@ -733,16 +736,33 @@ impl Inlines {
         self.literal(s, end, LITERAL_EMAIL)
     }
 
+    /// Every `_` in one atext run shares its end and the `@` after it, so each is scanned once.
     #[inline(never)]
     fn email_through(&mut self, bytes: &[u8], from: usize, options: u32) -> Option<usize> {
-        let mut at = from;
-        while at < bytes.len() && autolink::is_atext(bytes[at]) {
-            at += 1;
-        }
+        let (run_from, run_end) = self.atext_run;
+        let at = if (run_from..run_end).contains(&(from as u32)) {
+            run_end as usize
+        } else {
+            let mut at = from;
+            while at < bytes.len() && autolink::is_atext(bytes[at]) {
+                at += 1;
+            }
+            self.atext_run = (from as u32, at as u32);
+            at
+        };
         if bytes.get(at) != Some(&b'@') {
             return None;
         }
-        self.email(bytes, at, from, options)
+        let end = if self.email_failed_at == at as u32 {
+            None
+        } else {
+            self.email(bytes, at, from, options)
+        };
+        if end.is_none() {
+            self.email_failed_at = at as u32;
+            self.fnr = true;
+        }
+        end
     }
 
     fn code_span(&mut self, bytes: &[u8], pos: usize) -> usize {
@@ -2365,13 +2385,6 @@ fn dedent_html(html: &str) -> Option<String> {
         i = line_end;
     }
     (out != html).then_some(out)
-}
-
-fn email_follows(bytes: &[u8], from: usize) -> bool {
-    bytes[from..]
-        .iter()
-        .find(|&&b| !autolink::is_atext(b))
-        .is_some_and(|&b| b == b'@')
 }
 
 fn skip_indent(bytes: &[u8], mut i: usize) -> usize {

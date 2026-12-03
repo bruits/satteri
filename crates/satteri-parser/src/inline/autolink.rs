@@ -71,11 +71,32 @@ pub(crate) fn previous_email(prev: Option<char>) -> bool {
     }
 }
 
-fn is_trail(bytes: &[u8], mut i: usize) -> bool {
+/// Remembers where the last trail check failed, so a run of trail characters is scanned once.
+#[derive(Default)]
+struct TrailCheck {
+    fails_before: usize,
+}
+
+impl TrailCheck {
+    /// Every check starting before a failure point reads the same characters up to it, so it fails too.
+    fn is_trail(&mut self, bytes: &[u8], i: usize) -> bool {
+        if i < self.fails_before {
+            return false;
+        }
+        match trail_failure(bytes, i) {
+            Some(at) => {
+                self.fails_before = at;
+                false
+            }
+            None => true,
+        }
+    }
+}
+
+/// Where the characters from `i` stop being a trail, or `None` when they all are.
+fn trail_failure(bytes: &[u8], mut i: usize) -> Option<usize> {
     loop {
-        let Some(&b) = bytes.get(i) else {
-            return true;
-        };
+        let &b = bytes.get(i)?;
         match b {
             b'!' | b'"' | b'\'' | b')' | b'*' | b',' | b'.' | b':' | b';' | b'?' | b'_' | b'~' => {
                 i += 1;
@@ -83,40 +104,43 @@ fn is_trail(bytes: &[u8], mut i: usize) -> bool {
             b'&' => {
                 i += 1;
                 if !bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
-                    return false;
+                    return Some(i);
                 }
                 while bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
                     i += 1;
                 }
                 if bytes.get(i) != Some(&b';') {
-                    return false;
+                    return Some(i);
                 }
                 i += 1;
             }
             b']' => {
                 i += 1;
                 match bytes.get(i) {
-                    None | Some(b'(' | b'[') => return true,
-                    Some(&n) if is_line_ending_or_space(n) => return true,
-                    Some(_) if char_at(bytes, i).is_some_and(is_js_whitespace) => return true,
+                    None | Some(b'(' | b'[') => return None,
+                    Some(&n) if is_line_ending_or_space(n) => return None,
+                    Some(_) if char_at(bytes, i).is_some_and(is_js_whitespace) => return None,
                     _ => {}
                 }
             }
-            b'<' => return true,
-            _ if is_line_ending_or_space(b) => return true,
-            _ if b >= 0x80 => return char_at(bytes, i).is_some_and(is_js_whitespace),
-            _ => return false,
+            b'<' => return None,
+            _ if is_line_ending_or_space(b) => return None,
+            _ if b >= 0x80 => {
+                return (!char_at(bytes, i).is_some_and(is_js_whitespace)).then_some(i);
+            }
+            _ => return Some(i),
         }
     }
 }
 
 fn domain(bytes: &[u8], mut i: usize) -> Option<usize> {
+    let mut trail = TrailCheck::default();
     let mut underscore_last = false;
     let mut underscore_last_last = false;
     let mut seen = false;
     while let Some(&b) = bytes.get(i) {
         if b == b'.' || b == b'_' {
-            if is_trail(bytes, i) {
+            if trail.is_trail(bytes, i) {
                 break;
             }
             if b == b'_' {
@@ -147,6 +171,7 @@ fn domain(bytes: &[u8], mut i: usize) -> Option<usize> {
 }
 
 fn path(bytes: &[u8], mut i: usize) -> usize {
+    let mut trail = TrailCheck::default();
     let mut open = 0usize;
     let mut close = 0usize;
     while let Some(&b) = bytes.get(i) {
@@ -161,7 +186,7 @@ fn path(bytes: &[u8], mut i: usize) -> usize {
             }
             b'!' | b'"' | b'&' | b'\'' | b')' | b'*' | b',' | b'.' | b':' | b';' | b'<' | b'?'
             | b']' | b'_' | b'~' => {
-                if is_trail(bytes, i) {
+                if trail.is_trail(bytes, i) {
                     return i;
                 }
                 if b == b')' {
