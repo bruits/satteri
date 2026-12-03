@@ -684,7 +684,8 @@ const fn ascii_sides(strikethrough: bool) -> [Side; 128] {
         let c = b as u8;
         table[b] = if matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
             Side::Space
-        } else if c == b'*' || c == b'_' || (c == b'~' && strikethrough) {
+        } else if c == b'~' && strikethrough {
+            // Only a marker another construct registers loosens a `*` run; `*` and `_` are punctuation.
             Side::Marker
         } else if c.is_ascii_punctuation() {
             Side::Punct
