@@ -1,5 +1,5 @@
 import { describe, test } from "vitest";
-import { assertFootnoteHastConformance } from "./helpers.js";
+import { assertFootnoteHastConformance, assertMdastConformance } from "./helpers.js";
 
 const SINGLE = "Text with footnote[^1].\n\n[^1]: First footnote.\n";
 const MULTI = "See[^a] and[^a] again.\n\n[^a]: Shared note.\n";
@@ -216,6 +216,12 @@ describe("GFM footnote semantics conformance (vs remark-rehype)", () => {
     assertFootnoteHastConformance(
       "x![^1] ![^1][nope] ![^1][ref] ![^1](/u)\n\n[ref]: /r\n[^1]: a\n",
     );
+  });
+
+  test("a label may hold escaped brackets and character references", () => {
+    assertFootnoteHastConformance("[^a\\[b]: x\n\ny[^a\\[b]\n");
+    assertFootnoteHastConformance("[^a\\]b]: x\n\ny[^a\\]b]\n");
+    assertMdastConformance("[^a\\[b]: x\n\ny[^a\\[b] z[^a&amp;b]\n\n[^a&amp;b]: w\n");
   });
 
   test("a label holding a space is a link label", () => {

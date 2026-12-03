@@ -2064,6 +2064,10 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         }
         let mut i = s + 2;
         while i < self.line_end && self.src[i] != b']' {
+            if self.src[i] == b'\\' && matches!(self.src.get(i + 1), Some(b'[' | b'\\' | b']')) {
+                i += 2;
+                continue;
+            }
             if self.src[i] == b'[' || self.src[i].is_ascii_whitespace() {
                 return None;
             }

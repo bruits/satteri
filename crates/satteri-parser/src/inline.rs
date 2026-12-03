@@ -900,6 +900,10 @@ impl Inlines {
         };
         let identifier = normalize_identifier(&label).into_owned();
         let identifier = self.synth_val(&identifier);
+        let label = match label {
+            Cow::Borrowed(raw) => unescape(raw),
+            Cow::Owned(raw) => Cow::Owned(unescape(&raw).into_owned()),
+        };
         let label = self.val(text, label);
         let ix = self.links.len() as u32;
         self.links.push(LinkInfo {
