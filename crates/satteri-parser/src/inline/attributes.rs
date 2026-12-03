@@ -10,9 +10,9 @@ impl Inlines {
         self.inline_attributes =
             options & (ENABLE_ATTRIBUTES | crate::ENABLE_MDX) == ENABLE_ATTRIBUTES;
         self.simd_min = if options & crate::ENABLE_MDX != 0 {
-            usize::MAX
+            super::MDX_SIMD_MIN
         } else {
-            16
+            super::SIMD_MIN
         };
         self.keep_final_break = false;
         self.kept.clear();

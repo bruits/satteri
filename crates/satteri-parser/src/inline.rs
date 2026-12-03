@@ -2341,6 +2341,8 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
 }
 
 const SIMD_MIN: usize = 16;
+/// One past [`SIMD_MIN`], which marks MDX text so it scans for `{` too.
+const MDX_SIMD_MIN: usize = SIMD_MIN + 1;
 static CANDIDATES: [bool; 256] = candidate_table(false);
 static MDX_CANDIDATES: [bool; 256] = candidate_table(true);
 
@@ -2356,11 +2358,14 @@ const fn candidate_table(mdx: bool) -> [bool; 256] {
     table
 }
 
-/// MDX text takes the scalar path, whose table adds `{`, so plain Markdown keeps the vector set as is.
 #[inline(always)]
 fn candidates64(bytes: &[u8], start: usize, simd_min: usize) -> u64 {
     if bytes.len() >= simd_min && crate::simd::enabled() {
-        return crate::simd::candidates64(bytes, start);
+        return if simd_min == SIMD_MIN {
+            crate::simd::candidates64::<false>(bytes, start)
+        } else {
+            crate::simd::candidates64::<true>(bytes, start)
+        };
     }
     let table = if simd_min == SIMD_MIN {
         &CANDIDATES
