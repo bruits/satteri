@@ -299,6 +299,16 @@ describe("Directive MDAST conformance", () => {
     test("`> :::` inside blockquote does not close outer directive", () => {
       assertExtMdastConformance(":::container\n> text\n> :::\n> x\n:::\n", DIR);
     });
+
+    test("a fence with text after the colons stays content", () => {
+      assertExtMdastConformance(":::warning\nBefore\n\n::: card\nAfter\n:::\n", DIR);
+      assertExtMdastConformance(":::note\nLine one\n::: not a fence\nLine two\n:::\n", DIR);
+      assertExtMdastConformance("> :::warning\n> Before\n>\n> ::: card\n> After\n> :::\n", DIR);
+    });
+
+    test("spaces and tabs after the colons still close", () => {
+      assertExtMdastConformance(":::note\ntext\n::: \t\n\nafter\n", DIR);
+    });
   });
 
   describe("text directives: colon boundary in headings", () => {

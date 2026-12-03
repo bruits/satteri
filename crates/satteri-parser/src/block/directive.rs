@@ -18,8 +18,13 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         if self.peek(s) != b':' {
             return false;
         }
-        let run = colon_run(&self.src[..self.line_end], s) as u32;
+        let run = colon_run(&self.src[..self.line_end], s);
+        let fence_only = self.src[s + run..self.line_end]
+            .iter()
+            .all(|&c| is_space_or_tab(c));
+        let run = run as u32;
         let closes_from_lazy_line = paragraph
+            && fence_only
             && !all_matched
             && self
                 .open
@@ -31,6 +36,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             return true;
         }
         paragraph
+            && fence_only
             && self.indent < Self::INDENTED
             && self.fence_closes(self.open.len(), run).is_some()
     }
@@ -142,14 +148,9 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             return false;
         }
         let run = colon_run(&self.src[..self.line_end], at);
-        let pure = matches!(
-            self.leaf.map(|l| l.kind),
-            Some(LeafKind::Html(_) | LeafKind::Table)
-        );
-        if pure
-            && !self.src[at + run..self.line_end]
-                .iter()
-                .all(|&c| is_space_or_tab(c))
+        if !self.src[at + run..self.line_end]
+            .iter()
+            .all(|&c| is_space_or_tab(c))
         {
             return false;
         }
