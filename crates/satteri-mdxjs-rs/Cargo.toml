@@ -24,7 +24,7 @@ oxc_syntax = { workspace = true }
 rustc-hash = { workspace = true }
 satteri-arena = { workspace = true }
 satteri-ast = { workspace = true, features = ["mdx"] }
-satteri-pulldown-cmark = { workspace = true, features = ["std", "mdx"] }
+satteri-parser = { workspace = true, features = ["mdx"] }
 serde = { workspace = true }
 unicode-id-start = { workspace = true }
 

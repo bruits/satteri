@@ -766,7 +766,7 @@ fn transform_mdx_jsx_element<'a>(
                 let attr_name = context.view.get_str(attr_name_ref);
                 let raw_value = context.view.get_str(attr_value_ref);
                 // Drop phantom-space sentinels (U+F002, see
-                // `satteri-pulldown-cmark::mdx::PHANTOM_SPACE`) before parsing
+                // `satteri-parser`'s `PHANTOM_SPACE`) before parsing
                 // so they don't bleed into template-literal cooked values.
                 let owned_buf;
                 let expr_value: &str = if raw_value.contains('\u{F002}') {
@@ -853,7 +853,7 @@ fn transform_mdx_expression<'a>(
         ""
     };
     // Drop phantom-space sentinels (U+F002) before handing the expression
-    // body to oxc — see `satteri-pulldown-cmark::mdx::PHANTOM_SPACE`.
+    // body to oxc; see `satteri-parser`'s `PHANTOM_SPACE`.
     let owned_buf;
     let value: &str = if raw_value.contains('\u{F002}') {
         owned_buf = raw_value.replace('\u{F002}', "");

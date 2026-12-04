@@ -1,14 +1,16 @@
+use fearless_simd::{Level, Simd, dispatch, mask8x16, prelude::*, u8x16};
+
 /// Per-line UTF-16 offset and ASCII flag, folded into one record so a lookup
 /// reads both from a single cache line rather than two parallel arrays.
 #[derive(Clone, Copy)]
-struct LineMeta {
+pub(crate) struct LineMeta {
     /// UTF-16 code-unit offset where the line starts (the UTF-16 analogue of
     /// `line_offsets`). Equal to the byte offset until a multi-byte char
     /// appears earlier in the source.
     utf16_offset: u32,
     /// Whether the line is pure ASCII. Lets a lookup on the line skip the
     /// per-byte continuation scan and use byte arithmetic.
-    is_ascii: bool,
+    pub(crate) is_ascii: bool,
 }
 
 /// Maps byte offsets to 1-based (line, column) pairs and 0-based UTF-16
@@ -47,44 +49,12 @@ impl<'a> LineIndex<'a> {
 
     pub fn from_source(source: &'a str) -> Self {
         let bytes = source.as_bytes();
-        let all_ascii = bytes.is_ascii();
-        // Real markdown averages ~21-27 bytes per line.
-        let line_count_estimate = bytes.len() / 24 + 1;
-        let mut offsets = Vec::with_capacity(line_count_estimate);
-        offsets.push(0u32);
-        if all_ascii {
-            push_line_starts(bytes, &mut offsets);
-            return LineIndex {
-                source: bytes,
-                line_offsets: offsets,
-                line_meta: Vec::new(),
-                all_ascii: true,
-                disabled: false,
-            };
-        }
-        push_line_starts(bytes, &mut offsets);
-        let mut line_meta = Vec::with_capacity(offsets.len());
-        let mut utf16_count = 0u32;
-        for i in 0..offsets.len() {
-            let start = offsets[i] as usize;
-            let end = offsets.get(i + 1).map_or(bytes.len(), |&e| e as usize);
-            let line = &bytes[start..end];
-            let is_ascii = line.is_ascii();
-            line_meta.push(LineMeta {
-                utf16_offset: utf16_count,
-                is_ascii,
-            });
-            utf16_count += if is_ascii {
-                line.len() as u32
-            } else {
-                utf16_len_bytes(line)
-            };
-        }
+        let (line_offsets, line_meta) = scan_lines(bytes);
         LineIndex {
             source: bytes,
-            line_offsets: offsets,
+            line_offsets,
+            all_ascii: line_meta.is_empty(),
             line_meta,
-            all_ascii: false,
             disabled: false,
         }
     }
@@ -247,72 +217,229 @@ pub fn line_ending_iter(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
 }
 
 const SWAR_LO: u64 = 0x0101_0101_0101_0101;
+const SWAR_LOW7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
 const SWAR_HI: u64 = 0x8080_8080_8080_8080;
 
-/// High bit set on every byte equal to `b` (exact, no false positives).
-#[inline]
+/// High bit set on every byte equal to `b`; the carry-free form, so a match never flags the byte above it.
+#[inline(always)]
 fn eq_mask(w: u64, b: u8) -> u64 {
     let x = w ^ (SWAR_LO * b as u64);
-    x.wrapping_sub(SWAR_LO) & !x & SWAR_HI
+    !(((x & SWAR_LOW7) + SWAR_LOW7) | x) & SWAR_HI
 }
 
-/// Must agree with `line_ending_iter` on which bytes end a line (CRLF counts once).
-pub(crate) fn push_line_starts(bytes: &[u8], offsets: &mut Vec<u32>) {
-    // Word-at-a-time beats memchr2 here: markdown's line density makes memchr re-pay its SIMD setup per line.
+/// One bit per byte from the per-byte high bits of `w`.
+#[inline(always)]
+fn byte_bits(w: u64) -> u64 {
+    (w >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56
+}
+
+/// The fallback for targets without a vector unit.
+#[inline(always)]
+fn swar_masks(block: &[u8; 64], word: impl Fn(u64) -> (u64, u64)) -> (u64, u64) {
+    let mut masks = (0, 0);
+    for (k, chunk) in block.chunks_exact(8).enumerate() {
+        let (a, b) = word(u64::from_le_bytes(chunk.try_into().unwrap()));
+        masks.0 |= byte_bits(a) << (k * 8);
+        masks.1 |= byte_bits(b) << (k * 8);
+    }
+    masks
+}
+
+#[inline(always)]
+fn simd_masks<S: Simd>(
+    simd: S,
+    block: &[u8; 64],
+    vector: impl Fn(u8x16<S>) -> (mask8x16<S>, mask8x16<S>),
+) -> (u64, u64) {
+    let mut masks = (0, 0);
+    for (k, chunk) in block.chunks_exact(16).enumerate() {
+        let (a, b) = vector(u8x16::from_slice(simd, chunk));
+        masks.0 |= a.to_bitmask() << (k * 16);
+        masks.1 |= b.to_bitmask() << (k * 16);
+    }
+    masks
+}
+
+#[inline(always)]
+fn swar_line_word<const CR: bool>(w: u64) -> (u64, u64) {
+    let nl = eq_mask(w, b'\n');
+    let ends = if CR { nl | eq_mask(w, b'\r') } else { nl };
+    (ends, w & SWAR_HI)
+}
+
+#[inline(always)]
+fn swar_utf16_word(w: u64) -> (u64, u64) {
+    let continuation = w & !(w << 1) & SWAR_HI;
+    let astral_lead = w & (w << 1) & (w << 2) & (w << 3) & SWAR_HI;
+    (continuation, astral_lead)
+}
+
+/// Line endings and non-ASCII bytes of a block, one bit per byte.
+#[inline(always)]
+fn line_masks<const CR: bool>(block: &[u8; 64]) -> (u64, u64) {
+    if Level::baseline().is_fallback() {
+        return swar_masks(block, swar_line_word::<CR>);
+    }
+    dispatch!(Level::baseline(), simd => simd_masks(simd, block, |v| {
+        let nl = v.simd_eq(u8x16::splat(simd, b'\n'));
+        let ends = if CR { nl | v.simd_eq(u8x16::splat(simd, b'\r')) } else { nl };
+        (ends, v.simd_ge(u8x16::splat(simd, 0x80)))
+    }))
+}
+
+/// UTF-8 continuation bytes and 4-byte lead bytes (astral chars, two UTF-16 units) of a block.
+fn utf16_masks(block: &[u8; 64]) -> (u64, u64) {
+    if Level::baseline().is_fallback() {
+        return swar_masks(block, swar_utf16_word);
+    }
+    dispatch!(Level::baseline(), simd => simd_masks(simd, block, |v| {
+        let continuation = (v & u8x16::splat(simd, 0xc0)).simd_eq(u8x16::splat(simd, 0x80));
+        (continuation, v.simd_ge(u8x16::splat(simd, 0xf0)))
+    }))
+}
+
+/// Line starts (beginning with 0) and per-line metadata (empty for ASCII); agrees with `line_ending_iter` on line endings.
+pub(crate) fn scan_lines(bytes: &[u8]) -> (Vec<u32>, Vec<LineMeta>) {
+    // Real markdown averages ~21-27 bytes per line.
+    let mut scan = LineScan {
+        offsets: Vec::with_capacity(bytes.len() / 24 + 1),
+        meta: Vec::new(),
+        shrink: 0,
+        line_utf16: 0,
+        line_ascii: true,
+        ascii: true,
+    };
+    scan.offsets.push(0);
     if memchr::memchr(b'\r', bytes).is_none() {
-        push_newline_starts(bytes, offsets);
+        scan.run::<false>(bytes);
     } else {
-        push_line_starts_cr(bytes, offsets);
+        scan.run::<true>(bytes);
     }
+    if !scan.ascii {
+        scan.meta.push(LineMeta {
+            utf16_offset: scan.line_utf16,
+            is_ascii: scan.line_ascii,
+        });
+    }
+    (scan.offsets, scan.meta)
 }
 
-/// `\r`-free fast path: every `\n` ends a line, no CRLF pairing to check.
-fn push_newline_starts(bytes: &[u8], offsets: &mut Vec<u32>) {
-    let mut base = 0usize;
-    for block in bytes.chunks_exact(32) {
-        let m0 = eq_mask(u64::from_le_bytes(block[0..8].try_into().unwrap()), b'\n');
-        let m1 = eq_mask(u64::from_le_bytes(block[8..16].try_into().unwrap()), b'\n');
-        let m2 = eq_mask(u64::from_le_bytes(block[16..24].try_into().unwrap()), b'\n');
-        let m3 = eq_mask(u64::from_le_bytes(block[24..32].try_into().unwrap()), b'\n');
-        if m0 | m1 | m2 | m3 != 0 {
-            for (k, m) in [m0, m1, m2, m3].into_iter().enumerate() {
-                let mut hits = m;
-                while hits != 0 {
-                    let j = base + k * 8 + (hits.trailing_zeros() as usize >> 3);
-                    hits &= hits - 1;
-                    offsets.push(j as u32 + 1);
-                }
-            }
-        }
-        base += 32;
-    }
-    for (j, &b) in bytes.iter().enumerate().skip(base) {
-        if b == b'\n' {
-            offsets.push(j as u32 + 1);
-        }
-    }
+struct LineScan {
+    offsets: Vec<u32>,
+    meta: Vec<LineMeta>,
+    /// Continuation bytes minus 4-byte leads so far, wrapping: a char boundary's UTF-16 offset is its byte offset minus this.
+    shrink: u32,
+    line_utf16: u32,
+    line_ascii: bool,
+    /// No non-ASCII byte seen yet, so `meta` is still empty.
+    ascii: bool,
 }
 
-fn push_line_starts_cr(bytes: &[u8], offsets: &mut Vec<u32>) {
-    let mut base = 0usize;
-    for chunk in bytes.chunks_exact(8) {
-        let w = u64::from_le_bytes(chunk.try_into().unwrap());
-        let mut hits = eq_mask(w, b'\n') | eq_mask(w, b'\r');
+impl LineScan {
+    fn run<const CR: bool>(&mut self, bytes: &[u8]) {
+        let mut blocks = bytes.chunks_exact(64);
+        let mut base = 0usize;
+        for block in &mut blocks {
+            self.block::<CR>(bytes, base, block.try_into().unwrap());
+            base += 64;
+        }
+        let rest = blocks.remainder();
+        if !rest.is_empty() {
+            let mut padded = [0u8; 64];
+            padded[..rest.len()].copy_from_slice(rest);
+            self.block::<CR>(bytes, base, &padded);
+        }
+    }
+
+    #[inline(always)]
+    fn block<const CR: bool>(&mut self, bytes: &[u8], base: usize, block: &[u8; 64]) {
+        let (ends, high) = line_masks::<CR>(block);
+        if high != 0 {
+            self.non_ascii_block::<CR>(bytes, base, block, ends, high);
+            return;
+        }
+        let mut hits = ends;
         while hits != 0 {
-            let j = base + (hits.trailing_zeros() as usize >> 3);
+            let j = base + hits.trailing_zeros() as usize;
             hits &= hits - 1;
-            if bytes[j] == b'\n' || bytes.get(j + 1) != Some(&b'\n') {
-                offsets.push(j as u32 + 1);
+            if !CR || !is_crlf_cr(bytes, j) {
+                self.push_line(j as u32 + 1, self.shrink);
             }
         }
-        base += 8;
     }
-    for j in base..bytes.len() {
-        let b = bytes[j];
-        if b == b'\n' || (b == b'\r' && bytes.get(j + 1) != Some(&b'\n')) {
-            offsets.push(j as u32 + 1);
+
+    #[inline(never)]
+    fn non_ascii_block<const CR: bool>(
+        &mut self,
+        bytes: &[u8],
+        base: usize,
+        block: &[u8; 64],
+        ends: u64,
+        high: u64,
+    ) {
+        if self.ascii {
+            self.start_meta();
         }
+        let (continuation, astral_lead) = utf16_masks(block);
+        let mut line_high = high;
+        let mut hits = ends;
+        while hits != 0 {
+            let hit = hits & hits.wrapping_neg();
+            hits &= hits - 1;
+            let j = base + hit.trailing_zeros() as usize;
+            if CR && is_crlf_cr(bytes, j) {
+                continue;
+            }
+            let before = hit - 1;
+            if line_high & before != 0 {
+                self.line_ascii = false;
+            }
+            line_high &= !before;
+            let shrink = self
+                .shrink
+                .wrapping_add((continuation & before).count_ones())
+                .wrapping_sub((astral_lead & before).count_ones());
+            self.push_line(j as u32 + 1, shrink);
+        }
+        if line_high != 0 {
+            self.line_ascii = false;
+        }
+        self.shrink = self
+            .shrink
+            .wrapping_add(continuation.count_ones())
+            .wrapping_sub(astral_lead.count_ones());
     }
+
+    #[inline(always)]
+    fn push_line(&mut self, start: u32, shrink: u32) {
+        if !self.ascii {
+            self.meta.push(LineMeta {
+                utf16_offset: self.line_utf16,
+                is_ascii: self.line_ascii,
+            });
+            self.line_utf16 = start.wrapping_sub(shrink);
+            self.line_ascii = true;
+        }
+        self.offsets.push(start);
+    }
+
+    /// Every line so far is ASCII, so its UTF-16 offset is its byte offset.
+    #[cold]
+    fn start_meta(&mut self) {
+        self.ascii = false;
+        let (&current, finished) = self.offsets.split_last().unwrap();
+        self.meta.reserve(self.offsets.capacity());
+        self.meta.extend(finished.iter().map(|&start| LineMeta {
+            utf16_offset: start,
+            is_ascii: true,
+        }));
+        self.line_utf16 = current;
+    }
+}
+
+#[inline(always)]
+fn is_crlf_cr(bytes: &[u8], j: usize) -> bool {
+    bytes[j] == b'\r' && bytes.get(j + 1) == Some(&b'\n')
 }
 
 /// UTF-16 length of a UTF-8 byte slice. Continuation bytes (`0b10xxxxxx`)
@@ -523,6 +650,22 @@ mod tests {
     }
 
     #[test]
+    fn word_fallback_masks_match_vector_masks() {
+        let text = "ascii\n\u{b}x\r\ny\rð😀ὐé\u{7f}\u{80}\u{10ffff}\n tail";
+        let mut block = [0u8; 64];
+        block[..text.len()].copy_from_slice(text.as_bytes());
+        assert_eq!(
+            swar_masks(&block, swar_line_word::<false>),
+            line_masks::<false>(&block)
+        );
+        assert_eq!(
+            swar_masks(&block, swar_line_word::<true>),
+            line_masks::<true>(&block)
+        );
+        assert_eq!(swar_masks(&block, swar_utf16_word), utf16_masks(&block));
+    }
+
+    #[test]
     fn fused_scan_matches_line_ending_iter() {
         let cases = [
             "",
@@ -539,6 +682,10 @@ mod tests {
             "ascii tail line with the multibyte character é hiding near the end\n1234567",
             "a long pure ascii line that comfortably crosses one 32-byte block boundary\nsecond line with é multibyte content also crossing a block boundary here\nand a trailing ascii line long enough to cross yet another block boundary\n",
             "0123456789012345678901234567890\n0123456789012345678901234567890\nx😀\n0123456789012345678901234567890\ntail-é",
+            "abc\n\u{b}vertical tab right after a newline, inside one block\n\u{b}\u{b}",
+            "abcdefg😀\nastral char split across words\n0123456789012345678901234567890😀\nsplit across blocks",
+            "0123456789012345678901234567890\r\ncrlf split across blocks\r\n",
+            "line one\nline two\nline three is ascii too\nfour é\nfive\n",
         ];
         for src in cases {
             let idx = LineIndex::from_source(src);

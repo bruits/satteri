@@ -1,5 +1,4 @@
 ---
-cargo/satteri-pulldown-cmark: patch
 npm/satteri: patch
 ---
 
