@@ -2232,8 +2232,7 @@ impl Lcg {
 #[test]
 fn property_fuzz_in_place_apply() {
     let doc = "# Title\n\nSome *text* with [a link](https://x.y).\n\n- one\n- two\n- three\n\n> quoted\n\nAnother paragraph here.\n\n## Sub\n\nFinal words.";
-    let (parsed, _) =
-        satteri_pulldown_cmark::parse(doc, satteri_pulldown_cmark::Options::ENABLE_GFM);
+    let (parsed, _) = satteri_parser::parse(doc, satteri_parser::Options::ENABLE_GFM);
     let corpora = [build_hello_world(), parsed];
 
     let rounds: u64 = std::env::var("SATTERI_FUZZ_ROUNDS")
@@ -2473,7 +2472,7 @@ fn graft_tree_for_test(arena: &mut Arena<Mdast>, payload: &Arena<Mdast>) -> Vec<
 #[test]
 fn repro_dropped_divergence() {
     let doc = "# Title\n\nSome *text* with [a link](https://x.y).\n\n- one\n- two\n- three\n\n> quoted\n\nAnother paragraph here.\n\n## Sub\n\nFinal words.";
-    let (orig, _) = satteri_pulldown_cmark::parse(doc, satteri_pulldown_cmark::Options::ENABLE_GFM);
+    let (orig, _) = satteri_parser::parse(doc, satteri_parser::Options::ENABLE_GFM);
     let patches = vec![
         Patch::PrependChild {
             node_id: 22,

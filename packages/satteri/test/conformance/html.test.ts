@@ -23,3 +23,9 @@ describe("HTML conformance: leading BOM", () => {
     assertHtmlConformance("\u{feff}- one\n- two\n");
   });
 });
+
+describe("HTML conformance: U+0000", () => {
+  test("U+0000 renders as U+FFFD, links included", () => {
+    assertHtmlConformance("a\u{0}b [g\u{0}](h\u{0})\n\n```\nc\u{0}\n```\n");
+  });
+});

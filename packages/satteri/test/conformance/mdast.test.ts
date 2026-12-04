@@ -778,6 +778,24 @@ describe("MDAST conformance: parsing edge cases", () => {
   test("nested underscore emphasis around intraword", () => {
     assertMdastConformance("\\ `_@_b__=");
   });
+
+  test("indented code after content that closed an empty item stays one block", () => {
+    assertMdastConformance("-\na\n\n    b\n    c\n");
+    assertMdastConformance("-\n# h\n\n    a\n    b\n");
+    assertMdastConformance("> -\n> a\n\n    b\n    c\n");
+  });
+
+  test("indented code right after an empty item still splits", () => {
+    assertMdastConformance("-\n\n    a\n    b\n");
+    assertMdastConformance("> -\n    a\n    b\n    c\n");
+  });
+
+  test("a header row indented like code doesn't start a table", () => {
+    assertMdastConformance("a\n    b\n-:");
+    assertMdastConformance("a\n\tb|c\n-|-");
+    assertMdastConformance("> a\n>     b\n> -:");
+    assertMdastConformance("a\n   b\n-:");
+  });
 });
 
 describe("MDAST conformance: control and format characters at a text-node edge", () => {
@@ -839,6 +857,14 @@ describe("MDAST conformance: control and format characters at a text-node edge",
     assertMdastConformance("# \u{feff}h\n");
     assertMdastConformance("[a](b)\u{feff}y\n");
     assertMdastConformance("`\u{feff}x`\n");
+  });
+
+  test("U+0000 is read as U+FFFD", () => {
+    assertMdastConformance("a\u{0}b\n");
+    assertMdastConformance("[g\u{0}](h\u{0})\n");
+    assertMdastConformance("`c\u{0}d` and *e\u{0}*\n");
+    assertMdastConformance("```\nx\u{0}\n```\n");
+    assertMdastConformance("> \u{0}q 😀\u{0}\n\n- \u{0}\n");
   });
 
   test("a leading BOM is outside the position space", () => {
@@ -942,9 +968,16 @@ describe("MDAST conformance: `~` beside a `*` run without GFM", () => {
     assertCommonMarkMdastConformance("~~a*~~*");
   });
 
-  test("`*` and `_` keep forcing runs open and closed", () => {
+  test("`*` and `_` beside a `*` run follow the flanking rules", () => {
     assertCommonMarkMdastConformance("a*_x_*");
     assertCommonMarkMdastConformance("a*__x__*");
+  });
+
+  test("a `*` run between a `*` or `_` and a letter is not right-flanking", () => {
+    for (const md of ["*_*a", "**_**a", "*\\**3", "_**c*"]) {
+      assertCommonMarkMdastConformance(md);
+      assertMdastConformance(md);
+    }
   });
 
   test("with GFM the `~` still opens the run", () => {
