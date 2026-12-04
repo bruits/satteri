@@ -1,22 +1,21 @@
 use super::scan::{CLOSE, OPEN, Side, side_at, side_before};
 use super::wikilink::RAW;
 use super::{IMAGE, Inlines, K, Mark, NONE};
-use crate::{
-    ENABLE_SMART_DASHES, ENABLE_SMART_ELLIPSES, ENABLE_SMART_PUNCTUATION, ENABLE_SMART_QUOTES,
-};
+use crate::Options;
 
-pub(super) const QUOTES: u32 = ENABLE_SMART_PUNCTUATION | ENABLE_SMART_QUOTES;
-const DASHES: u32 = ENABLE_SMART_PUNCTUATION | ENABLE_SMART_DASHES;
-const ELLIPSES: u32 = ENABLE_SMART_PUNCTUATION | ENABLE_SMART_ELLIPSES;
-pub(super) const ANY: u32 = QUOTES | DASHES | ELLIPSES;
+pub(super) const QUOTES: Options =
+    Options::ENABLE_SMART_PUNCTUATION.union(Options::ENABLE_SMART_QUOTES);
+const DASHES: Options = Options::ENABLE_SMART_PUNCTUATION.union(Options::ENABLE_SMART_DASHES);
+const ELLIPSES: Options = Options::ENABLE_SMART_PUNCTUATION.union(Options::ENABLE_SMART_ELLIPSES);
+pub(super) const ANY: Options = QUOTES.union(DASHES).union(ELLIPSES);
 
 const EM_DASH: &str = "\u{2014}";
 const EN_DASH: &str = "\u{2013}";
 
 /// A dash or ellipsis is not atext, so an email cannot reach back across one.
-pub(super) fn splits_email(local: &[u8], options: u32) -> bool {
-    options & DASHES != 0 && local.windows(2).any(|w| w == b"--")
-        || options & ELLIPSES != 0 && local.windows(3).any(|w| w == b"...")
+pub(super) fn splits_email(local: &[u8], options: Options) -> bool {
+    options.intersects(DASHES) && local.windows(2).any(|w| w == b"--")
+        || options.intersects(ELLIPSES) && local.windows(3).any(|w| w == b"...")
 }
 
 /// Quotes wait for `resolve_quotes` as delimiters, which every scope runs before its emphasis.
@@ -27,13 +26,13 @@ pub(super) fn is_quote(c: u8) -> bool {
 /// The next quote or hyphen and the next full stop, each searched for again only once passed.
 struct Candidates<'t> {
     bytes: &'t [u8],
-    options: u32,
+    options: Options,
     quotes_dashes: usize,
     dots: usize,
 }
 
 impl<'t> Candidates<'t> {
-    fn new(bytes: &'t [u8], options: u32) -> Self {
+    fn new(bytes: &'t [u8], options: Options) -> Self {
         let mut next = Self {
             bytes,
             options,
@@ -47,7 +46,7 @@ impl<'t> Candidates<'t> {
 
     fn find_quotes_dashes(&self, from: usize) -> usize {
         let hay = &self.bytes[from..];
-        let found = match (self.options & QUOTES != 0, self.options & DASHES != 0) {
+        let found = match (self.options.intersects(QUOTES), self.options.intersects(DASHES)) {
             (true, true) => memchr::memchr3(b'-', b'"', b'\'', hay),
             (true, false) => memchr::memchr2(b'"', b'\'', hay),
             (false, true) => memchr::memchr(b'-', hay),
@@ -57,7 +56,7 @@ impl<'t> Candidates<'t> {
     }
 
     fn find_dots(&self, from: usize) -> usize {
-        if self.options & ELLIPSES == 0 {
+        if !self.options.intersects(ELLIPSES) {
             return self.bytes.len();
         }
         memchr::memchr(b'.', &self.bytes[from..]).map_or(self.bytes.len(), |p| from + p)
@@ -84,7 +83,7 @@ enum Slot {
 impl Inlines {
     /// Runs after the scan so the scan loop pays nothing for these bytes when the options are off.
     #[inline(never)]
-    pub(super) fn smart_marks(&mut self, text: &str, options: u32) {
+    pub(super) fn smart_marks(&mut self, text: &str, options: Options) {
         let mut frames = std::mem::take(&mut self.smart_frames);
         frames.clear();
         let mut cur = self.head;
@@ -177,17 +176,17 @@ impl Inlines {
         &mut self,
         text: &str,
         pos: usize,
-        options: u32,
+        options: Options,
         label: usize,
     ) -> Option<(Mark, usize)> {
         let bytes = text.as_bytes();
         match bytes[pos] {
-            b'.' if options & ELLIPSES != 0 && bytes.get(pos + 1..pos + 3) == Some(b"..") => {
+            b'.' if options.intersects(ELLIPSES) && bytes.get(pos + 1..pos + 3) == Some(b"..") => {
                 let off = self.synth.len();
                 self.synth.push('\u{2026}');
                 Some((self.replacement(pos, pos + 3, off), pos + 3))
             }
-            b'-' if options & DASHES != 0 => {
+            b'-' if options.intersects(DASHES) => {
                 let mut end = pos + 1;
                 while end < bytes.len() && bytes[end] == b'-' {
                     end += 1;
@@ -210,7 +209,7 @@ impl Inlines {
                 }
                 Some((self.replacement(pos, end, off), end))
             }
-            b'"' | b'\'' if options & QUOTES != 0 => {
+            b'"' | b'\'' if options.intersects(QUOTES) => {
                 self.delim_marks += 1;
                 Some((quote(text, pos, label), pos + 1))
             }
@@ -272,7 +271,7 @@ impl Inlines {
     }
 
     #[inline(never)]
-    pub(super) fn resolve_quoted(&mut self, text: &str, options: u32) {
+    pub(super) fn resolve_quoted(&mut self, text: &str, options: Options) {
         self.resolve_with::<true>(text, options);
     }
 }

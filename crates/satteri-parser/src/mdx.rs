@@ -11,7 +11,7 @@ use satteri_ast::mdast::{
     MDX_ATTR_SPREAD, MdastNodeType, encode_mdx_jsx_element_data,
 };
 
-use crate::ENABLE_BREAKS;
+use crate::Options;
 use crate::block::mdx::ESM;
 use crate::block::{Block, Blocks};
 
@@ -401,13 +401,13 @@ pub(crate) fn is_expression(body: &str) -> bool {
 #[inline(never)]
 pub(crate) fn finish_document(
     document: &mut Document<'_, Mdast>,
-    options: u32,
+    options: Options,
     mdx: &mut Mdx,
     block_errors: &[(usize, String)],
 ) -> Vec<(usize, String)> {
     document.mdx = true;
     if memchr::memchr2(b'<', b'{', document.source().as_bytes()).is_some() {
-        mark_and_unravel(document, options & ENABLE_BREAKS != 0);
+        mark_and_unravel(document, options.contains(Options::ENABLE_BREAKS));
     }
     mdx.take_errors(block_errors)
 }

@@ -63,11 +63,7 @@ use satteri_ast::mdast::{
 };
 
 use crate::defs::Definitions;
-use crate::{
-    ENABLE_BREAKS, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES, ENABLE_GFM, ENABLE_MATH_MULTI_DOLLAR,
-    ENABLE_MATH_SINGLE_DOLLAR, ENABLE_MDX, ENABLE_STRIKETHROUGH, ENABLE_SUBSCRIPT,
-    ENABLE_SUPERSCRIPT, ENABLE_WIKILINKS, Span,
-};
+use crate::{Options, Span};
 use scan::{
     CLOSE, HtmlGuard, LINK_MAX_NESTED_PARENS, OPEN, classify_delimiter_run, is_ascii_punctuation,
     is_space_or_tab, normalize_identifier, scan_autolink, scan_entity, scan_inline_html,
@@ -305,7 +301,7 @@ impl Inlines {
     pub(crate) fn parse<'a>(
         &mut self,
         source: &'a str,
-        options: u32,
+        options: Options,
         definitions: &Definitions,
         b: &mut DocumentBuilder<'a, Mdast>,
         lines: &[Span],
@@ -392,7 +388,7 @@ impl Inlines {
     fn run(
         &mut self,
         ctx: &Ctx<'_>,
-        options: u32,
+        options: Options,
         definitions: &Definitions,
         b: &mut DocumentBuilder<'_, Mdast>,
     ) {
@@ -420,8 +416,8 @@ impl Inlines {
             b.arena_ref().get_node(b.current_node_id()).node_type == MdastNodeType::TableCell as u8;
         self.segmented = ctx.segmented;
         self.scan(ctx.text, 0, options, definitions);
-        if options & (smart::ANY | ENABLE_MDX) != 0 {
-            if options & smart::ANY != 0 {
+        if options.intersects(smart::ANY | Options::ENABLE_MDX) {
+            if options.intersects(smart::ANY) {
                 self.smart_marks(ctx.text, options);
             }
             if !self.mdx_pending.is_empty() {
@@ -436,7 +432,7 @@ impl Inlines {
         if self.delim_marks > 0 {
             self.resolve(ctx.text, options);
         }
-        let fnr = self.fnr && options & ENABLE_GFM != 0;
+        let fnr = self.fnr && options.contains(Options::ENABLE_GFM);
         if self.head == NONE && !fnr && !ctx.segmented {
             let len = ctx.text.len() as u32;
             b.add_leaf_with_position(
@@ -470,16 +466,17 @@ impl Inlines {
         clippy::too_many_lines,
         reason = "the hot dispatch over candidate bytes"
     )]
-    fn scan(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
+    fn scan(&mut self, text: &str, start: usize, options: Options, definitions: &Definitions) {
         let bytes = text.as_bytes();
         let n = bytes.len();
-        let strikethrough = options & ENABLE_STRIKETHROUGH != 0;
-        let gfm = options & ENABLE_GFM != 0;
-        let directives = options & ENABLE_DIRECTIVE != 0;
-        let breaks = options & ENABLE_BREAKS != 0;
-        let wikilinks = options & ENABLE_WIKILINKS != 0;
+        let strikethrough = options.contains(Options::ENABLE_STRIKETHROUGH);
+        let gfm = options.contains(Options::ENABLE_GFM);
+        let directives = options.contains(Options::ENABLE_DIRECTIVE);
+        let breaks = options.contains(Options::ENABLE_BREAKS);
+        let wikilinks = options.contains(Options::ENABLE_WIKILINKS);
         let tildes = gfm || strikethrough;
-        let math = options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
+        let math = options
+            .intersects(Options::ENABLE_MATH_SINGLE_DOLLAR | Options::ENABLE_MATH_MULTI_DOLLAR);
         let mut base = start;
         let mut mask = candidates64(bytes, start, self.simd_min);
         let mut pos = start;
@@ -524,7 +521,7 @@ impl Inlines {
                 }
                 b'`' => self.code_span(bytes, pos),
                 b'$' if math => self.math_span(bytes, pos, options),
-                b'<' if options & ENABLE_MDX != 0 => self.mdx_tag(bytes, pos),
+                b'<' if options.contains(Options::ENABLE_MDX) => self.mdx_tag(bytes, pos),
                 b'{' => self.mdx_expression(bytes, pos),
                 b'<' => {
                     if let Some((close, email)) = scan_autolink(bytes, pos + 1) {
@@ -626,11 +623,11 @@ impl Inlines {
                     None => self.delimiter_run(text, pos, b'_', strikethrough),
                 },
                 b'*' | b'_' => self.delimiter_run(text, pos, bytes[pos], strikethrough),
-                b'~' if options & ENABLE_SUBSCRIPT != 0 => {
+                b'~' if options.contains(Options::ENABLE_SUBSCRIPT) => {
                     self.script_run(text, pos, b'~', strikethrough)
                 }
                 b'~' if tildes => self.delimiter_run(text, pos, b'~', strikethrough),
-                b'^' if options & ENABLE_SUPERSCRIPT != 0 => {
+                b'^' if options.contains(Options::ENABLE_SUPERSCRIPT) => {
                     self.script_run(text, pos, b'^', strikethrough)
                 }
                 _ => pos + 1,
@@ -729,14 +726,20 @@ impl Inlines {
 
     /// Only smart punctuation before `scanned`, which the scan has passed, splits the address.
     #[inline(never)]
-    fn email(&mut self, bytes: &[u8], at: usize, scanned: usize, options: u32) -> Option<usize> {
+    fn email(
+        &mut self,
+        bytes: &[u8],
+        at: usize,
+        scanned: usize,
+        options: Options,
+    ) -> Option<usize> {
         let mut s = at;
         while s > 0 && autolink::is_atext(bytes[s - 1]) {
             s -= 1;
         }
         if s == at
             || s < self.floor as usize
-            || options & smart::ANY != 0 && smart::splits_email(&bytes[s..scanned], options)
+            || options.intersects(smart::ANY) && smart::splits_email(&bytes[s..scanned], options)
             || !self.brackets.is_empty()
             || !autolink::previous_email(autolink::char_before(bytes, s))
         {
@@ -748,7 +751,7 @@ impl Inlines {
 
     /// Every `_` in one atext run shares its end and the `@` after it, so each is scanned once.
     #[inline(never)]
-    fn email_through(&mut self, bytes: &[u8], from: usize, options: u32) -> Option<usize> {
+    fn email_through(&mut self, bytes: &[u8], from: usize, options: Options) -> Option<usize> {
         let (run_from, run_end) = self.atext_run;
         let at = if (run_from..run_end).contains(&(from as u32)) {
             run_end as usize
@@ -968,7 +971,7 @@ impl Inlines {
         &mut self,
         text: &str,
         pos: usize,
-        options: u32,
+        options: Options,
         definitions: &Definitions,
     ) -> usize {
         if !self.wikis.is_empty()
@@ -984,7 +987,7 @@ impl Inlines {
             return pos + 1;
         }
         let bytes = text.as_bytes();
-        let footnotes = options & ENABLE_FOOTNOTES != 0;
+        let footnotes = options.contains(Options::ENABLE_FOOTNOTES);
         let label_open = bracket.pos as usize + usize::from(bracket.image);
         let footnote_call = footnotes && bytes.get(label_open + 1) == Some(&b'^');
         if footnote_call
@@ -1139,8 +1142,8 @@ impl Inlines {
         Some((ix + 1, url, title))
     }
 
-    fn resolve(&mut self, text: &str, options: u32) {
-        if options & smart::QUOTES != 0 {
+    fn resolve(&mut self, text: &str, options: Options) {
+        if options.intersects(smart::QUOTES) {
             self.resolve_quoted(text, options);
         } else {
             self.resolve_with::<false>(text, options);
@@ -1148,7 +1151,7 @@ impl Inlines {
     }
 
     /// Quotes pair within the scopes emphasis resolves, so they resolve just before it.
-    fn resolve_with<const QUOTES: bool>(&mut self, text: &str, options: u32) {
+    fn resolve_with<const QUOTES: bool>(&mut self, text: &str, options: Options) {
         let st_first = self.tilde_marks > 0
             && self.tilde_marks < self.delim_marks
             && matches!(self.first_marker_char(text, options), Some(b'~' | b'^'));
@@ -1215,16 +1218,17 @@ impl Inlines {
 
     // Each `resolve_with` copy is a caller; outlined, this costs the emphasis-heavy path.
     #[inline(always)]
-    fn first_marker_char(&self, text: &str, options: u32) -> Option<u8> {
+    fn first_marker_char(&self, text: &str, options: Options) -> Option<u8> {
         if self.first_marker_wrapped {
             return self.first_marker_slow(text, options);
         }
         text.as_bytes().get(self.first_marker as usize).copied()
     }
 
-    fn first_marker_slow(&self, text: &str, options: u32) -> Option<u8> {
-        if options & ENABLE_SUPERSCRIPT != 0 {
-            let tildes = options & (ENABLE_STRIKETHROUGH | ENABLE_SUBSCRIPT) != 0;
+    fn first_marker_slow(&self, text: &str, options: Options) -> Option<u8> {
+        if options.contains(Options::ENABLE_SUPERSCRIPT) {
+            let tildes =
+                options.intersects(Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SUBSCRIPT);
             return self.first_marker_by(text, |gap| {
                 gap.iter()
                     .position(|&b| matches!(b, b'*' | b'_' | b'^') || b == b'~' && tildes)
@@ -1389,15 +1393,15 @@ impl Inlines {
         self.delims.max_bound = 0;
     }
 
-    fn resolve_tildes(&mut self, start: u32, options: u32) {
-        if options & (ENABLE_SUBSCRIPT | ENABLE_SUPERSCRIPT) == 0 {
-            self.pair_tildes::<false>(start, false, true);
-        } else {
+    fn resolve_tildes(&mut self, start: u32, options: Options) {
+        if options.intersects(Options::ENABLE_SUBSCRIPT | Options::ENABLE_SUPERSCRIPT) {
             self.pair_tildes::<true>(
                 start,
-                options & ENABLE_SUBSCRIPT != 0,
-                options & ENABLE_STRIKETHROUGH != 0,
+                options.contains(Options::ENABLE_SUBSCRIPT),
+                options.contains(Options::ENABLE_STRIKETHROUGH),
             );
+        } else {
+            self.pair_tildes::<false>(start, false, true);
         }
     }
 

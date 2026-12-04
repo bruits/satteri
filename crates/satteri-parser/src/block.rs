@@ -30,11 +30,7 @@ pub(crate) mod mdx {
 
 use crate::attributes::DeferredBlock;
 use crate::defs::{Definition, Definitions, take_definitions};
-use crate::{
-    ENABLE_ATTRIBUTES, ENABLE_DEFINITION_LIST, ENABLE_DIRECTIVE, ENABLE_FOOTNOTES,
-    ENABLE_GITHUB_ALERTS, ENABLE_HEADING_ATTRIBUTES, ENABLE_MATH_MULTI_DOLLAR, ENABLE_MDX,
-    ENABLE_TABLES, ENABLE_TASKLISTS, ENABLE_TOML_FRONTMATTER, ENABLE_YAML_FRONTMATTER, Span,
-};
+use crate::{Options, Span};
 use alert::ALERT_BODY;
 
 const TAB_STOP: u32 = 4;
@@ -224,7 +220,7 @@ struct Leaf {
 struct Parser<'a, 'd, const MDX: bool> {
     text: &'a str,
     src: &'a [u8],
-    options: u32,
+    options: Options,
     defs: &'d mut Definitions,
     out: Blocks,
     line_start: usize,
@@ -280,11 +276,11 @@ impl Blocks {
 
 pub(crate) fn parse_blocks(
     source: &str,
-    options: u32,
+    options: Options,
     definitions: &mut Definitions,
     out: Blocks,
 ) -> Blocks {
-    if options & ENABLE_MDX != 0 {
+    if options.contains(Options::ENABLE_MDX) {
         parse_blocks_with::<true>(source, options, definitions, out)
     } else {
         parse_blocks_with::<false>(source, options, definitions, out)
@@ -298,7 +294,7 @@ pub(crate) fn parse_blocks(
 )]
 fn parse_blocks_with<const MDX: bool>(
     source: &str,
-    options: u32,
+    options: Options,
     definitions: &mut Definitions,
     mut out: Blocks,
 ) -> Blocks {
@@ -412,7 +408,7 @@ fn parse_blocks_with<const MDX: bool>(
         p.close_container();
     }
     extend_quoted_container_ends(bytes, &mut p.out.items);
-    if p.options & ENABLE_ATTRIBUTES != 0 {
+    if p.options.contains(Options::ENABLE_ATTRIBUTES) {
         p.place_block_attributes();
     }
     p.out
@@ -697,11 +693,11 @@ fn line_bounds(src: &[u8], start: usize) -> (usize, usize) {
 }
 
 /// Returns the block (value span in `first_line..aux`) and where parsing resumes.
-fn frontmatter(src: &[u8], options: u32) -> Option<(Block, usize)> {
+fn frontmatter(src: &[u8], options: Options) -> Option<(Block, usize)> {
     let fence = *src.first()?;
     let enabled = match fence {
-        b'-' => options & ENABLE_YAML_FRONTMATTER != 0,
-        b'+' => options & ENABLE_TOML_FRONTMATTER != 0,
+        b'-' => options.contains(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS),
+        b'+' => options.contains(Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS),
         _ => false,
     };
     if !enabled || src.get(..3)?.iter().any(|&b| b != fence) || src.get(3) == Some(&fence) {
@@ -1113,7 +1109,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 LeafKind::Html(t) => {
                     leaf_matched = !(self.blank && (t == 6 || t == 7));
                     if leaf_matched
-                        && self.options & ENABLE_DIRECTIVE != 0
+                        && self.options.contains(Options::ENABLE_DIRECTIVE)
                         && self.close_directive_fence(matched)
                     {
                         return None;
@@ -1146,7 +1142,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     ) -> Option<LineBlocks> {
         let mut depth = matched;
         let mut leaf_is_container = leaf_matched;
-        if self.options & ENABLE_DIRECTIVE != 0
+        if self.options.contains(Options::ENABLE_DIRECTIVE)
             && self.directive_ends_leaf(all_matched, leaf_matched)
         {
             self.close_leaf();
@@ -1200,7 +1196,9 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 let start = self.first_nonspace;
                 self.add_container(&mut depth, Kind::Blockquote, start);
                 self.open[depth - 1].marker_line_end = self.line_end as u32;
-                if self.options & ENABLE_GITHUB_ALERTS != 0 && self.open_alert(&mut depth) {
+                if self.options.contains(Options::ENABLE_GITHUB_ALERTS)
+                    && self.open_alert(&mut depth)
+                {
                     return None;
                 }
                 leaf_is_container = false;
@@ -1229,7 +1227,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             }
             if !indented
                 && c == b'$'
-                && self.options & ENABLE_MATH_MULTI_DOLLAR != 0
+                && self.options.contains(Options::ENABLE_MATH_MULTI_DOLLAR)
                 && self.open_math(&mut depth)
             {
                 self.set_blank_flags(depth, false);
@@ -1282,7 +1280,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             }
             if !indented
                 && (c == b':' || c == b'~')
-                && self.options & ENABLE_DEFINITION_LIST != 0
+                && self.options.contains(Options::ENABLE_DEFINITION_LIST)
                 && self.open_definition(&mut depth, in_paragraph)
             {
                 leaf_is_container = false;
@@ -1300,7 +1298,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 continue;
             }
             if (indented || c == b':')
-                && self.options & ENABLE_DIRECTIVE != 0
+                && self.options.contains(Options::ENABLE_DIRECTIVE)
                 && self.directive_line(&mut depth, indented, leaf_is_container)
             {
                 return None;
@@ -1328,7 +1326,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             }
             if !indented
                 && in_paragraph
-                && self.options & ENABLE_TABLES != 0
+                && self.options.contains(Options::ENABLE_TABLES)
                 && matches!(c, b'|' | b'-' | b':')
                 && self.try_table()
             {
@@ -1337,7 +1335,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             }
             if !indented
                 && c == b'['
-                && self.options & ENABLE_FOOTNOTES != 0
+                && self.options.contains(Options::ENABLE_FOOTNOTES)
                 && let Some(after) = self.footnote_definition_start()
             {
                 let start = self.first_nonspace;
@@ -1423,14 +1421,14 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         }
         self.set_blank_flags(depth, blank);
         if blank {
-            if self.options & ENABLE_DIRECTIVE != 0 {
+            if self.options.contains(Options::ENABLE_DIRECTIVE) {
                 self.directive_blank_line(depth);
             }
             return;
         }
         let start = self.first_nonspace;
         self.add_leaf(&mut depth, LeafKind::Paragraph, Kind::Paragraph, start);
-        if self.options & ENABLE_TASKLISTS != 0 {
+        if self.options.contains(Options::ENABLE_TASKLISTS) {
             self.task_marker(depth);
         }
         self.add_leaf_line(self.first_nonspace);
@@ -1815,7 +1813,10 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             i += 1;
         }
         let mut end = self.trimmed_line_end().max(i);
-        let block = if self.options & (ENABLE_HEADING_ATTRIBUTES | ENABLE_ATTRIBUTES) != 0 {
+        let block = if self
+            .options
+            .intersects(Options::ENABLE_HEADING_ATTRIBUTES | Options::ENABLE_ATTRIBUTES)
+        {
             self.heading_block(i, end)
         } else {
             None
@@ -1899,7 +1900,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             i
         };
         let mut info_end = self.line_end.max(info_start);
-        let attributes = if self.options & ENABLE_ATTRIBUTES != 0 {
+        let attributes = if self.options.contains(Options::ENABLE_ATTRIBUTES) {
             self.fence_attributes(info_start, info_end)
         } else {
             None
@@ -1965,7 +1966,10 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             return false;
         }
         let last = self.out.items.len() - 1;
-        if self.options & (ENABLE_HEADING_ATTRIBUTES | ENABLE_ATTRIBUTES) != 0 {
+        if self
+            .options
+            .intersects(Options::ENABLE_HEADING_ATTRIBUTES | Options::ENABLE_ATTRIBUTES)
+        {
             self.setext_attributes(last);
         }
         let end = self.line_end as u32;

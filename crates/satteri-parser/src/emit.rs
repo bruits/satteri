@@ -6,7 +6,6 @@ use satteri_ast::mdast::{
     MdastNodeType,
 };
 
-use crate::Span;
 use crate::attributes;
 use crate::block::{
     Block, Blocks, FENCED, HAS_ATTRIBUTES, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, ORDERED,
@@ -16,6 +15,7 @@ use crate::defs::{Definitions, emit_definition};
 use crate::directive;
 use crate::inline::Inlines;
 use crate::inline::scan::{normalize_identifier, unescape};
+use crate::{Options, Span};
 
 fn position(start: u32, end: u32) -> NodePosition {
     NodePosition {
@@ -31,7 +31,7 @@ fn position(start: u32, end: u32) -> NodePosition {
 )]
 pub(crate) fn emit<'a>(
     source: &'a str,
-    options: u32,
+    options: Options,
     blocks: &Blocks,
     definitions: &Definitions,
     inlines: &mut Inlines,

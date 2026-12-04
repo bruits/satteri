@@ -2,21 +2,21 @@ use satteri_arena::{DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{MathData, MdastNodeType};
 
 use super::{CODE_SYNTH, Ctx, Inlines, K, Mark, Val, scan};
-use crate::{ENABLE_MATH_MULTI_DOLLAR, ENABLE_MATH_SINGLE_DOLLAR};
+use crate::Options;
 
 impl Inlines {
     /// remark-math pairs a `$` run with the next run of the same length, with no flanking rule.
     #[inline(never)]
-    pub(super) fn math_span(&mut self, bytes: &[u8], pos: usize, options: u32) -> usize {
+    pub(super) fn math_span(&mut self, bytes: &[u8], pos: usize, options: Options) -> usize {
         let run = scan::scan_while(&bytes[pos..], |c| c == b'$');
         let enabled = options
             & if run == 1 {
-                ENABLE_MATH_SINGLE_DOLLAR
+                Options::ENABLE_MATH_SINGLE_DOLLAR
             } else {
-                ENABLE_MATH_MULTI_DOLLAR
+                Options::ENABLE_MATH_MULTI_DOLLAR
             };
         let bit = if run < 64 { 1u64 << run } else { 0 };
-        if enabled == 0 || self.math_failed & bit != 0 {
+        if enabled.is_empty() || self.math_failed & bit != 0 {
             return pos + run;
         }
         let mut i = pos + run;

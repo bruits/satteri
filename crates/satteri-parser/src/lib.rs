@@ -30,32 +30,6 @@ use satteri_arena::{Arena, Document, LineIndex, Mdast};
 pub use options::MDX_OPTIONS;
 pub use options::{DEFAULT_OPTIONS, Options};
 
-pub(crate) const ENABLE_TABLES: u32 = Options::ENABLE_TABLES.bits();
-pub(crate) const ENABLE_FOOTNOTES: u32 = Options::ENABLE_FOOTNOTES.bits();
-pub(crate) const ENABLE_STRIKETHROUGH: u32 = Options::ENABLE_STRIKETHROUGH.bits();
-pub(crate) const ENABLE_TASKLISTS: u32 = Options::ENABLE_TASKLISTS.bits();
-pub(crate) const ENABLE_SMART_PUNCTUATION: u32 = Options::ENABLE_SMART_PUNCTUATION.bits();
-pub(crate) const ENABLE_HEADING_ATTRIBUTES: u32 = Options::ENABLE_HEADING_ATTRIBUTES.bits();
-pub(crate) const ENABLE_YAML_FRONTMATTER: u32 = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS.bits();
-pub(crate) const ENABLE_TOML_FRONTMATTER: u32 =
-    Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS.bits();
-pub(crate) const ENABLE_MATH: u32 = Options::ENABLE_MATH.bits();
-pub(crate) const ENABLE_GFM: u32 = Options::ENABLE_GFM.bits();
-pub(crate) const ENABLE_DEFINITION_LIST: u32 = Options::ENABLE_DEFINITION_LIST.bits();
-pub(crate) const ENABLE_SUPERSCRIPT: u32 = Options::ENABLE_SUPERSCRIPT.bits();
-pub(crate) const ENABLE_SUBSCRIPT: u32 = Options::ENABLE_SUBSCRIPT.bits();
-pub(crate) const ENABLE_WIKILINKS: u32 = Options::ENABLE_WIKILINKS.bits();
-pub(crate) const ENABLE_DIRECTIVE: u32 = Options::ENABLE_DIRECTIVE.bits();
-pub(crate) const ENABLE_MDX: u32 = Options::ENABLE_MDX.bits();
-pub(crate) const ENABLE_SMART_QUOTES: u32 = Options::ENABLE_SMART_QUOTES.bits();
-pub(crate) const ENABLE_SMART_DASHES: u32 = Options::ENABLE_SMART_DASHES.bits();
-pub(crate) const ENABLE_SMART_ELLIPSES: u32 = Options::ENABLE_SMART_ELLIPSES.bits();
-pub(crate) const ENABLE_GITHUB_ALERTS: u32 = Options::ENABLE_GITHUB_ALERTS.bits();
-pub(crate) const ENABLE_MATH_SINGLE_DOLLAR: u32 = Options::ENABLE_MATH_SINGLE_DOLLAR.bits();
-pub(crate) const ENABLE_MATH_MULTI_DOLLAR: u32 = Options::ENABLE_MATH_MULTI_DOLLAR.bits();
-pub(crate) const ENABLE_ATTRIBUTES: u32 = Options::ENABLE_ATTRIBUTES.bits();
-pub(crate) const ENABLE_BREAKS: u32 = Options::ENABLE_BREAKS.bits();
-
 /// One line of leaf content in the source, without its line ending; the ending, if any, starts at `end`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Span {
@@ -152,19 +126,16 @@ fn parse_stripped(
     track_positions: bool,
     storage: Option<Arena<Mdast>>,
 ) -> (Document<'_, Mdast>, Vec<(usize, String)>) {
-    let options = options.bits();
+    let mut options = options;
     #[cfg(not(feature = "mdx"))]
-    let options = options & !ENABLE_MDX;
-    let options = if options & ENABLE_GFM != 0 {
-        options | ENABLE_TABLES | ENABLE_STRIKETHROUGH | ENABLE_TASKLISTS
-    } else {
-        options
-    };
-    let options = if options & ENABLE_MATH != 0 {
-        options | ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR
-    } else {
-        options
-    };
+    options.remove(Options::ENABLE_MDX);
+    if options.contains(Options::ENABLE_GFM) {
+        options |=
+            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    }
+    if options.contains(Options::ENABLE_MATH) {
+        options |= Options::ENABLE_MATH_SINGLE_DOLLAR | Options::ENABLE_MATH_MULTI_DOLLAR;
+    }
     let mut scratch = SCRATCH.with(|s| s.borrow_mut().take()).unwrap_or_default();
     scratch.definitions.clear(source.len());
     let blocks = block::parse_blocks(
@@ -182,7 +153,7 @@ fn parse_stripped(
         storage,
     );
     #[cfg(feature = "mdx")]
-    let errors = if options & ENABLE_MDX != 0 {
+    let errors = if options.contains(Options::ENABLE_MDX) {
         mdx::finish_document(
             &mut document,
             options,
@@ -196,7 +167,7 @@ fn parse_stripped(
     let errors = Vec::new();
     scratch.blocks = blocks;
     SCRATCH.with(|s| *s.borrow_mut() = Some(scratch));
-    document.parse_options = options;
+    document.parse_options = options.bits();
     if track_positions {
         fill_line_columns(source, &mut document);
     }

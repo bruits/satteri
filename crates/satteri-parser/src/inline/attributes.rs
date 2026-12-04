@@ -2,14 +2,14 @@ use satteri_arena::{DocumentBuilder, Mdast};
 use satteri_ast::mdast::MdastNodeType;
 
 use super::{Ctx, Inlines, K, Mark, NONE};
-use crate::ENABLE_ATTRIBUTES;
+use crate::Options;
 use crate::attributes::{Attributes, block_len};
 
 impl Inlines {
-    pub(crate) fn set_attributes(&mut self, options: u32) {
-        self.inline_attributes =
-            options & (ENABLE_ATTRIBUTES | crate::ENABLE_MDX) == ENABLE_ATTRIBUTES;
-        self.simd_min = if options & crate::ENABLE_MDX != 0 {
+    pub(crate) fn set_attributes(&mut self, options: Options) {
+        self.inline_attributes = options & (Options::ENABLE_ATTRIBUTES | Options::ENABLE_MDX)
+            == Options::ENABLE_ATTRIBUTES;
+        self.simd_min = if options.contains(Options::ENABLE_MDX) {
             super::MDX_SIMD_MIN
         } else {
             super::SIMD_MIN

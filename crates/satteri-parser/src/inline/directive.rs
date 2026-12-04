@@ -3,6 +3,7 @@ use satteri_ast::mdast::MdastNodeType;
 
 use super::scan::is_space_or_tab;
 use super::{Ctx, Inlines, K, Mark};
+use crate::Options;
 use crate::defs::Definitions;
 use crate::directive::{encode, parse, parse_remembering};
 
@@ -13,7 +14,7 @@ impl Inlines {
         &mut self,
         text: &str,
         pos: usize,
-        options: u32,
+        options: Options,
         definitions: &Definitions,
     ) -> Option<usize> {
         let bytes = text.as_bytes();

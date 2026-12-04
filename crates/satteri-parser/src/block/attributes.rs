@@ -8,9 +8,7 @@ use crate::attributes::{
 };
 use crate::directive::parse;
 use crate::inline::scan::unescape;
-use crate::{
-    ENABLE_ATTRIBUTES, ENABLE_DIRECTIVE, ENABLE_MATH_MULTI_DOLLAR, ENABLE_MATH_SINGLE_DOLLAR, Span,
-};
+use crate::{Options, Span};
 
 #[derive(Clone, Copy)]
 pub(super) struct HeadingBlock {
@@ -24,7 +22,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     #[cold]
     #[inline(never)]
     pub(super) fn heading_block(&self, start: usize, end: usize) -> Option<HeadingBlock> {
-        let search_end = if self.options & ENABLE_DIRECTIVE != 0 {
+        let search_end = if self.options.contains(Options::ENABLE_DIRECTIVE) {
             self.before_directive_run(start, end)
         } else {
             end
@@ -42,7 +40,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             .then_some(close + 1);
         // An inline element ending right before the block reads it first, so the block pass decides.
         if tail.is_none()
-            && self.options & ENABLE_ATTRIBUTES != 0
+            && self.options.contains(Options::ENABLE_ATTRIBUTES)
             && may_end_inline_element(self.src, chain_start(self.text, open))
         {
             return None;
@@ -293,8 +291,10 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
 
     /// A block can only be read from text the inline parser leaves as text, outside any directive.
     fn plain_text(&self, open: usize, end: usize) -> bool {
-        let math = self.options & (ENABLE_MATH_SINGLE_DOLLAR | ENABLE_MATH_MULTI_DOLLAR) != 0;
-        let directives = self.options & ENABLE_DIRECTIVE != 0;
+        let math = self
+            .options
+            .intersects(Options::ENABLE_MATH_SINGLE_DOLLAR | Options::ENABLE_MATH_MULTI_DOLLAR);
+        let directives = self.options.contains(Options::ENABLE_DIRECTIVE);
         let line_start = memchr::memrchr2(b'\n', b'\r', &self.src[..open]).map_or(0, |i| i + 1);
         let escaped = self.src[..open]
             .iter()
