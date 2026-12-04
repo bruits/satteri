@@ -19,8 +19,7 @@ impl Inlines {
         self.deferred = None;
     }
 
-    /// A `{...}` written right after an inline element goes on it, with any blocks that follow it directly.
-    /// Returns where the text resumes and the next mark to emit.
+    /// Puts the `{...}` blocks written right after an inline element on it; returns where the text resumes.
     #[cold]
     #[inline(never)]
     pub(super) fn read_attributes(

@@ -1216,7 +1216,7 @@ interface TreeNode {
   position?: { start: { offset: number } };
 }
 
-// Sätteri reads a list after indented code where remark keeps a paragraph, as docs/divergences.md describes.
+// Sätteri reads a list after indented code where remark keeps a paragraph, a documented divergence.
 function isListAfterIndentedCodeDivergence(input: string, level: FuzzLevel): boolean {
   const prefix = level.includes("-") ? level.slice(0, level.indexOf("-") + 1) : "";
   const { parse, ref } = LEVEL_FUNS[`${prefix}mdast` as FuzzLevel];

@@ -412,7 +412,6 @@ fn code_attributes(
         .set_node_data(node, Attributes { entries }.encode());
 }
 
-/// Sets the attributes once every node exists, and settles what only the finished tree shows.
 #[cold]
 #[inline(never)]
 pub(crate) fn finish(

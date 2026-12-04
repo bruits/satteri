@@ -1,6 +1,5 @@
 use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16};
 
-/// MDX adds `{`; plain Markdown keeps a set without it.
 #[inline(always)]
 fn candidate_bits<S: Simd, const MDX: bool>(simd: S, chunk: &[u8]) -> u64 {
     let v = u8x16::from_slice(simd, chunk);

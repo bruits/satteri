@@ -2,7 +2,6 @@ use super::{FENCED, Kind, LeafKind, Parser, is_space_or_tab, skip_spaces, starts
 use crate::Span;
 
 impl<const MDX: bool> Parser<'_, '_, MDX> {
-    /// A display math block is a fenced leaf whose fence character is `$`.
     pub(super) fn open_math(&mut self, depth: &mut usize) -> bool {
         let start = self.first_nonspace;
         let mut i = start;

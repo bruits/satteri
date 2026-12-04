@@ -233,7 +233,7 @@ fn byte_bits(w: u64) -> u64 {
     (w >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56
 }
 
-/// Two per-byte bitmasks of a 64-byte block, built from 8-byte words for targets without a vector unit.
+/// The fallback for targets without a vector unit.
 #[inline(always)]
 fn swar_masks(block: &[u8; 64], word: impl Fn(u64) -> (u64, u64)) -> (u64, u64) {
     let mut masks = (0, 0);
@@ -245,7 +245,6 @@ fn swar_masks(block: &[u8; 64], word: impl Fn(u64) -> (u64, u64)) -> (u64, u64) 
     masks
 }
 
-/// Two per-byte bitmasks of a 64-byte block, one 16-byte vector at a time.
 #[inline(always)]
 fn simd_masks<S: Simd>(
     simd: S,
@@ -325,7 +324,6 @@ pub(crate) fn scan_lines(bytes: &[u8]) -> (Vec<u32>, Vec<LineMeta>) {
     (scan.offsets, scan.meta)
 }
 
-/// Finds line endings and counts UTF-16 units in one pass over 64-byte blocks.
 struct LineScan {
     offsets: Vec<u32>,
     meta: Vec<LineMeta>,

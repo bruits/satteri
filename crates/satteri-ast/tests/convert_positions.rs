@@ -288,11 +288,6 @@ fn inline_math_position_preserved() {
     assert_position_matches(&hast, h_id, &mdast, m_id, "inline math");
 }
 
-// LinkReference / ImageReference: the parser resolves `[text][id]` into
-// inline Link/Image at parse time, so these MDAST node types never appear
-// in parser output — only when an mdast plugin constructs them. To test
-// the corresponding convert.rs arms we build a minimal arena by hand.
-
 /// Build a synthetic MDAST arena containing one paragraph with a single
 /// `LinkReference` or `ImageReference` child, plus a matching `Definition`
 /// sibling paragraph-level. Returns (arena, ref_node_id).

@@ -104,7 +104,6 @@ impl Inlines {
         );
     }
 
-    /// A closing tag with nothing open is dropped from the text around it, which stays one node.
     /// mdx-js counts an expression's value in an image's alt text.
     #[inline(never)]
     pub(super) fn mdx_alt_expression(&mut self, ctx: &Ctx<'_>, m: &Mark, alt: &mut String) {

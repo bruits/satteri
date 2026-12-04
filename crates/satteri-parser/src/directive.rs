@@ -107,8 +107,7 @@ fn name_end(bytes: &[u8], start: usize) -> Option<usize> {
     (!matches!(bytes[end - 1], b'-' | b'_')).then_some(end)
 }
 
-/// The `]` closing the label opened at `open`. As in `micromark-extension-directive`, a label ends at
-/// its 33rd open bracket or 1000th escape, and only `[`, `\` and `]` are escaped.
+/// As in `micromark-extension-directive`, a label ends at its 33rd open bracket or 1000th escape.
 fn label_close(bytes: &[u8], open: usize) -> Option<usize> {
     let mut balance = 0u32;
     let mut escapes = 0u32;
@@ -138,8 +137,7 @@ fn label_close(bytes: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-/// Positions and states that failed attribute scans of one text passed through; the scan is
-/// deterministic, so any scan reaching one of them fails as well.
+/// Positions and states failed attribute scans passed through; the scan is deterministic, so reaching one fails.
 #[derive(Default)]
 pub(crate) struct AttributeFailures {
     from: usize,
@@ -232,9 +230,7 @@ impl Attr {
     }
 }
 
-/// The `}` closing the attribute block opened at `open`, read as `micromark-extension-directive` reads
-/// it; any character it rejects makes the block text. `pair` gets each attribute as it completes, and
-/// `known_failure` can end the scan at a state that is known to fail.
+/// Reads the block as `micromark-extension-directive` does, so any character it rejects makes the block text.
 fn scan_attributes(
     bytes: &[u8],
     open: usize,

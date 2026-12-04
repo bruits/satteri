@@ -400,8 +400,7 @@ struct QuirkFrame {
     list_item_above: bool,
 }
 
-/// Remark ends a list inside blockquotes, and a last nested blockquote, after trailing
-/// marker-only lines its ancestors still claim.
+/// Remark ends a quoted list, and a last nested blockquote, after trailing marker-only lines its ancestors claim.
 fn extend_quoted_container_ends(src: &[u8], items: &mut [Block]) {
     let mut stack: Vec<QuirkFrame> = Vec::new();
     let mut marker_lines = MarkerLineCache::default();
