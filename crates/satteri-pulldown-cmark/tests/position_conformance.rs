@@ -28,3 +28,28 @@ fn math_position_excludes_a_trailing_line_ending() {
         (15, 2, 11)
     );
 }
+
+#[test]
+fn unclosed_fenced_code_in_a_container_excludes_a_trailing_crlf() {
+    let source = "> ~~~\r\n> code\r\nParagraph";
+    for node_type in [MdastNodeType::Code, MdastNodeType::Blockquote] {
+        assert_eq!(
+            node_end(source, Options::empty(), node_type),
+            (13, 2, 7),
+            "{node_type:?}"
+        );
+    }
+
+    let source = "- ~~~\r\n  code\r\n\r\nParagraph";
+    for node_type in [
+        MdastNodeType::Code,
+        MdastNodeType::ListItem,
+        MdastNodeType::List,
+    ] {
+        assert_eq!(
+            node_end(source, Options::empty(), node_type),
+            (15, 3, 1),
+            "{node_type:?}"
+        );
+    }
+}

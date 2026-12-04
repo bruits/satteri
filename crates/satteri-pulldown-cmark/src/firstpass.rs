@@ -6730,8 +6730,12 @@ pub(crate) fn mdast_position_end(
     let mut e = end;
     while e > item.start as u32 && matches!(source.get(e as usize - 1), Some(b'\n' | b'\r')) {
         e -= 1;
-        // Math/fenced code: only strip a single line terminator.
-        if is_math || is_fenced {
+        // Math/fenced code: only strip a single line terminator (`\r\n` counts as one).
+        if (is_math || is_fenced)
+            && !(source[e as usize] == b'\n'
+                && e > item.start as u32
+                && source[e as usize - 1] == b'\r')
+        {
             break;
         }
     }
