@@ -351,10 +351,13 @@ fn parse_definition(
         }
     }
     let raw_label = &text[start + 1..start + label_len];
-    let identifier = normalize_identifier(&label).into_owned();
+    let normalized = normalize_identifier(&label);
     let size = dest.len() + title.as_ref().map_or(0, |t| t.len());
-    definitions.links.entry(identifier.clone()).or_insert(size);
-    let identifier = definitions.own(&identifier);
+    let identifier = definitions.own(&normalized);
+    definitions
+        .links
+        .entry(normalized.into_owned())
+        .or_insert(size);
     let label = definitions.val(text, base, unescape(raw_label));
     let url = definitions.val(text, base, unescape(dest));
     let title = match title {

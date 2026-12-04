@@ -1053,7 +1053,6 @@ impl Inlines {
         if !definitions.take_link(&identifier) {
             return pos + 1;
         }
-        let identifier = identifier.into_owned();
         let identifier = self.synth_val(&identifier);
         let label = unescape_backslashes(&text[label_start..label_end]);
         let label = self.val(text, label);
