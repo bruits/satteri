@@ -845,8 +845,10 @@ impl Inlines {
         }
         let prev = scan::side_before(text, pos, strikethrough);
         let next = scan::side_at(text, end, strikethrough);
-        let flags = if self.cjk_friendly && matches!(c, b'*' | b'_') {
-            cjk::flanking(text, pos, end, c, (prev, next))
+        let flags = if self.cjk_friendly && matches!(c, b'*' | b'_' | b'~') {
+            cjk::flanking(text, pos, end, c, (prev, next), |prev, next| {
+                classify_delimiter_run(prev, next, c, count, strikethrough)
+            })
         } else {
             classify_delimiter_run(prev, next, c, count, strikethrough)
         };

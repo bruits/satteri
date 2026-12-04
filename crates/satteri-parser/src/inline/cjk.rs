@@ -2,7 +2,7 @@
 //! [CommonMark CJK-friendly amendments](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md).
 
 use super::punct::is_punctuation;
-use super::scan::{CLOSE, OPEN, Side, classify_delimiter_run};
+use super::scan::{CLOSE, OPEN, Side};
 
 /// Returns true when `c` is a CJK character: East Asian Width W, F or H and
 /// not an emoji by default, or Hangul.
@@ -135,16 +135,23 @@ fn is_ideographic_variation_selector(c: char) -> bool {
     matches!(c, '\u{E0100}'..='\u{E01EF}')
 }
 
-/// Flanking under the amendments, which only reread a `*` or `_` run between two characters that aren't whitespace.
+/// Flanking under the amendments, which only reread a run between two characters that aren't whitespace.
 #[cold]
 #[inline(never)]
-pub(super) fn flanking(text: &str, pos: usize, end: usize, delim: u8, sides: (Side, Side)) -> u8 {
+pub(super) fn flanking(
+    text: &str,
+    pos: usize,
+    end: usize,
+    delim: u8,
+    sides: (Side, Side),
+    base: impl Fn(Side, Side) -> u8,
+) -> u8 {
     let (prev, next) = sides;
     let Some(prev_char) = text[..pos].chars().next_back() else {
-        return classify_delimiter_run(prev, next, delim, end - pos, false);
+        return base(prev, next);
     };
     if matches!(prev, Side::Space) || matches!(next, Side::Edge | Side::Space) {
-        return classify_delimiter_run(prev, next, delim, end - pos, false);
+        return base(prev, next);
     }
     let before = classify_preceding_sequence(prev_char, || {
         text[..pos - prev_char.len_utf8()].chars().next_back()
@@ -154,8 +161,8 @@ pub(super) fn flanking(text: &str, pos: usize, end: usize, delim: u8, sides: (Si
         _ if before.is_punctuation => Side::Punct,
         _ => Side::Other,
     };
-    let mut flags = classify_delimiter_run(prev, next, delim, end - pos, false);
-    if delim == b'*' {
+    let mut flags = base(prev, next);
+    if delim != b'_' {
         let next_cjk = text[end..].chars().next().is_some_and(is_cjk_character);
         if next_cjk || before.is_cjk || before.is_ideographic_variation_selector {
             flags |= OPEN;
