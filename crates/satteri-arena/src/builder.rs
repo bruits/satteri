@@ -1,4 +1,4 @@
-use crate::line_index::push_line_starts;
+use crate::line_index::scan_lines;
 use crate::{ArenaKind, ArenaNode, Document, NodePosition, StringRef, TypeDataWriter};
 
 /// Builder for an owned arena. Borrowed documents use the same builder and node layout.
@@ -212,19 +212,13 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
     }
 
     fn index_lines(&mut self) {
-        let bytes = self.arena.source().as_bytes();
-        self.line_starts.push(0);
-        push_line_starts(bytes, &mut self.line_starts);
-        let ends = self.line_starts[1..]
-            .iter()
-            .copied()
-            .chain(std::iter::once(bytes.len() as u32));
-        self.line_is_ascii = self
-            .line_starts
-            .iter()
-            .zip(ends)
-            .map(|(&start, end)| bytes[start as usize..end as usize].is_ascii())
-            .collect();
+        let (starts, meta) = scan_lines(self.arena.source().as_bytes());
+        self.line_is_ascii = if meta.is_empty() {
+            vec![true; starts.len()]
+        } else {
+            meta.iter().map(|line| line.is_ascii).collect()
+        };
+        self.line_starts = starts;
     }
 
     #[inline(always)]

@@ -13,18 +13,86 @@ use satteri_arena::{Arena, ArenaKind, Document, OffsetUnit};
 use satteri_ast::hast::mdast_arena_to_hast_arena_into;
 #[cfg(feature = "mdx")]
 use satteri_mdxjs::{compile_hast_arena, parse_error_to_message, simplify_plain_mdx_nodes};
+use satteri_parser::{MdxError, Options, Positions};
 use satteri_plugin_api::apply_mdast_commands_lenient_with_options;
-use satteri_pulldown_cmark::Options;
-use satteri_pulldown_cmark::document::parse_reusing;
 
 mod generated;
 
-// N-API can copy UTF-16 directly into V8; avoid V8 decoding large non-ASCII output.
+// V8 decodes non-ASCII UTF-8 far slower than it copies UTF-16, most of all on dense CJK text.
 fn encode_output(value: String) -> Either<String, Utf16String> {
     if value.is_ascii() {
         Either::A(value)
     } else {
-        Either::B(value.into())
+        Either::B(utf16_units(&value).into())
+    }
+}
+
+/// Widens ASCII runs in bulk, where `encode_utf16().collect()` pushes one unit at a time.
+fn utf16_units(value: &str) -> Vec<u16> {
+    let mut units = Vec::with_capacity(value.len());
+    let mut rest = value;
+    loop {
+        let bytes = rest.as_bytes();
+        if bytes.first_chunk().is_some_and(is_ascii_block) {
+            let run = ascii_prefix_len(bytes);
+            units.extend(bytes[..run].iter().map(|&b| u16::from(b)));
+            rest = &rest[run..];
+            continue;
+        }
+        let mut chars = rest.chars();
+        let Some(c) = chars.next() else { break };
+        match u16::try_from(u32::from(c)) {
+            Ok(unit) => units.push(unit),
+            Err(_) => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+        }
+        rest = chars.as_str();
+    }
+    units
+}
+
+fn is_ascii_block(block: &[u8; 16]) -> bool {
+    u128::from_ne_bytes(*block) & 0x8080_8080_8080_8080_8080_8080_8080_8080 == 0
+}
+
+fn ascii_prefix_len(bytes: &[u8]) -> usize {
+    let mut len = 0;
+    while let Some(block) = bytes[len..].first_chunk()
+        && is_ascii_block(block)
+    {
+        len += 16;
+    }
+    len + bytes[len..].iter().take_while(|b| b.is_ascii()).count()
+}
+
+/// Long sources arrive as UTF-8 bytes: napi transcodes any string V8 widened to two bytes far slower.
+pub enum SourceArg<'a> {
+    Text(String),
+    Utf8(&'a [u8]),
+}
+
+impl FromNapiValue for SourceArg<'_> {
+    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
+        // `Either` formats a mismatch error for every value that misses its first variant.
+        let mut value_type = 0;
+        // SAFETY: `env` and `value` are live napi handles, as `from_napi_value` requires.
+        unsafe {
+            check_status!(sys::napi_typeof(env, value, &mut value_type))?;
+            if value_type == sys::ValueType::napi_string {
+                String::from_napi_value(env, value).map(SourceArg::Text)
+            } else {
+                <&[u8]>::from_napi_value(env, value).map(SourceArg::Utf8)
+            }
+        }
+    }
+}
+
+impl SourceArg<'_> {
+    fn as_str(&self) -> Result<&str> {
+        match self {
+            SourceArg::Text(text) => Ok(text),
+            SourceArg::Utf8(bytes) => simdutf8::basic::from_utf8(bytes)
+                .map_err(|_| napi::Error::from_reason("source is not valid UTF-8")),
+        }
     }
 }
 
@@ -233,8 +301,17 @@ pub fn compile_mdx(
     let opts = js_options_to_rust(options);
     let parse_opts = parser_options(parse_options, true);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
-    satteri_mdxjs::compile_with_convert_options(&source, &opts, parse_opts, &convert_opts)
-        .map_err(|e| napi::Error::from_reason(e.to_string()))
+    with_source_document(&source, parse_opts, |mdast, mdx_errors| {
+        if let Some(error) = mdx_errors.first() {
+            return Err(napi::Error::from_reason(
+                parse_error_to_message(&source, error.offset, &error.message).to_string(),
+            ));
+        }
+        let mut hast =
+            satteri_ast::hast::mdast_arena_to_hast_arena_with_options(mdast, &convert_opts);
+        hast.mdx = true;
+        compile_hast_arena(&hast, &opts).map_err(|e| napi::Error::from_reason(e.to_string()))
+    })
 }
 
 // Direct rendering (no handle needed)
@@ -249,7 +326,7 @@ pub fn parse_to_html(
 ) -> Result<String> {
     let opts = parser_options(parse_options, false);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
-    let (arena, _) = satteri_pulldown_cmark::parse(&source, opts);
+    let (arena, _) = parse_owned(&source, opts, Positions::Track, None);
     Ok(satteri_ast::mdast_to_html_with_options(
         &arena,
         &convert_opts,
@@ -273,19 +350,39 @@ use std::sync::Mutex;
 
 use napi::bindgen_prelude::Either;
 use satteri_arena::{Hast, Mdast};
-use satteri_pulldown_cmark::document::SourceDocument;
+
+type SourceDocument<'a> = Document<'a, Mdast>;
 
 type MdastHandle = External<Mutex<Arena<Mdast>>>;
 type HastHandle = External<Mutex<Arena<Hast>>>;
 type AnyHandle<'a> = Either<&'a MdastHandle, &'a HastHandle>;
 
+fn parse_source<'a>(
+    source: &'a str,
+    options: Options,
+    positions: Positions,
+    storage: Option<SourceDocument<'static>>,
+) -> (SourceDocument<'a>, Vec<MdxError>) {
+    satteri_parser::parse_document(source, options, positions, storage)
+}
+
+fn parse_owned(
+    source: &str,
+    options: Options,
+    positions: Positions,
+    reuse: Option<Arena<Mdast>>,
+) -> (Arena<Mdast>, Vec<MdxError>) {
+    let (document, errors) = parse_source(source, options, positions, reuse);
+    (document.into_owned(), errors)
+}
+
 fn with_source_document<R, E>(
     source: &str,
     options: Options,
-    run: impl FnOnce(&SourceDocument<'_>, &[(usize, String)]) -> StdResult<R, E>,
+    run: impl FnOnce(&SourceDocument<'_>, &[MdxError]) -> StdResult<R, E>,
 ) -> StdResult<R, E> {
     let storage = MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().pop());
-    let (document, errors) = parse_reusing(source, options, false, storage);
+    let (document, errors) = parse_source(source, options, Positions::Skip, storage);
     let result = run(&document, &errors);
     if result.is_ok() {
         release_mdast_arena(document.into_reusable());
@@ -366,7 +463,7 @@ fn mdast_to_html_pooled(
 fn make_parse_fn(mdx: bool, parse_options: u32) -> impl Fn(&str) -> Arena<Mdast> {
     move |source: &str| -> Arena<Mdast> {
         let opts = Options::from_bits_truncate(parse_options);
-        let (mut parsed, _errors) = satteri_pulldown_cmark::parse(source, opts);
+        let (mut parsed, _errors) = parse_owned(source, opts, Positions::Track, None);
         parsed.mdx = mdx;
         parsed.parse_options = parse_options;
         parsed
@@ -395,15 +492,16 @@ fn parse_mdast_pooled(
     track_positions: bool,
 ) -> Result<Arena<Mdast>> {
     let reuse = acquire_mdast_arena();
-    let (mut mdast, mdx_errors) = if track_positions {
-        satteri_pulldown_cmark::parse_into(source, opts, reuse)
+    let positions = if track_positions {
+        Positions::Track
     } else {
-        satteri_pulldown_cmark::parse_no_positions_into(source, opts, reuse)
+        Positions::Skip
     };
+    let (mut mdast, mdx_errors) = parse_owned(source, opts, positions, Some(reuse));
     #[cfg(feature = "mdx")]
-    if mdx && let Some((offset, msg)) = mdx_errors.first() {
+    if mdx && let Some(error) = mdx_errors.first() {
         return Err(napi::Error::from_reason(
-            parse_error_to_message(source, *offset, msg).to_string(),
+            parse_error_to_message(source, error.offset, &error.message).to_string(),
         ));
     }
     #[cfg(not(feature = "mdx"))]
@@ -1069,16 +1167,17 @@ pub struct MarkdownHtmlOneShot {
 #[napi]
 pub fn markdown_to_html_fast(
     env: Env,
-    source: String,
+    #[napi(ts_arg_type = "string | Uint8Array")] source: SourceArg,
     parse_options: u32,
     convert_options: Option<JsConvertOptions>,
 ) -> Result<MarkdownHtmlOneShot> {
+    let source = source.as_str()?;
     let opts = parser_options(parse_options, false);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
     // Skip position tracking entirely: HTML output never reads positions, so
     // the per-node `cursor.offset_to_line_col` calls + `LineIndex` per-line
     // ASCII scan are pure waste in this code path.
-    with_source_document(&source, opts, |mdast, _| {
+    with_source_document(source, opts, |mdast, _| {
         let frontmatter = extract_mdast_frontmatter(mdast);
         let html = mdast_to_html_pooled(mdast, &convert_opts);
         Ok(MarkdownHtmlOneShot {
@@ -1116,9 +1215,9 @@ fn to_js_fast_impl(
     // the HAST arena, so codegen resolves dev `__source` / error line:col via
     // `Location`.
     with_source_document(source, opts, |mdast, mdx_errors| {
-        if let Some((offset, msg)) = mdx_errors.first() {
+        if let Some(error) = mdx_errors.first() {
             return Err(napi::Error::from_reason(
-                parse_error_to_message(source, *offset, msg).to_string(),
+                parse_error_to_message(source, error.offset, &error.message).to_string(),
             ));
         }
         let frontmatter = extract_mdast_frontmatter(mdast);
@@ -1142,12 +1241,13 @@ fn to_js_fast_impl(
 #[napi]
 pub fn mdx_to_js_fast(
     env: Env,
-    source: String,
+    #[napi(ts_arg_type = "string | Uint8Array")] source: SourceArg,
     parse_options: u32,
     options: Option<JsMdxOptions>,
     convert_options: Option<JsConvertOptions>,
 ) -> Result<MdxJsOneShot> {
-    to_js_fast_impl(env, &source, parse_options, options, convert_options, true)
+    let source = source.as_str()?;
+    to_js_fast_impl(env, source, parse_options, options, convert_options, true)
 }
 
 /// Plain-Markdown variant of [`mdx_to_js_fast`]: MDX syntax stays literal text.
@@ -1156,12 +1256,13 @@ pub fn mdx_to_js_fast(
 #[napi]
 pub fn markdown_to_js_fast(
     env: Env,
-    source: String,
+    #[napi(ts_arg_type = "string | Uint8Array")] source: SourceArg,
     parse_options: u32,
     options: Option<JsMdxOptions>,
     convert_options: Option<JsConvertOptions>,
 ) -> Result<MdxJsOneShot> {
-    to_js_fast_impl(env, &source, parse_options, options, convert_options, false)
+    let source = source.as_str()?;
+    to_js_fast_impl(env, source, parse_options, options, convert_options, false)
 }
 
 /// Compile a HAST handle's arena to MDX JavaScript. Does not consume the handle.
@@ -1311,7 +1412,7 @@ mod pool_tests {
 #[cfg(test)]
 mod document_pool_tests {
     use satteri_ast::mdast_to_html;
-    use satteri_pulldown_cmark::{DEFAULT_OPTIONS, parse, parse_into};
+    use satteri_parser::DEFAULT_OPTIONS;
 
     use super::*;
 
@@ -1335,7 +1436,7 @@ mod document_pool_tests {
     fn direct_and_owned_parses_share_storage_without_stale_state() {
         MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().clear());
         let options = DEFAULT_OPTIONS;
-        let (mut old, _) = parse("**old**", options);
+        let (mut old, _) = parse_owned("**old**", options, Positions::Track, None);
         old.set_node_data(0, br#"{"hName":"aside"}"#.to_vec());
         old.mdx = true;
         release_mdast_arena(old);
@@ -1348,7 +1449,12 @@ mod document_pool_tests {
         .unwrap();
         assert_eq!(rendered, "<p>new 雪</p>\n");
 
-        let (owned, errors) = parse_into("next α", options, acquire_mdast_arena());
+        let (owned, errors) = parse_owned(
+            "next α",
+            options,
+            Positions::Track,
+            Some(acquire_mdast_arena()),
+        );
         assert!(errors.is_empty());
         assert_eq!(owned.source(), "next α");
         assert_eq!(mdast_to_html(&owned), "<p>next α</p>\n");
@@ -1368,8 +1474,8 @@ mod document_pool_tests {
     fn oversized_documents_are_dropped_but_small_ones_are_recycled() {
         MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().clear());
         let options = DEFAULT_OPTIONS;
-        // Code block values are owned, unlike plain source-backed text.
-        let source = format!("```\n{}\n```", "x".repeat(ARENA_POOL_MAX_RETAINED_BYTES));
+        // Text borrows from the source, so only node storage can outgrow the limit.
+        let source = "a\n\n".repeat(ARENA_POOL_MAX_RETAINED_BYTES / 16);
         with_source_document(&source, options, |doc, _| {
             assert!(doc.retained_bytes() > ARENA_POOL_MAX_RETAINED_BYTES);
             Ok::<_, ()>(())
@@ -1382,5 +1488,31 @@ mod document_pool_tests {
         })
         .unwrap();
         assert!(MDAST_ARENA_POOL.with(|pool| !pool.borrow().is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod output_encoding_tests {
+    use super::*;
+
+    #[test]
+    fn utf16_units_match_std_across_ascii_block_edges() {
+        let fills = [
+            "",
+            "a",
+            "fifteen bytes!!",
+            "sixteen bytes!!!",
+            "seventeen bytes!!",
+        ];
+        let chars = ["é", "→", "日本語", "😀", "\u{10FFFF}", "<p>"];
+        for lead in fills {
+            for c in chars {
+                for tail in fills {
+                    let text = format!("{lead}{c}{tail}{c}{lead}{lead}");
+                    let expected: Vec<u16> = text.encode_utf16().collect();
+                    assert_eq!(utf16_units(&text), expected, "{text:?}");
+                }
+            }
+        }
     }
 }

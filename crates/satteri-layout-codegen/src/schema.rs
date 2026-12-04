@@ -1392,7 +1392,7 @@ pub const TS_WIRE_TABLES: &[&WireTable] = &[
     &MDX_ATTR_KINDS,
 ];
 
-/// Bit positions of the `satteri_pulldown_cmark::Options` flags the JS package
+/// Bit positions of the `satteri_parser::Options` flags the JS package
 /// packs into the `parseOptions` integer the NAPI entry points take. Holds only
 /// the flags the public `Features` type reaches; `ENABLE_MDX` is added Rust-side.
 pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[

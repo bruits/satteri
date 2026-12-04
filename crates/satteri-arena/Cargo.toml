@@ -6,5 +6,6 @@ description = "Arena allocator and binary buffer primitives for Sätteri"
 license = "MIT"
 
 [dependencies]
+fearless_simd = { workspace = true }
 memchr = { workspace = true, default-features = true }
 rustc-hash = { workspace = true }

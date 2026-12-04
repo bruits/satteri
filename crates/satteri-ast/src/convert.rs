@@ -1564,8 +1564,8 @@ mod hast_convert_tests {
     #[test]
     fn multi_jsx_unraveled() {
         let source = "<Foo bar={1}/><Bar baz={2}/>\n";
-        let opts = satteri_pulldown_cmark::Options::ENABLE_MDX;
-        let (mdast, _) = satteri_pulldown_cmark::parse(source, opts);
+        let opts = satteri_parser::Options::ENABLE_MDX;
+        let (mdast, _) = satteri_parser::parse(source, opts);
         let hast = mdast_arena_to_hast_arena(&mdast);
         let root_children = hast.get_children(0);
         assert!(
@@ -1577,7 +1577,7 @@ mod hast_convert_tests {
     #[cfg(feature = "mdx")]
     #[test]
     fn jsx_flow_with_full_options() {
-        use satteri_pulldown_cmark::Options;
+        use satteri_parser::Options;
         let cases: &[(&str, &[u8])] = &[
             ("<a></a>\n", &[100]), // mdxJsxFlowElement
             ("<Foo/><Bar/>\n", &[100, 100]),
@@ -1586,11 +1586,11 @@ mod hast_convert_tests {
             ("<Box>hello</Box>\n", &[100]), // unraveled to flow
         ];
         // Match the NAPI binding's default options for MDX
-        let opts = satteri_pulldown_cmark::MDX_OPTIONS
+        let opts = satteri_parser::MDX_OPTIONS
             | Options::ENABLE_GFM
             | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
         for (source, expected_types) in cases {
-            let (arena, _) = satteri_pulldown_cmark::parse(source, opts);
+            let (arena, _) = satteri_parser::parse(source, opts);
             let root_children = arena.get_children(0);
             let types: Vec<u8> = root_children
                 .iter()
@@ -1613,8 +1613,7 @@ mod hast_convert_tests {
     use crate::hast::{HastNodeType, hast_arena_to_html};
 
     fn parse_md(source: &str) -> Arena<Mdast> {
-        let (arena, _) =
-            satteri_pulldown_cmark::parse(source, satteri_pulldown_cmark::Options::ENABLE_GFM);
+        let (arena, _) = satteri_parser::parse(source, satteri_parser::Options::ENABLE_GFM);
         arena
     }
 
@@ -1716,10 +1715,9 @@ mod hast_convert_tests {
 
     #[test]
     fn directive_without_h_name_drops() {
-        let (mdast, _) = satteri_pulldown_cmark::parse(
+        let (mdast, _) = satteri_parser::parse(
             ":::note\nHello\n:::\n",
-            satteri_pulldown_cmark::Options::ENABLE_GFM
-                | satteri_pulldown_cmark::Options::ENABLE_DIRECTIVE,
+            satteri_parser::Options::ENABLE_GFM | satteri_parser::Options::ENABLE_DIRECTIVE,
         );
         let html = hast_arena_to_html(&mdast_arena_to_hast_arena(&mdast));
         // No <note>, no <p>Hello</p> — the whole subtree dropped.
@@ -1728,10 +1726,9 @@ mod hast_convert_tests {
 
     #[test]
     fn directive_with_h_name_renders() {
-        let (mut mdast, _) = satteri_pulldown_cmark::parse(
+        let (mut mdast, _) = satteri_parser::parse(
             ":::note\nHello\n:::\n",
-            satteri_pulldown_cmark::Options::ENABLE_GFM
-                | satteri_pulldown_cmark::Options::ENABLE_DIRECTIVE,
+            satteri_parser::Options::ENABLE_GFM | satteri_parser::Options::ENABLE_DIRECTIVE,
         );
         let dir_id = find_first(&mdast, MdastNodeType::ContainerDirective);
         set_data(
@@ -1748,11 +1745,11 @@ mod hast_convert_tests {
     #[test]
     fn footnote_ref_inside_rendered_directive_is_numbered() {
         // Regression test for #157.
-        let (mut mdast, _) = satteri_pulldown_cmark::parse(
+        let (mut mdast, _) = satteri_parser::parse(
             "Outside.[^a]\n\n:::note\nInside.[^b]\n:::\n\n[^a]: One.\n\n[^b]: Two.\n",
-            satteri_pulldown_cmark::Options::ENABLE_GFM
-                | satteri_pulldown_cmark::Options::ENABLE_DIRECTIVE
-                | satteri_pulldown_cmark::Options::ENABLE_FOOTNOTES,
+            satteri_parser::Options::ENABLE_GFM
+                | satteri_parser::Options::ENABLE_DIRECTIVE
+                | satteri_parser::Options::ENABLE_FOOTNOTES,
         );
         let dir_id = find_first(&mdast, MdastNodeType::ContainerDirective);
         set_data(&mut mdast, dir_id, r#"{"hName":"div"}"#);
@@ -1776,11 +1773,11 @@ mod hast_convert_tests {
     fn footnote_ref_inside_h_children_directive_is_not_numbered() {
         // `hChildren` replaces the mdast children, so the nested ref never
         // renders and must not force a footnote `<section>`.
-        let (mut mdast, _) = satteri_pulldown_cmark::parse(
+        let (mut mdast, _) = satteri_parser::parse(
             ":::note\nInside.[^b]\n:::\n\n[^b]: Two.\n",
-            satteri_pulldown_cmark::Options::ENABLE_GFM
-                | satteri_pulldown_cmark::Options::ENABLE_DIRECTIVE
-                | satteri_pulldown_cmark::Options::ENABLE_FOOTNOTES,
+            satteri_parser::Options::ENABLE_GFM
+                | satteri_parser::Options::ENABLE_DIRECTIVE
+                | satteri_parser::Options::ENABLE_FOOTNOTES,
         );
         let dir_id = find_first(&mdast, MdastNodeType::ContainerDirective);
         set_data(
@@ -1801,11 +1798,11 @@ mod hast_convert_tests {
     fn footnote_ref_inside_dropped_directive_is_not_numbered() {
         // Without an `hName` the directive is dropped, so the nested ref must
         // not force a footnote `<section>`.
-        let (mdast, _) = satteri_pulldown_cmark::parse(
+        let (mdast, _) = satteri_parser::parse(
             ":::note\nInside.[^b]\n:::\n\n[^b]: Two.\n",
-            satteri_pulldown_cmark::Options::ENABLE_GFM
-                | satteri_pulldown_cmark::Options::ENABLE_DIRECTIVE
-                | satteri_pulldown_cmark::Options::ENABLE_FOOTNOTES,
+            satteri_parser::Options::ENABLE_GFM
+                | satteri_parser::Options::ENABLE_DIRECTIVE
+                | satteri_parser::Options::ENABLE_FOOTNOTES,
         );
         let html = hast_arena_to_html(&mdast_arena_to_hast_arena(&mdast));
         assert!(!html.contains("class=\"footnotes\""), "got {html}");
