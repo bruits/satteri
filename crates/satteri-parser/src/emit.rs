@@ -53,7 +53,7 @@ pub(crate) fn emit<'a>(
     let mut table_data = Vec::new();
     let mut directive_data = Vec::new();
     let mut placement = attributes::Placement::default();
-    inlines.set_attributes(options);
+    inlines.configure(options);
     for block in &blocks.items {
         let pos = position(block.start, block.end);
         if block.flags & HAS_ATTRIBUTES != 0 {

@@ -1,3 +1,4 @@
+use super::cjk;
 use super::scan::{CLOSE, Side, classify_symmetric_run, side_at, side_before};
 use super::{Inlines, K, Mark, NONE};
 
@@ -32,7 +33,11 @@ impl Inlines {
         }
         let prev = side_before(text, pos, strikethrough);
         let next = side_at(text, end, strikethrough);
-        let mut flags = classify_symmetric_run(prev, next);
+        let mut flags = if self.cjk_friendly {
+            cjk::flanking(text, pos, end, c, (prev, next), classify_symmetric_run)
+        } else {
+            classify_symmetric_run(prev, next)
+        };
         if c == b'~' && !matches!(prev, Side::Edge | Side::Space) {
             flags |= CLOSE;
         }
