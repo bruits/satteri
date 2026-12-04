@@ -254,7 +254,7 @@ pub(crate) fn chain_start(text: &str, open: usize) -> usize {
 
 /// A block is read only from text no inline construct but a directive forms in: no escape, entity, code span, HTML or math.
 pub(crate) fn plain(bytes: &[u8], math: bool) -> bool {
-    let backticks = bytes.iter().filter(|&&c| c == b'`').count();
+    let backticks = memchr::memchr_iter(b'`', bytes).count();
     bytes.iter().enumerate().all(|(i, &c)| match c {
         b'\\' => !bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation),
         b'`' => backticks < 2,
@@ -293,21 +293,16 @@ impl Placement {
     }
 }
 
-fn record_of(blocks: &Blocks, block: &Block) -> u32 {
-    let base = blocks.items.as_ptr() as usize;
-    ((block as *const Block as usize - base) / std::mem::size_of::<Block>()) as u32
-}
-
 #[cold]
 #[inline(never)]
 pub(crate) fn before(
     blocks: &Blocks,
-    block: &Block,
+    record: u32,
     placement: &mut Placement,
     node: u32,
     inlines: &mut Inlines,
 ) {
-    let record = record_of(blocks, block);
+    let block = &blocks.items[record as usize];
     placement.nodes.push((node, record));
     if !matches!(
         block.kind,

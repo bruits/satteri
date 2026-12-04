@@ -25,6 +25,10 @@ fn position(start: u32, end: u32) -> NodePosition {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per block kind in a hot loop; splitting it moves its locals out of registers"
+)]
 pub(crate) fn emit<'a>(
     source: &'a str,
     options: u32,
@@ -54,7 +58,13 @@ pub(crate) fn emit<'a>(
         let pos = position(block.start, block.end);
         if block.flags & HAS_ATTRIBUTES != 0 {
             let node = b.arena_ref().len() as u32;
-            attributes::before(blocks, block, &mut placement, node, inlines);
+            attributes::before(
+                blocks,
+                blocks.record_of(block),
+                &mut placement,
+                node,
+                inlines,
+            );
         }
         match block.kind {
             Kind::Paragraph

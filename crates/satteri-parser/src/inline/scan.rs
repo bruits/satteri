@@ -36,6 +36,10 @@ pub(crate) fn scan_while(data: &[u8], f: impl Fn(u8) -> bool) -> usize {
     data.iter().take_while(|&&c| f(c)).count()
 }
 
+#[expect(
+    clippy::match_same_arms,
+    reason = "`\\n`, the common line ending, is tested first"
+)]
 pub(crate) fn scan_eol(bytes: &[u8]) -> Option<usize> {
     match *bytes {
         [] => Some(0),
@@ -278,6 +282,7 @@ pub(crate) fn normalize_identifier(s: &str) -> Cow<'_, str> {
 }
 
 pub(crate) fn scan_link_label_rest(text: &str, allow_eol: bool) -> Option<(usize, Cow<'_, str>)> {
+    const WS: &[char] = &[' ', '\r', '\n', '\t'];
     let bytes = text.as_bytes();
     let mut ix = 0;
     let mut only_white_space = true;
@@ -344,7 +349,6 @@ pub(crate) fn scan_link_label_rest(text: &str, allow_eol: bool) -> Option<(usize
     if only_white_space {
         return None;
     }
-    const WS: &[char] = &[' ', '\r', '\n', '\t'];
     let cow = if mark == 0 {
         Cow::Borrowed(text[..ix].trim_matches(WS))
     } else {
@@ -639,12 +643,11 @@ pub(crate) fn scan_inline_html(bytes: &[u8], ix: usize, guard: &mut HtmlGuard) -
                     }
                 }
                 c if c.is_ascii_alphabetic() && i > guard.declaration => {
-                    match memchr::memchr(b'>', &bytes[i..]) {
-                        Some(x) => Some(i + x + 1),
-                        None => {
-                            guard.declaration = bytes.len();
-                            None
-                        }
+                    if let Some(x) = memchr::memchr(b'>', &bytes[i..]) {
+                        Some(i + x + 1)
+                    } else {
+                        guard.declaration = bytes.len();
+                        None
                     }
                 }
                 _ => None,

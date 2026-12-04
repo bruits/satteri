@@ -34,15 +34,12 @@ impl Inlines {
 
     #[inline(never)]
     pub(super) fn mdx_expression(&mut self, bytes: &[u8], pos: usize) -> usize {
-        match scan_mdx_inline_expression(&bytes[pos..]) {
-            Some((_, _, len)) => {
-                self.push(Mark::new(K::Expr, pos, pos + len));
-                pos + len
-            }
-            None => {
-                self.mdx_pending.push((pos as u32, UNCLOSED_EXPRESSION));
-                pos + 1
-            }
+        if let Some((_, _, len)) = scan_mdx_inline_expression(&bytes[pos..]) {
+            self.push(Mark::new(K::Expr, pos, pos + len));
+            pos + len
+        } else {
+            self.mdx_pending.push((pos as u32, UNCLOSED_EXPRESSION));
+            pos + 1
         }
     }
 
@@ -63,10 +60,10 @@ impl Inlines {
     }
 
     #[inline(never)]
-    pub(super) fn mdx_emit_tag<'a>(
+    pub(super) fn mdx_emit_tag(
         &mut self,
         ctx: &Ctx<'_>,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         m: &Mark,
         at: NodePosition,
     ) {
@@ -85,10 +82,10 @@ impl Inlines {
     }
 
     #[inline(never)]
-    pub(super) fn mdx_emit_expression<'a>(
+    pub(super) fn mdx_emit_expression(
         &mut self,
         ctx: &Ctx<'_>,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         m: &Mark,
         at: NodePosition,
     ) {
@@ -147,7 +144,7 @@ impl Inlines {
     }
 
     #[inline(always)]
-    pub(super) fn mdx_drain<'a>(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'a, Mdast>) {
+    pub(super) fn mdx_drain(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'_, Mdast>) {
         if self.mdx.has_open() {
             self.mdx.drain(ctx.source, b);
         }

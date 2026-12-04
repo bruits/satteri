@@ -234,6 +234,10 @@ impl DelimStack {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent parser state flags, each read on its own"
+)]
 #[derive(Default)]
 pub(crate) struct Inlines {
     pub(crate) keep_first_indent: bool,
@@ -385,12 +389,12 @@ impl Inlines {
         self.buf = buf;
     }
 
-    fn run<'a>(
+    fn run(
         &mut self,
         ctx: &Ctx<'_>,
         options: u32,
         definitions: &Definitions,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
     ) {
         self.marks.clear();
         self.brackets.clear();
@@ -462,6 +466,10 @@ impl Inlines {
         ix
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the hot dispatch over candidate bytes"
+    )]
     fn scan(&mut self, text: &str, start: usize, options: u32, definitions: &Definitions) {
         let bytes = text.as_bytes();
         let n = bytes.len();
@@ -668,11 +676,11 @@ impl Inlines {
         self.push(m);
     }
 
-    fn literal(&mut self, start: usize, end: usize, kind: u8) -> Option<usize> {
+    fn literal(&mut self, start: usize, end: usize, kind: u8) -> usize {
         let mut m = Mark::new(K::Literal, start, end);
         m.flags = kind;
         self.push(m);
-        Some(end)
+        end
     }
 
     #[inline(never)]
@@ -693,11 +701,11 @@ impl Inlines {
             if bytes.get(at) == Some(&b'@')
                 && let Some(end) = autolink::email_construct(bytes, at)
             {
-                return self.literal(s, end, LITERAL_EMAIL);
+                return Some(self.literal(s, end, LITERAL_EMAIL));
             }
         }
         let end = autolink::www_construct(bytes, s, self.source_continues)?;
-        self.literal(s, end, LITERAL_WWW)
+        Some(self.literal(s, end, LITERAL_WWW))
     }
 
     #[inline(never)]
@@ -716,7 +724,7 @@ impl Inlines {
             return None;
         }
         let end = autolink::protocol_construct(bytes, colon + 3)?;
-        self.literal(s, end, LITERAL_URL)
+        Some(self.literal(s, end, LITERAL_URL))
     }
 
     /// Only smart punctuation before `scanned`, which the scan has passed, splits the address.
@@ -735,7 +743,7 @@ impl Inlines {
             return None;
         }
         let end = autolink::email_construct(bytes, at)?;
-        self.literal(s, end, LITERAL_EMAIL)
+        Some(self.literal(s, end, LITERAL_EMAIL))
     }
 
     /// Every `_` in one atext run shares its end and the `@` after it, so each is scanned once.
@@ -778,8 +786,8 @@ impl Inlines {
             let q = i + off;
             let len = scan::scan_while(&bytes[q..], |c| c == b'`');
             if len == run {
-                let (mut a, mut b) = (pos + run, q);
-                let inner = &bytes[a..b];
+                let (mut from, mut to) = (pos + run, q);
+                let inner = &bytes[from..to];
                 let lead = if inner.starts_with(b"\r\n") {
                     2
                 } else {
@@ -794,14 +802,14 @@ impl Inlines {
                     && trail > 0
                     && !inner.iter().all(|&c| matches!(c, b' ' | b'\n' | b'\r'))
                 {
-                    a += lead;
-                    b = (b - trail).max(a);
+                    from += lead;
+                    to = (to - trail).max(from);
                 }
                 let mut m = Mark::new(K::Code, pos, q + run);
-                m.data = a as u32;
-                m.child = b as u32;
-                if self.in_table && bytes[a..b].windows(2).any(|w| w == b"\\|") {
-                    let value = String::from_utf8_lossy(&bytes[a..b]).replace("\\|", "|");
+                m.data = from as u32;
+                m.child = to as u32;
+                if self.in_table && bytes[from..to].windows(2).any(|w| w == b"\\|") {
+                    let value = String::from_utf8_lossy(&bytes[from..to]).replace("\\|", "|");
                     if let Val::Synth(sa, sb) = self.synth_val(&value) {
                         m.flags = CODE_SYNTH;
                         m.data = sa;
@@ -850,12 +858,12 @@ impl Inlines {
 
     fn wrap(&mut self, open: u32) {
         let o = open as usize;
-        if self.tail != open {
+        if self.tail == open {
+            self.marks[o].child = NONE;
+        } else {
             let tail = self.tail as usize;
             self.marks[tail].next = NONE;
             self.marks[o].child = self.marks[o].next;
-        } else {
-            self.marks[o].child = NONE;
         }
         self.marks[o].next = NONE;
         self.tail = open;
@@ -926,7 +934,6 @@ impl Inlines {
     }
 
     fn footnote_label_defined(
-        &self,
         text: &str,
         start: usize,
         close: usize,
@@ -953,6 +960,10 @@ impl Inlines {
         definitions.has_footnote(&label)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resolves a `]` against links, references, footnotes and wikilinks in CommonMark's order"
+    )]
     fn close_bracket(
         &mut self,
         text: &str,
@@ -978,7 +989,7 @@ impl Inlines {
         let footnote_call = footnotes && bytes.get(label_open + 1) == Some(&b'^');
         if footnote_call
             && !bracket.image
-            && self.footnote_label_defined(text, label_open, pos, true, definitions)
+            && Self::footnote_label_defined(text, label_open, pos, true, definitions)
         {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
@@ -1001,7 +1012,7 @@ impl Inlines {
         // An image over a footnote label stays one only with a link or a full reference that resolves.
         if footnote_call
             && !(bracket.image && full_reference_resolves(text, pos + 1, definitions))
-            && self.footnote_label_defined(text, label_open, pos, false, definitions)
+            && Self::footnote_label_defined(text, label_open, pos, false, definitions)
         {
             self.footnote_ref(text, bracket, pos);
             return pos + 1;
@@ -1032,7 +1043,7 @@ impl Inlines {
                 Some((len, label)) if label_open + len == pos + 1 => match label {
                     Label::Footnote => {
                         if footnotes
-                            && self.footnote_label_defined(
+                            && Self::footnote_label_defined(
                                 text,
                                 label_open,
                                 pos,
@@ -1266,27 +1277,24 @@ impl Inlines {
                         || count.is_multiple_of(3))
             })
             .map(|(i, el)| (i + lowerbound, *el));
-        match found {
-            Some((ix, el)) => {
-                for above in &self.delims.stack[ix + 1..] {
-                    self.marks[above.start as usize].kind = K::Text;
-                }
-                self.delims.stack.truncate(ix);
-                if self.delims.max_bound > ix {
-                    for bound in &mut self.delims.lower_bounds {
-                        if *bound > ix {
-                            *bound = ix;
-                        }
+        if let Some((ix, el)) = found {
+            for above in &self.delims.stack[ix + 1..] {
+                self.marks[above.start as usize].kind = K::Text;
+            }
+            self.delims.stack.truncate(ix);
+            if self.delims.max_bound > ix {
+                for bound in &mut self.delims.lower_bounds {
+                    if *bound > ix {
+                        *bound = ix;
                     }
-                    self.delims.max_bound = ix;
                 }
-                Some(el)
+                self.delims.max_bound = ix;
             }
-            None => {
-                let len = self.delims.stack.len();
-                self.delims.set_lowerbound(c, count, both, len);
-                None
-            }
+            Some(el)
+        } else {
+            let len = self.delims.stack.len();
+            self.delims.set_lowerbound(c, count, both, len);
+            None
         }
     }
 
@@ -1460,7 +1468,8 @@ impl Inlines {
         self.tildes = stack;
     }
 
-    fn emit<'a>(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'a, Mdast>, gfm: bool) {
+    #[expect(clippy::too_many_lines, reason = "the hot loop over marks")]
+    fn emit(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'_, Mdast>, gfm: bool) {
         let text = ctx.text;
         let mut acc = std::mem::take(&mut self.acc);
         acc.active = false;
@@ -1565,10 +1574,11 @@ impl Inlines {
         self.frames = frames;
     }
 
-    fn emit_construct<'a>(
+    #[expect(clippy::too_many_lines, reason = "one arm per inline construct")]
+    fn emit_construct(
         &mut self,
         ctx: &Ctx<'_>,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         m: &Mark,
         autolinks: bool,
     ) -> Option<(u32, u32, u32)> {
@@ -1703,64 +1713,54 @@ impl Inlines {
                         b.alloc_string(&alt)
                     };
                     self.alt = alt;
-                    match info.reference {
-                        Some(kind) => {
-                            let identifier = self.val_ref(ctx, b, info.identifier);
-                            let label = self.val_ref(ctx, b, info.label);
-                            b.add_leaf_with_position(
-                                MdastNodeType::ImageReference as u8,
-                                pos,
-                                &encode_image_reference_data(identifier, label, kind, alt_ref),
-                            );
-                        }
-                        None => {
-                            let url = self.val_ref(ctx, b, info.url);
-                            let title = self.val_ref(ctx, b, info.title);
-                            b.add_leaf_with_position(
-                                MdastNodeType::Image as u8,
-                                pos,
-                                &ImageData {
-                                    url,
-                                    alt: alt_ref,
-                                    title,
-                                }
-                                .to_bytes(),
-                            );
-                        }
+                    if let Some(kind) = info.reference {
+                        let identifier = self.val_ref(ctx, b, info.identifier);
+                        let label = self.val_ref(ctx, b, info.label);
+                        b.add_leaf_with_position(
+                            MdastNodeType::ImageReference as u8,
+                            pos,
+                            &encode_image_reference_data(identifier, label, kind, alt_ref),
+                        );
+                    } else {
+                        let url = self.val_ref(ctx, b, info.url);
+                        let title = self.val_ref(ctx, b, info.title);
+                        b.add_leaf_with_position(
+                            MdastNodeType::Image as u8,
+                            pos,
+                            &ImageData {
+                                url,
+                                alt: alt_ref,
+                                title,
+                            }
+                            .to_bytes(),
+                        );
                     }
                     return None;
                 }
                 let leaf = self.inert(m.child);
-                let id = match info.reference {
-                    Some(kind) => {
-                        let identifier = self.val_ref(ctx, b, info.identifier);
-                        let label = self.val_ref(ctx, b, info.label);
-                        let data = ReferenceData {
-                            identifier,
-                            label,
-                            reference_kind: kind,
-                            _pad: [0; 3],
-                        }
-                        .to_bytes();
-                        if leaf {
-                            b.add_leaf_with_position(MdastNodeType::LinkReference as u8, pos, &data)
-                        } else {
-                            b.open_node_with_position(
-                                MdastNodeType::LinkReference as u8,
-                                pos,
-                                &data,
-                            )
-                        }
+                let id = if let Some(kind) = info.reference {
+                    let identifier = self.val_ref(ctx, b, info.identifier);
+                    let label = self.val_ref(ctx, b, info.label);
+                    let data = ReferenceData {
+                        identifier,
+                        label,
+                        reference_kind: kind,
+                        _pad: [0; 3],
                     }
-                    None => {
-                        let url = self.val_ref(ctx, b, info.url);
-                        let title = self.val_ref(ctx, b, info.title);
-                        let data = LinkData { url, title }.to_bytes();
-                        if leaf {
-                            b.add_leaf_with_position(MdastNodeType::Link as u8, pos, &data)
-                        } else {
-                            b.open_node_with_position(MdastNodeType::Link as u8, pos, &data)
-                        }
+                    .to_bytes();
+                    if leaf {
+                        b.add_leaf_with_position(MdastNodeType::LinkReference as u8, pos, &data)
+                    } else {
+                        b.open_node_with_position(MdastNodeType::LinkReference as u8, pos, &data)
+                    }
+                } else {
+                    let url = self.val_ref(ctx, b, info.url);
+                    let title = self.val_ref(ctx, b, info.title);
+                    let data = LinkData { url, title }.to_bytes();
+                    if leaf {
+                        b.add_leaf_with_position(MdastNodeType::Link as u8, pos, &data)
+                    } else {
+                        b.open_node_with_position(MdastNodeType::Link as u8, pos, &data)
                     }
                 };
                 if leaf {
@@ -1797,10 +1797,10 @@ impl Inlines {
         true
     }
 
-    fn only_text_child<'a>(
+    fn only_text_child(
         &self,
         ctx: &Ctx<'_>,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         parent: u32,
         from: u32,
         to: u32,
@@ -1816,7 +1816,7 @@ impl Inlines {
         }
     }
 
-    fn val_ref<'a>(&self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'a, Mdast>, v: Val) -> StringRef {
+    fn val_ref(&self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'_, Mdast>, v: Val) -> StringRef {
         match v {
             Val::Empty => StringRef::empty(),
             Val::Src(a, e) => ctx.str_ref(&self.segs, b, a, e),
@@ -1859,18 +1859,13 @@ impl Inlines {
                     alt.push_str(&self.synth[m.data as usize..(m.data + m.child) as usize]);
                 }
                 K::LiteralBackslash => alt.push('\\'),
-                K::Code if m.flags == CODE_SYNTH => {
+                K::Code | K::Html if m.flags == CODE_SYNTH => {
                     alt.push_str(&self.synth[m.data as usize..m.child as usize]);
                 }
-                K::Code => alt.push_str(&text[m.data as usize..m.child as usize]),
-                K::Html if m.flags == CODE_SYNTH => {
-                    alt.push_str(&self.synth[m.data as usize..m.child as usize]);
-                }
-                K::Html => alt.push_str(&text[m.pos as usize..m.end as usize]),
+                K::Code | K::SoftWs => alt.push_str(&text[m.data as usize..m.child as usize]),
+                K::Html | K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
-                K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Expr => self.mdx_alt_expression(ctx, &m, alt),
-                K::SoftWs => alt.push_str(&text[m.data as usize..m.child as usize]),
                 K::HardBreak if m.flags & SOFT != 0 => {
                     alt.push_str(&text[(m.pos + m.count) as usize..m.data as usize]);
                 }
@@ -1989,11 +1984,11 @@ impl TextAcc {
     }
 
     #[inline]
-    fn value_ref<'a>(
+    fn value_ref(
         &self,
         ctx: &Ctx<'_>,
         segs: &[Seg],
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         a: u32,
         e: u32,
     ) -> StringRef {
@@ -2005,11 +2000,11 @@ impl TextAcc {
     }
 
     #[inline(always)]
-    fn finish<'a>(
+    fn finish(
         &mut self,
         ctx: &Ctx<'_>,
         segs: &[Seg],
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         a: u32,
         e: u32,
         autolinks: bool,
@@ -2024,11 +2019,11 @@ impl TextAcc {
     }
 
     #[inline(never)]
-    fn finish_slow<'a>(
+    fn finish_slow(
         &mut self,
         ctx: &Ctx<'_>,
         segs: &[Seg],
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         a: u32,
         e: u32,
         autolinks: bool,
@@ -2038,11 +2033,11 @@ impl TextAcc {
     }
 
     #[inline]
-    fn flush<'a>(
+    fn flush(
         &mut self,
         ctx: &Ctx<'_>,
         segs: &[Seg],
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         autolinks: bool,
     ) {
         if !self.active {
@@ -2060,7 +2055,7 @@ impl TextAcc {
     }
 
     #[inline(never)]
-    fn flush_slow<'a>(&mut self, ctx: &Ctx<'_>, segs: &[Seg], b: &mut DocumentBuilder<'a, Mdast>) {
+    fn flush_slow(&mut self, ctx: &Ctx<'_>, segs: &[Seg], b: &mut DocumentBuilder<'_, Mdast>) {
         let len = if self.clean {
             self.end - self.start
         } else {
@@ -2078,11 +2073,11 @@ impl TextAcc {
     }
 
     #[inline(never)]
-    fn flush_autolinks<'a>(
+    fn flush_autolinks(
         &mut self,
         ctx: &Ctx<'_>,
         segs: &[Seg],
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
     ) -> bool {
         if !self.find_autolinks(ctx.text) {
             return false;
@@ -2186,7 +2181,7 @@ fn push_emails(items: &mut Vec<(u32, u32, &'static str)>, value: &[u8], a: usize
 
 impl Ctx<'_> {
     #[inline(always)]
-    fn add_text<'a>(&self, b: &mut DocumentBuilder<'a, Mdast>, start: u32, end: u32) {
+    fn add_text(&self, b: &mut DocumentBuilder<'_, Mdast>, start: u32, end: u32) {
         let (start, end) = (self.base + start, self.base + end);
         b.add_leaf_with_position(
             MdastNodeType::Text as u8,
@@ -2223,10 +2218,10 @@ impl Ctx<'_> {
     }
 
     #[inline(always)]
-    fn str_ref<'a>(
+    fn str_ref(
         &self,
         segs: &[Seg],
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         start: u32,
         end: u32,
     ) -> StringRef {

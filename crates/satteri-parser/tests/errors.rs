@@ -1,11 +1,11 @@
 use satteri_parser::Options;
 
 fn parse(md: &str) {
-    satteri_parser::parse(md, Options::empty());
+    let _ = satteri_parser::parse(md, Options::empty());
 }
 
 fn parse_all_options(md: &str) {
-    satteri_parser::parse(md, Options::all());
+    let _ = satteri_parser::parse(md, Options::all());
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn test_fuzzer_input_12() {
 #[test]
 fn test_fuzzer_input_13() {
     // Does not fail with Options::all():
-    satteri_parser::parse(
+    let _ = satteri_parser::parse(
         ".\r> ^](\r\u{c}\r\0\0\r.\r[^\0\0\\\0\0\0^^^^^]",
         Options::ENABLE_FOOTNOTES,
     );

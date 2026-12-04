@@ -24,6 +24,10 @@ pub(crate) fn is_mdx_unicode_whitespace(s: &[u8], ix: usize) -> bool {
     )
 }
 
+#[expect(
+    clippy::match_same_arms,
+    reason = "ASCII, the common case, is tested first"
+)]
 pub(crate) fn char_len_utf8(b: u8) -> usize {
     match b {
         0x00..=0x7F => 1,
@@ -75,9 +79,8 @@ fn slash_is_regex(bytes: &[u8], pos: usize) -> bool {
     while i > 0 {
         i -= 1;
         match bytes[i] {
-            b' ' | b'\t' | b'\n' | b'\r' => continue,
-            b')' | b']' => return false,
-            b'"' | b'\'' | b'`' => return false,
+            b' ' | b'\t' | b'\n' | b'\r' => {}
+            b')' | b']' | b'"' | b'\'' | b'`' => return false,
             b'+' if i > 0 && bytes[i - 1] == b'+' => return false,
             b'-' if i > 0 && bytes[i - 1] == b'-' => return false,
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$' => {
@@ -232,6 +235,10 @@ pub(crate) fn scan_mdx_expression_end(bytes: &[u8], inline: bool) -> Option<usiz
     scan_mdx_expression_end_inner(bytes, inline, None, false, true, 0)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one byte state machine whose states share the scan's locals"
+)]
 fn scan_mdx_expression_end_inner(
     bytes: &[u8],
     inline: bool,
@@ -404,12 +411,7 @@ fn scan_mdx_expression_end_inner(
                     mark_op!();
                 }
             }
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'0'..=b'9' => {
-                reject_if_lazy!();
-                ix += 1;
-                mark_value!();
-            }
-            b')' | b']' => {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'0'..=b'9' | b')' | b']' => {
                 reject_if_lazy!();
                 ix += 1;
                 mark_value!();
@@ -424,14 +426,14 @@ fn scan_mdx_expression_end_inner(
     None
 }
 
-fn scan_to_line_end(bytes: &[u8], start: usize) -> Option<usize> {
+fn scan_to_line_end(bytes: &[u8], start: usize) -> usize {
     let rest = &bytes[start..];
     let len = match memchr::memchr2(b'\n', b'\r', rest) {
         Some(i) if rest[i] == b'\r' && rest.get(i + 1) == Some(&b'\n') => i + 2,
         Some(i) => i + 1,
         None => rest.len(),
     };
-    Some(start + len)
+    start + len
 }
 
 pub(crate) fn scan_mdx_jsx_tag_end(bytes: &[u8]) -> Option<usize> {
@@ -445,6 +447,10 @@ pub(crate) fn scan_mdx_jsx_tag_end_in(
     scan_mdx_jsx_tag_end_inner(bytes, container_check, 0)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one byte state machine whose states share the scan's locals"
+)]
 fn scan_mdx_jsx_tag_end_inner(
     bytes: &[u8],
     container_check: Option<ContainerLineCheck<'_>>,
@@ -830,11 +836,7 @@ pub(crate) fn scan_mdx_esm(bytes: &[u8]) -> Option<usize> {
                 }
             }
             b' ' | b'\t' => ix += 1,
-            b')' | b']' | b'}' => {
-                prev_was_value = true;
-                ix += 1;
-            }
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'0'..=b'9' => {
+            b')' | b']' | b'}' | b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'0'..=b'9' => {
                 prev_was_value = true;
                 ix += 1;
             }
@@ -906,7 +908,7 @@ pub(crate) fn scan_mdx_jsx_block(
         return None;
     }
 
-    scan_to_line_end(bytes, pos)
+    Some(scan_to_line_end(bytes, pos))
 }
 
 pub(crate) fn scan_mdx_expression_block(
@@ -953,7 +955,7 @@ pub(crate) fn scan_mdx_expression_block(
         return None;
     }
 
-    scan_to_line_end(bytes, ix)
+    Some(scan_to_line_end(bytes, ix))
 }
 
 pub(crate) fn scan_mdx_inline_expression(bytes: &[u8]) -> Option<(usize, usize, usize)> {
@@ -981,6 +983,10 @@ pub(crate) fn scan_mdx_inline_jsx(bytes: &[u8]) -> Option<usize> {
     scan_mdx_inline_jsx_inner(bytes, None)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one byte state machine whose states share the scan's locals"
+)]
 fn scan_mdx_inline_jsx_inner(
     bytes: &[u8],
     container_check: Option<ContainerLineCheck<'_>>,

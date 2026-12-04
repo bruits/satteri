@@ -316,16 +316,12 @@ fn scan_attributes(
                 pair(Text::Src(start, end), Text::Src(value, i));
                 Attr::Between
             }
-            Attr::Unquoted(..) => {
-                i += len;
-                state
-            }
             Attr::Quoted(quote, start, end, value) if c == quote => {
                 pair(Text::Src(start, end), Text::Src(value, i));
                 i += 1;
                 Attr::QuotedAfter
             }
-            Attr::Quoted(..) => {
+            Attr::Unquoted(..) | Attr::Quoted(..) => {
                 i += len;
                 state
             }

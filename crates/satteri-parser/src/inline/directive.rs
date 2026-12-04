@@ -78,10 +78,10 @@ impl Inlines {
     }
 
     #[inline(never)]
-    pub(super) fn emit_text_directive<'a>(
+    pub(super) fn emit_text_directive(
         &self,
         ctx: &Ctx<'_>,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         m: &Mark,
         pos: NodePosition,
     ) -> Option<(u32, u32, u32)> {

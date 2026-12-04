@@ -103,19 +103,16 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         let mut term = p;
         term.flags |= DESCRIPTION_TERM | HAS_ATTRIBUTES;
         term.end = end as u32;
-        let list = match reopens {
-            Some((list, _)) => {
-                self.out.items.remove(record - 1);
-                self.out.items[record - 1] = term;
-                list as usize
-            }
-            None => {
-                let mut list = Block::new(Kind::DescriptionList, p.start as usize);
-                list.end = end as u32;
-                self.out.items[record] = list;
-                self.out.items.push(term);
-                record
-            }
+        let list = if let Some((list, _)) = reopens {
+            self.out.items.remove(record - 1);
+            self.out.items[record - 1] = term;
+            list as usize
+        } else {
+            let mut list = Block::new(Kind::DescriptionList, p.start as usize);
+            list.end = end as u32;
+            self.out.items[record] = list;
+            self.out.items.push(term);
+            record
         };
         self.closed_description_list = None;
         self.container_mut(depth).last_child = list as u32;

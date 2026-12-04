@@ -139,6 +139,18 @@ pub(crate) struct Blocks {
     pub mdx_errors: Vec<(usize, String)>,
 }
 
+/// What opening blocks left for the rest of a line.
+#[derive(Clone, Copy)]
+struct LineBlocks {
+    depth: usize,
+    leaf_is_container: bool,
+    opened: bool,
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent parser state flags, each read on its own"
+)]
 #[derive(Clone, Copy)]
 struct Open {
     kind: Kind,
@@ -205,6 +217,10 @@ struct Leaf {
     last_indented_end: u32,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent parser state flags, each read on its own"
+)]
 struct Parser<'a, 'd, const MDX: bool> {
     text: &'a str,
     src: &'a [u8],
@@ -242,6 +258,12 @@ struct Parser<'a, 'd, const MDX: bool> {
 }
 
 impl Blocks {
+    /// `block`'s index in `items`, taken from its address so a loop over `items` carries no counter.
+    pub(crate) fn record_of(&self, block: &Block) -> u32 {
+        ((std::ptr::from_ref(block).addr() - self.items.as_ptr().addr()) / size_of::<Block>())
+            as u32
+    }
+
     pub(crate) fn clear(&mut self) {
         self.items.clear();
         self.lines.clear();
@@ -270,6 +292,10 @@ pub(crate) fn parse_blocks(
 }
 
 /// MDX documents get their own instance of the line parser, so plain Markdown pays nothing for its rules.
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds the parser, runs its line loop and closes what the input left open"
+)]
 fn parse_blocks_with<const MDX: bool>(
     source: &str,
     options: u32,
@@ -770,7 +796,7 @@ static START: [u8; 256] = {
     t
 };
 
-impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
+impl<const MDX: bool> Parser<'_, '_, MDX> {
     /// Indent that makes indented code; MDX has none, so any indent may start a block.
     const INDENTED: u32 = if MDX { u32::MAX } else { CODE_INDENT };
 
@@ -900,28 +926,25 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             return false;
         }
         self.root.last_line_blank = false;
-        let record = match leaf {
-            Some(mut l) => {
-                l.last_line_blank = false;
-                self.leaf = Some(l);
-                l.record as usize
-            }
-            None => {
-                self.root.has_child = true;
-                self.root.last_child_blank = false;
-                self.root.last_child_inner_blank = false;
-                let mut b = Block::new(Kind::Paragraph, i);
-                b.first_line = self.out.lines.len() as u32;
-                self.out.items.push(b);
-                let record = self.out.items.len() - 1;
-                self.leaf = Some(Leaf {
-                    kind: LeafKind::Paragraph,
-                    record: record as u32,
-                    last_line_blank: false,
-                    last_indented_end: 0,
-                });
-                record
-            }
+        let record = if let Some(mut l) = leaf {
+            l.last_line_blank = false;
+            self.leaf = Some(l);
+            l.record as usize
+        } else {
+            self.root.has_child = true;
+            self.root.last_child_blank = false;
+            self.root.last_child_inner_blank = false;
+            let mut b = Block::new(Kind::Paragraph, i);
+            b.first_line = self.out.lines.len() as u32;
+            self.out.items.push(b);
+            let record = self.out.items.len() - 1;
+            self.leaf = Some(Leaf {
+                kind: LeafKind::Paragraph,
+                record: record as u32,
+                last_line_blank: false,
+                last_indented_end: 0,
+            });
+            record
         };
         let content_start = if leaf.is_some() { start } else { i };
         self.out.lines.push(Span::new(content_start, end));
@@ -962,6 +985,21 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         if self.open.is_empty() && self.root_fast_line(start, end) {
             return;
         }
+        self.start_line(start, end);
+        let (matched, all_matched) = self.match_containers();
+        let Some(leaf_matched) = self.continue_leaf(matched, all_matched) else {
+            return;
+        };
+        let Some(blocks) =
+            self.open_new_blocks(matched, all_matched, leaf_matched, after_empty_item)
+        else {
+            return;
+        };
+        self.add_line_text(blocks, matched);
+    }
+
+    #[inline(always)]
+    fn start_line(&mut self, start: usize, end: usize) {
         self.line_start = start;
         self.line_end = end;
         self.offset = start;
@@ -970,7 +1008,11 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         self.first_nonspace = start;
         self.first_nonspace_column = 0;
         self.blank = false;
+    }
 
+    /// How many open containers the line continues, and whether that is all of them.
+    #[inline(always)]
+    fn match_containers(&mut self) -> (usize, bool) {
         let mut matched = 0;
         let mut all_matched = true;
         while matched < self.open.len() {
@@ -1023,7 +1065,12 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             }
             matched += 1;
         }
+        (matched, all_matched)
+    }
 
+    /// Whether the open leaf continues; `None` when it takes the whole line.
+    #[inline(always)]
+    fn continue_leaf(&mut self, matched: usize, all_matched: bool) -> Option<bool> {
         self.after_prefixes = self.offset;
         let mut leaf_matched = false;
         if all_matched && let Some(leaf) = self.leaf {
@@ -1037,7 +1084,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                         self.leaf_end(self.line_end);
                         self.leaf_settled = true;
                         self.close_leaf();
-                        return;
+                        return None;
                     }
                     let mut i = indent;
                     while i > 0 && is_space_or_tab(self.peek(self.offset)) {
@@ -1049,7 +1096,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                     }
                     self.add_leaf_line(self.offset);
                     self.set_blank_flags(self.open.len(), true);
-                    return;
+                    return None;
                 }
                 LeafKind::Indented => {
                     if self.indent >= CODE_INDENT {
@@ -1069,19 +1116,34 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                         && self.options & ENABLE_DIRECTIVE != 0
                         && self.close_directive_fence(matched)
                     {
-                        return;
+                        return None;
                     }
                 }
                 LeafKind::Paragraph | LeafKind::Table => leaf_matched = !self.blank,
                 LeafKind::Mdx(end) => {
                     if self.mdx_continue(end) {
-                        return;
+                        return None;
                     }
                     leaf_matched = !self.blank;
                 }
             }
         }
+        Some(leaf_matched)
+    }
 
+    /// Opens the blocks the line starts; `None` when one of them takes the whole line.
+    #[inline(always)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "tries each block start in CommonMark's order, which is the logic"
+    )]
+    fn open_new_blocks(
+        &mut self,
+        matched: usize,
+        all_matched: bool,
+        leaf_matched: bool,
+        after_empty_item: bool,
+    ) -> Option<LineBlocks> {
         let mut depth = matched;
         let mut leaf_is_container = leaf_matched;
         if self.options & ENABLE_DIRECTIVE != 0
@@ -1116,7 +1178,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             let class = START[c as usize];
             if !indented && class & MAY_START == 0 {
                 if MDX && class & MAY_START_ESM != 0 && self.mdx_esm(&mut depth) {
-                    return;
+                    return None;
                 }
                 break;
             }
@@ -1139,7 +1201,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 self.add_container(&mut depth, Kind::Blockquote, start);
                 self.open[depth - 1].marker_line_end = self.line_end as u32;
                 if self.options & ENABLE_GITHUB_ALERTS != 0 && self.open_alert(&mut depth) {
-                    return;
+                    return None;
                 }
                 leaf_is_container = false;
                 opened = true;
@@ -1153,7 +1215,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 let start = self.first_nonspace;
                 self.add_heading(&mut depth, level, start);
                 self.set_blank_flags(depth, false);
-                return;
+                return None;
             }
             if !indented
                 && (c == b'`' || c == b'~')
@@ -1163,7 +1225,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 let indent = self.indent;
                 self.add_fenced_code(&mut depth, c, len, indent, start);
                 self.set_blank_flags(depth, false);
-                return;
+                return None;
             }
             if !indented
                 && c == b'$'
@@ -1171,11 +1233,11 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 && self.open_math(&mut depth)
             {
                 self.set_blank_flags(depth, false);
-                return;
+                return None;
             }
             if MDX && matches!(c, b'<' | b'{') {
                 if self.mdx_flow(&mut depth, c) {
-                    return;
+                    return None;
                 }
             } else if !indented
                 && c == b'<'
@@ -1203,7 +1265,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             {
                 if self.make_setext(level) {
                     self.set_blank_flags(depth, false);
-                    return;
+                    return None;
                 }
                 leaf_is_container = false;
             }
@@ -1216,7 +1278,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 b.end = self.line_end as u32;
                 self.push_child(depth, b);
                 self.set_blank_flags(depth, false);
-                return;
+                return None;
             }
             if !indented
                 && (c == b':' || c == b'~')
@@ -1241,7 +1303,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 && self.options & ENABLE_DIRECTIVE != 0
                 && self.directive_line(&mut depth, indented, leaf_is_container)
             {
-                return;
+                return None;
             }
             if indented && (opened || !maybe_lazy) && !self.blank {
                 // Micromark rejects lazy lines for indented code right after a closed quote or item.
@@ -1271,7 +1333,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 && self.try_table()
             {
                 self.set_blank_flags(depth, false);
-                return;
+                return None;
             }
             if !indented
                 && c == b'['
@@ -1298,10 +1360,23 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             }
             break;
         }
+        Some(LineBlocks {
+            depth,
+            leaf_is_container,
+            opened,
+        })
+    }
 
+    #[inline(always)]
+    fn add_line_text(&mut self, blocks: LineBlocks, matched: usize) {
         self.find_first_nonspace();
         let blank = self.blank;
 
+        let LineBlocks {
+            mut depth,
+            leaf_is_container,
+            opened,
+        } = blocks;
         if !opened
             && !leaf_is_container
             && depth == matched
@@ -1326,14 +1401,15 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         if leaf_is_container && let Some(leaf) = self.leaf {
             self.set_blank_flags(depth, blank);
             match leaf.kind {
-                LeafKind::Paragraph => self.add_leaf_line(self.offset),
+                LeafKind::Paragraph | LeafKind::Fenced { .. } | LeafKind::Mdx(_) => {
+                    self.add_leaf_line(self.offset);
+                }
                 LeafKind::Indented => {
                     self.add_leaf_line(self.offset);
                     if self.one_line_code == Some(leaf.record) {
                         self.close_leaf();
                     }
                 }
-                LeafKind::Fenced { .. } => self.add_leaf_line(self.offset),
                 LeafKind::Html(t) => {
                     self.add_leaf_line(self.offset);
                     if self.html_ends(t) {
@@ -1342,7 +1418,6 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                     }
                 }
                 LeafKind::Table => self.add_table_row(),
-                LeafKind::Mdx(_) => self.add_leaf_line(self.offset),
             }
             return;
         }
@@ -1361,13 +1436,14 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         self.add_leaf_line(self.first_nonspace);
     }
 
+    #[inline(always)]
     fn set_blank_flags(&mut self, depth: usize, blank: bool) {
         let line = self.line_number;
         if let Some(leaf) = self.leaf.as_mut()
             && self.open.len() == depth
         {
             leaf.last_line_blank = blank && !matches!(leaf.kind, LeafKind::Fenced { .. });
-            for c in self.open.iter_mut() {
+            for c in &mut self.open {
                 c.last_line_blank = false;
             }
             self.root.last_line_blank = false;
@@ -1387,7 +1463,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 && !container.has_child
                 && container.start_line == line);
         if depth > 0 {
-            for c in self.open[..depth - 1].iter_mut() {
+            for c in &mut self.open[..depth - 1] {
                 c.last_line_blank = false;
             }
             self.root.last_line_blank = false;
@@ -1495,6 +1571,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         });
     }
 
+    #[inline(always)]
     fn leaf_block_mut(&mut self) -> &mut Block {
         let record = self.leaf.as_ref().map_or(0, |l| l.record as usize);
         &mut self.out.items[record]
@@ -1567,8 +1644,8 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
                 b.end = last_indented;
             }
             LeafKind::Fenced { .. } if !std::mem::take(&mut self.leaf_settled) => {
-                let lead = &self.src[self.after_prefixes..self.line_end];
-                let indent: usize = lead
+                let after_prefixes = &self.src[self.after_prefixes..self.line_end];
+                let indent: usize = after_prefixes
                     .iter()
                     .take_while(|&&c| is_space_or_tab(c))
                     .map(|&c| if c == b'\t' { 4 } else { 1 })
@@ -1812,6 +1889,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             .all(|&c| is_space_or_tab(c))
     }
 
+    #[inline(always)]
     fn add_fenced_code(&mut self, depth: &mut usize, ch: u8, len: u32, indent: u32, start: usize) {
         let info_start = {
             let mut i = start + len as usize;
@@ -1931,7 +2009,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
             let mut num: u32 = 0;
             let mut digits = 0;
             while digits < 9 && self.peek(pos).is_ascii_digit() {
-                num = num * 10 + (self.peek(pos) - b'0') as u32;
+                num = num * 10 + u32::from(self.peek(pos) - b'0');
                 pos += 1;
                 digits += 1;
             }
@@ -2075,7 +2153,7 @@ impl<'a, const MDX: bool> Parser<'a, '_, MDX> {
         if i >= self.line_end || i == s + 2 || self.peek(i + 1) != b':' {
             return None;
         }
-        if self.src[s + 2..i].iter().all(|b| b.is_ascii_whitespace()) {
+        if self.src[s + 2..i].iter().all(u8::is_ascii_whitespace) {
             return None;
         }
         let mut after = i + 2;
@@ -2485,7 +2563,7 @@ fn scan_tag(s: &[u8]) -> Option<usize> {
     if s.get(1) == Some(&b'/') {
         i = 2;
         let name_start = i;
-        if !s.get(i).is_some_and(|b| b.is_ascii_alphabetic()) {
+        if !s.get(i).is_some_and(u8::is_ascii_alphabetic) {
             return None;
         }
         while i < s.len() && (s[i].is_ascii_alphanumeric() || s[i] == b'-') {
@@ -2499,7 +2577,7 @@ fn scan_tag(s: &[u8]) -> Option<usize> {
         }
         return (s.get(i) == Some(&b'>')).then_some(i + 1);
     }
-    if !s.get(i).is_some_and(|b| b.is_ascii_alphabetic()) {
+    if !s.get(i).is_some_and(u8::is_ascii_alphabetic) {
         return None;
     }
     while i < s.len() && (s[i].is_ascii_alphanumeric() || s[i] == b'-') {

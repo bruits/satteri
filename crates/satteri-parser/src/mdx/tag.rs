@@ -29,11 +29,11 @@ pub(crate) fn dedent_expression_continuation(
     s: &str,
     container_content_col: usize,
 ) -> Cow<'_, str> {
+    const INDENT: usize = 2;
+    const TAB_SIZE: usize = 4;
     if !s.contains('\n') && !s.contains('\r') {
         return Cow::Borrowed(s);
     }
-    const INDENT: usize = 2;
-    const TAB_SIZE: usize = 4;
     let base_col = if container_content_col == 0 {
         1
     } else {
@@ -177,9 +177,7 @@ fn strip_attr_continuation_indent(s: &str) -> Cow<'_, str> {
         if c == '\n' || c == '\r' {
             result.push(c);
             at_line_start = true;
-        } else if at_line_start && (c == ' ' || c == '\t') {
-            continue;
-        } else {
+        } else if !at_line_start || (c != ' ' && c != '\t') {
             at_line_start = false;
             result.push(c);
         }
@@ -187,11 +185,11 @@ fn strip_attr_continuation_indent(s: &str) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
-pub(crate) fn parse_jsx_tag<'a>(
-    raw: &'a str,
+pub(crate) fn parse_jsx_tag(
+    raw: &str,
     container_content_col: usize,
     extra_strip_cols: usize,
-) -> JsxTag<'a> {
+) -> JsxTag<'_> {
     let s = raw.trim();
     if let Some(rest) = s.strip_prefix("</") {
         return JsxTag {
@@ -295,11 +293,15 @@ fn extract_opening_tag(text: &str) -> &str {
     text
 }
 
-fn parse_jsx_attrs<'a>(
-    text: &'a str,
+#[expect(
+    clippy::too_many_lines,
+    reason = "one byte state machine whose states share the scan's locals"
+)]
+fn parse_jsx_attrs(
+    text: &str,
     container_content_col: usize,
     extra_strip_cols: usize,
-) -> Vec<JsxAttr<'a>> {
+) -> Vec<JsxAttr<'_>> {
     let tag = extract_opening_tag(text);
     let bytes = tag.as_bytes();
     let len = bytes.len();

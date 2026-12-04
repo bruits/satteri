@@ -1,5 +1,14 @@
 //! Single-pass Markdown parser that writes Sätteri's MDAST arena directly.
 #![forbid(unsafe_code)]
+#![warn(clippy::pedantic)]
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "offsets are u32 like the arena's, and parse_document rejects sources over 4 GiB"
+)]
+#![allow(
+    clippy::inline_always,
+    reason = "each one is measured: LLVM outlines these hot helpers otherwise"
+)]
 
 mod attributes;
 mod block;
@@ -70,6 +79,11 @@ impl Span {
 /// Parse `source` into an owned MDAST arena with positions, and MDX errors as (byte offset, message) sorted by offset.
 ///
 /// Offsets are relative to [`strip_leading_bom`]`(source)`.
+///
+/// # Panics
+///
+/// If `source` is longer than 4 GiB, as offsets are stored in 32 bits.
+#[must_use]
 pub fn parse(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, String)>) {
     let (document, errors) = parse_document(source, options, true, None);
     (document.into_owned(), errors)
@@ -80,13 +94,22 @@ pub fn parse(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, Strin
 ///
 /// U+0000 is read as U+FFFD, as CommonMark requires. A source containing it is copied, so the document owns its
 /// text and node byte offsets refer to [`Document::source`]; MDX error offsets still refer to `source`.
-pub fn parse_document<'a>(
-    source: &'a str,
+///
+/// # Panics
+///
+/// If `source` is longer than 4 GiB, as offsets are stored in 32 bits.
+#[must_use]
+pub fn parse_document(
+    source: &str,
     options: Options,
     track_positions: bool,
     storage: Option<Arena<Mdast>>,
-) -> (Document<'a, Mdast>, Vec<(usize, String)>) {
+) -> (Document<'_, Mdast>, Vec<(usize, String)>) {
     let source = strip_leading_bom(source);
+    assert!(
+        u32::try_from(source.len()).is_ok(),
+        "sources over 4 GiB are not supported"
+    );
     if memchr::memchr(0, source.as_bytes()).is_some() {
         return parse_replacing_nul(source, options, track_positions, storage);
     }
@@ -123,12 +146,12 @@ fn offset_before_replacing_nul(source: &str, offset: usize) -> usize {
     offset - widened
 }
 
-fn parse_stripped<'a>(
-    source: &'a str,
+fn parse_stripped(
+    source: &str,
     options: Options,
     track_positions: bool,
     storage: Option<Arena<Mdast>>,
-) -> (Document<'a, Mdast>, Vec<(usize, String)>) {
+) -> (Document<'_, Mdast>, Vec<(usize, String)>) {
     let options = options.bits();
     #[cfg(not(feature = "mdx"))]
     let options = options & !ENABLE_MDX;
@@ -187,6 +210,7 @@ pub fn strip_leading_bom(source: &str) -> &str {
 }
 
 /// Decode HTML character references (`&gt;`, `&#x3C;`, …) in `s`, leaving unrecognized `&` runs as they are.
+#[must_use]
 pub fn decode_html_entities(s: &str) -> Cow<'_, str> {
     inline::scan::decode_entities(s)
 }

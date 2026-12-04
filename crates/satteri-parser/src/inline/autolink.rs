@@ -300,8 +300,8 @@ fn split_url(bytes: &[u8], start: usize, end: usize) -> usize {
     if trail == end {
         return end;
     }
-    let opening = bytes[start..trail].iter().filter(|&&b| b == b'(').count();
-    let mut closing = bytes[start..trail].iter().filter(|&&b| b == b')').count();
+    let opening = memchr::memchr_iter(b'(', &bytes[start..trail]).count();
+    let mut closing = memchr::memchr_iter(b')', &bytes[start..trail]).count();
     let mut url_end = trail;
     while opening > closing {
         match bytes[url_end..end].iter().position(|&b| b == b')') {

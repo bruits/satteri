@@ -24,8 +24,8 @@ impl Inlines {
             let q = i + off;
             let len = scan::scan_while(&bytes[q..], |c| c == b'$');
             if len == run {
-                let (mut a, mut b) = (pos + run, q);
-                let inner = &bytes[a..b];
+                let (mut from, mut to) = (pos + run, q);
+                let inner = &bytes[from..to];
                 let lead = if inner.starts_with(b"\r\n") {
                     2
                 } else {
@@ -40,14 +40,14 @@ impl Inlines {
                     && trail > 0
                     && !inner.iter().all(|&c| matches!(c, b' ' | b'\n' | b'\r'))
                 {
-                    a += lead;
-                    b = (b - trail).max(a);
+                    from += lead;
+                    to = (to - trail).max(from);
                 }
                 let mut m = Mark::new(K::Math, pos, q + run);
-                m.data = a as u32;
-                m.child = b as u32;
-                if self.in_table && bytes[a..b].windows(2).any(|w| w == b"\\|") {
-                    let value = String::from_utf8_lossy(&bytes[a..b]).replace("\\|", "|");
+                m.data = from as u32;
+                m.child = to as u32;
+                if self.in_table && bytes[from..to].windows(2).any(|w| w == b"\\|") {
+                    let value = String::from_utf8_lossy(&bytes[from..to]).replace("\\|", "|");
                     if let Val::Synth(sa, sb) = self.synth_val(&value) {
                         m.flags = CODE_SYNTH;
                         m.data = sa;
@@ -64,10 +64,10 @@ impl Inlines {
     }
 
     #[inline(never)]
-    pub(super) fn emit_math<'a>(
+    pub(super) fn emit_math(
         &self,
         ctx: &Ctx<'_>,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         m: &Mark,
         pos: NodePosition,
     ) {

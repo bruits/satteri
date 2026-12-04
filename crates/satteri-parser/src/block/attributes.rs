@@ -422,7 +422,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         let line_start =
             |at: usize| memchr::memrchr2(b'\n', b'\r', &self.src[..at]).map_or(0, |i| i + 1);
         let prefix = &self.src[line_start(open)..open];
-        let markers = prefix.iter().filter(|&&c| c == b'>').count();
+        let markers = memchr::memchr_iter(b'>', prefix).count();
         let ancestors = &stack[1..];
         let mut quotes = 0;
         for (i, frame) in ancestors.iter().enumerate() {

@@ -101,15 +101,14 @@ impl Definitions {
     }
 
     fn source_offset(&self, base: Option<u32>, o: u32) -> u32 {
-        match base {
-            Some(base) => base + o,
-            None => {
-                let i = self
-                    .segs
-                    .partition_point(|&(logical, _)| logical <= o)
-                    .saturating_sub(1);
-                self.segs[i].1 + (o - self.segs[i].0)
-            }
+        if let Some(base) = base {
+            base + o
+        } else {
+            let i = self
+                .segs
+                .partition_point(|&(logical, _)| logical <= o)
+                .saturating_sub(1);
+            self.segs[i].1 + (o - self.segs[i].0)
         }
     }
 
@@ -126,19 +125,18 @@ impl Definitions {
             return self.own(s);
         }
         let (a, e) = (off as u32, (off + s.len()) as u32);
-        match base {
-            Some(base) => DefVal::Source(base + a, e - a),
-            None => {
-                let i = self
-                    .segs
-                    .partition_point(|&(logical, _)| logical <= a)
-                    .saturating_sub(1);
-                let seg_end = self.segs.get(i + 1).map_or(u32::MAX, |&(l, _)| l);
-                if e <= seg_end {
-                    DefVal::Source(self.segs[i].1 + (a - self.segs[i].0), e - a)
-                } else {
-                    self.own(s)
-                }
+        if let Some(base) = base {
+            DefVal::Source(base + a, e - a)
+        } else {
+            let i = self
+                .segs
+                .partition_point(|&(logical, _)| logical <= a)
+                .saturating_sub(1);
+            let seg_end = self.segs.get(i + 1).map_or(u32::MAX, |&(l, _)| l);
+            if e <= seg_end {
+                DefVal::Source(self.segs[i].1 + (a - self.segs[i].0), e - a)
+            } else {
+                self.own(s)
             }
         }
     }
@@ -379,9 +377,9 @@ fn parse_definition(
     Some(def_end)
 }
 
-fn str_ref<'a>(
+fn str_ref(
     definitions: &Definitions,
-    b: &mut DocumentBuilder<'a, Mdast>,
+    b: &mut DocumentBuilder<'_, Mdast>,
     value: DefVal,
 ) -> StringRef {
     match value {
@@ -391,8 +389,8 @@ fn str_ref<'a>(
     }
 }
 
-pub(crate) fn emit_definition<'a>(
-    b: &mut DocumentBuilder<'a, Mdast>,
+pub(crate) fn emit_definition(
+    b: &mut DocumentBuilder<'_, Mdast>,
     definitions: &Definitions,
     definition: &Definition,
 ) {

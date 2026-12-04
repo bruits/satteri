@@ -76,6 +76,7 @@ impl Mdx {
     }
 
     #[inline(never)]
+    #[expect(clippy::too_many_lines, reason = "one arm per MDX block construct")]
     pub(crate) fn emit_block<'a>(
         &mut self,
         source: &'a str,
@@ -189,10 +190,10 @@ impl Mdx {
         self.map = map;
     }
 
-    pub(crate) fn tag<'a>(
+    pub(crate) fn tag(
         &mut self,
         source: &str,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         tag: &JsxTag<'_>,
         at: NodePosition,
         flow: bool,
@@ -224,10 +225,10 @@ impl Mdx {
         }
     }
 
-    fn close<'a>(
+    fn close(
         &mut self,
         source: &str,
-        b: &mut DocumentBuilder<'a, Mdast>,
+        b: &mut DocumentBuilder<'_, Mdast>,
         name: &str,
         at: NodePosition,
     ) {
@@ -285,7 +286,7 @@ impl Mdx {
     }
 
     #[inline(never)]
-    pub(crate) fn drain<'a>(&mut self, source: &str, b: &mut DocumentBuilder<'a, Mdast>) {
+    pub(crate) fn drain(&mut self, source: &str, b: &mut DocumentBuilder<'_, Mdast>) {
         let mut depth = b.stack_depth();
         for open in self.open.iter().rev() {
             if open.depth as usize != depth {
@@ -313,7 +314,7 @@ impl Mdx {
     }
 
     #[inline(never)]
-    pub(crate) fn finish<'a>(&mut self, source: &str, b: &mut DocumentBuilder<'a, Mdast>) {
+    pub(crate) fn finish(&mut self, source: &str, b: &mut DocumentBuilder<'_, Mdast>) {
         while let Some(top) = self.open.last() {
             if !top.reported {
                 let loc = line_col(source, top.offset as usize);

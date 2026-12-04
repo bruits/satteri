@@ -75,12 +75,15 @@ pub(crate) fn try_parse_expression_body(
     }
 
     let first = ret.errors.first()?;
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method's type lives in miette, which is not a direct dependency"
+    )]
     let err_offset = first
         .labels
         .as_ref()
         .and_then(|labels| labels.first().map(|l| l.offset()))
-        .map(|o| o.saturating_sub(1))
-        .unwrap_or(value.len());
+        .map_or(value.len(), |o| o.saturating_sub(1));
     Some((err_offset, first.message.to_string()))
 }
 
@@ -149,6 +152,10 @@ pub(crate) fn try_parse_esm(value: &str, allocator: &mut Allocator) -> Esm {
     }
 
     let error = &ret.errors[0];
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method's type lives in miette, which is not a direct dependency"
+    )]
     let error_offset = error
         .labels
         .as_ref()
