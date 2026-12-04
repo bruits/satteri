@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "Single-pass Markdown parser writing Sätteri's MDAST arena directly."
+exclude = ["tests", "specs", "third_party", "tools"]
 
 [dependencies]
 bitflags = "2"
