@@ -1,10 +1,11 @@
 [package]
 name = "satteri-arena"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 description = "Arena allocator and binary buffer primitives for Sätteri"
 license = "MIT"
 
 [dependencies]
+fearless_simd = { workspace = true }
 memchr = { workspace = true, default-features = true }
 rustc-hash = { workspace = true }

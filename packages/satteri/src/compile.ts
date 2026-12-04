@@ -78,6 +78,30 @@ import { withPluginErrors } from "./visitor-shared.js";
 import { normalizePlugins } from "./plugin.js";
 import type { HastNode, SourceFormat } from "./types.js";
 
+// One char above U+00FF widens the whole string to UTF-16, which napi transcodes far slower than encodeInto.
+const sourceEncoder = new TextEncoder();
+// Below this, encoding costs more than it saves on one-byte strings.
+const ENCODE_SOURCE_FROM_LENGTH = 512;
+const SOURCE_SCRATCH_MAX_BYTES = 8 * 1024 * 1024;
+// Power-of-two sizes: the wasm binding copies a whole scratch buffer on every call.
+const sourceScratchBySize: (Uint8Array | undefined)[] = [];
+
+function withNativeSource<T>(source: string, run: (source: string | Uint8Array) => T): T {
+  if (source.length < ENCODE_SOURCE_FROM_LENGTH) return run(source);
+  const worstCaseBytes = source.length * 3;
+  if (worstCaseBytes > SOURCE_SCRATCH_MAX_BYTES) return run(sourceEncoder.encode(source));
+  const sizeClass = 32 - Math.clz32(worstCaseBytes - 1);
+  const scratch = sourceScratchBySize[sizeClass] ?? new Uint8Array(1 << sizeClass);
+  // Checked out while native code borrows it, since a footnote callback can re-enter.
+  sourceScratchBySize[sizeClass] = undefined;
+  try {
+    const { written } = sourceEncoder.encodeInto(source, scratch);
+    return run(scratch.subarray(0, written));
+  } finally {
+    sourceScratchBySize[sizeClass] = scratch;
+  }
+}
+
 export function markdownToHtml(source: string): MarkdownToHtmlResult;
 export function markdownToHtml<O extends CompileOptions>(
   source: string,
@@ -111,7 +135,9 @@ export function markdownToHtml(
 
   // Without plugins, one NAPI call avoids the handle lifecycle’s extra boundary crossings.
   if (mdastPlugins.length === 0 && hastPlugins.length === 0) {
-    const { html, frontmatter } = markdownToHtmlFast(source, parseOptions, nativeConvertOptions);
+    const { html, frontmatter } = withNativeSource(source, (nativeSource) =>
+      markdownToHtmlFast(nativeSource, parseOptions, nativeConvertOptions),
+    );
     return { html, frontmatter: (frontmatter as Frontmatter | null | undefined) ?? null, data };
   }
 
@@ -294,11 +320,13 @@ function toJsImpl(
 
   // Without plugins, one NAPI call avoids the handle lifecycle’s extra boundary crossings.
   if (mdastPlugins.length === 0 && hastPlugins.length === 0) {
-    const { code, frontmatter } = (mdx ? mdxToJsFast : markdownToJsFast)(
-      source,
-      parseOptions,
-      mdxOptions,
-      nativeConvertOptions,
+    const { code, frontmatter } = withNativeSource(source, (nativeSource) =>
+      (mdx ? mdxToJsFast : markdownToJsFast)(
+        nativeSource,
+        parseOptions,
+        mdxOptions,
+        nativeConvertOptions,
+      ),
     );
     return { code, frontmatter: (frontmatter as Frontmatter | null | undefined) ?? null, data };
   }

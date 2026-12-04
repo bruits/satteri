@@ -224,6 +224,14 @@ export interface JsOptimizeStaticConfig {
   ignoreElements?: Array<string>
 }
 
+export interface JsSerializeOptions {
+  /**
+   * Write offsets in UTF-8 bytes for `Arena::from_raw_buffer` in Rust, which
+   * `MdastReader` and `HastReader` refuse. Default: `false`.
+   */
+  byteOffsets?: boolean
+}
+
 /** A subscription passed from JS. */
 export interface JsSubscription {
   nodeType: number
@@ -256,13 +264,13 @@ export interface MarkdownHtmlOneShot {
  * path makes (createMdast, getFrontmatter, convertToHast, dropMdast, render,
  * dropHast → just one call).
  */
-export declare function markdownToHtmlFast(source: string, parseOptions: number, convertOptions?: JsConvertOptions | undefined | null): MarkdownHtmlOneShot
+export declare function markdownToHtmlFast(source: string | Uint8Array, parseOptions: number, convertOptions?: JsConvertOptions | undefined | null): MarkdownHtmlOneShot
 
 /**
  * Plain-Markdown variant of [`mdx_to_js_fast`]: MDX syntax stays literal text.
  * Used by `markdownToJs` when the caller didn't configure any plugins.
  */
-export declare function markdownToJsFast(source: string, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
+export declare function markdownToJsFast(source: string | Uint8Array, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
 
 /**
  * Collect the concatenated text content of an MDAST node and all its descendants.
@@ -285,7 +293,7 @@ export interface MdxJsOneShot {
  * single NAPI roundtrip. Used by `mdxToJs` when the caller didn't configure
  * any plugins. Skips 5 of the 6 NAPI crossings the handle-based path makes.
  */
-export declare function mdxToJsFast(source: string, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
+export declare function mdxToJsFast(source: string | Uint8Array, parseOptions: number, options?: JsMdxOptions | undefined | null, convertOptions?: JsConvertOptions | undefined | null): MdxJsOneShot
 
 /** Parse ESM (import/export statements) and return ESTree-compatible AST as JSON. */
 export declare function parseEsm(source: string): string | null
@@ -331,7 +339,7 @@ export interface RenderHtmlOneShot {
  * reader from. The kind tag in the header tells the JS side whether to
  * pick `MdastReader` or `HastReader`.
  */
-export declare function serializeHandle(handle: AnyHandle): Buffer | Uint8Array
+export declare function serializeHandle(handle: AnyHandle, options?: JsSerializeOptions | undefined | null): Buffer | Uint8Array
 
 /**
  * Set the `data` blob (JSON bytes) for a node. Works for both MDAST and

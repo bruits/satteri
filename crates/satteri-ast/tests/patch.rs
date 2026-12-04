@@ -2517,8 +2517,7 @@ impl Lcg {
 #[test]
 fn property_fuzz_in_place_apply() {
     let doc = "# Title\n\nSome *text* with [a link](https://x.y).\n\n- one\n- two\n- three\n\n> quoted\n\nAnother paragraph here.\n\n## Sub\n\nFinal words.";
-    let (parsed, _) =
-        satteri_pulldown_cmark::parse(doc, satteri_pulldown_cmark::Options::ENABLE_GFM);
+    let (parsed, _) = satteri_parser::parse(doc, satteri_parser::Options::ENABLE_GFM);
     let corpora = [build_hello_world(), parsed];
 
     let rounds: u64 = std::env::var("SATTERI_FUZZ_ROUNDS")

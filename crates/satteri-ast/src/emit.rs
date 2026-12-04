@@ -1034,7 +1034,18 @@ fn emit_footnotes_section<S: ConvertSink>(ctx: &EmitCtx<'_, '_>, sink: &mut S, d
         sink.finish_attrs();
         sink.newline();
 
-        let children = view.get_children(def_id);
+        // Nested definitions render nothing, so they neither separate blocks nor hold the backref.
+        let children: Vec<u32> = view
+            .get_children(def_id)
+            .iter()
+            .copied()
+            .filter(|&cid| {
+                !matches!(
+                    MdastNodeType::from_u8(view.get_node(cid).node_type),
+                    Some(MdastNodeType::Definition | MdastNodeType::FootnoteDefinition)
+                )
+            })
+            .collect();
         let ends_in_paragraph = children
             .last()
             .is_some_and(|&cid| view.get_node(cid).node_type == MdastNodeType::Paragraph as u8);

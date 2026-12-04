@@ -49,6 +49,7 @@ pub enum MdastNodeType {
 }
 
 impl MdastNodeType {
+    #[inline(always)]
     pub fn from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(MdastNodeType::Root),
