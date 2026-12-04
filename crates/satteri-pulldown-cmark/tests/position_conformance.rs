@@ -53,3 +53,35 @@ fn unclosed_fenced_code_in_a_container_excludes_a_trailing_crlf() {
         );
     }
 }
+
+#[test]
+fn unclosed_fence_before_a_new_list_item_keeps_a_trailing_crlf() {
+    assert_eq!(
+        node_end(
+            "- ~~~\r\n  code\r\n- next",
+            Options::empty(),
+            MdastNodeType::Code
+        ),
+        (15, 3, 1)
+    );
+    assert_eq!(
+        node_end(
+            "- $$\r\n  E\r\n- next",
+            Options::ENABLE_MATH,
+            MdastNodeType::Math
+        ),
+        (11, 3, 1)
+    );
+}
+
+#[test]
+fn unclosed_math_in_a_container_excludes_a_trailing_crlf() {
+    assert_eq!(
+        node_end(
+            "> $$\r\n> E\r\nPara",
+            Options::ENABLE_MATH,
+            MdastNodeType::Math
+        ),
+        (9, 2, 4)
+    );
+}

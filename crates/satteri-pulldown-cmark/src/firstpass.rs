@@ -6761,9 +6761,18 @@ fn fence_keeps_trailing_terminator(
     // the outdent line opens a new container (list marker or `>`).
     // When the next block is a leaf (paragraph, heading, indented
     // code), remark drops the `\n`.
-    end > 1
+    // `\r\n` is one terminator: look at the byte before all of it.
+    let terminator_len = if source[..end as usize].ends_with(b"\r\n") {
+        2
+    } else {
+        1
+    };
+    end > terminator_len
         && matches!(source.get(end as usize - 1), Some(b'\n' | b'\r'))
-        && !matches!(source.get(end as usize - 2), Some(b'\n' | b'\r'))
+        && !matches!(
+            source.get((end - terminator_len) as usize - 1),
+            Some(b'\n' | b'\r')
+        )
         && matches!(parent_body, Some(ItemBody::ListItem(..)))
         && match source.get(end as usize).copied() {
             Some(b'-' | b'*' | b'+' | b'>') => true,
