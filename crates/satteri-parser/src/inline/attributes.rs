@@ -6,7 +6,7 @@ use crate::Options;
 use crate::attributes::{Attributes, block_len};
 
 impl Inlines {
-    pub(crate) fn set_attributes(&mut self, options: Options) {
+    pub(crate) fn configure(&mut self, options: Options) {
         self.inline_attributes = options & (Options::ENABLE_ATTRIBUTES | Options::ENABLE_MDX)
             == Options::ENABLE_ATTRIBUTES;
         self.simd_min = if options.contains(Options::ENABLE_MDX) {
@@ -14,6 +14,7 @@ impl Inlines {
         } else {
             super::SIMD_MIN
         };
+        self.cjk_friendly = options.contains(Options::ENABLE_CJK_FRIENDLY_EMPHASIS);
         self.keep_final_break = false;
         self.kept.clear();
         self.deferred = None;

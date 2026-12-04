@@ -52,6 +52,9 @@ bitflags::bitflags! {
         const ENABLE_ATTRIBUTES = 1 << 24;
         /// Every soft line break in inline content becomes a hard break.
         const ENABLE_BREAKS = 1 << 25;
+        /// `*` and `_` emphasis next to CJK characters, following the
+        /// [CommonMark CJK-friendly amendments](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md).
+        const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 26;
     }
 }
 
