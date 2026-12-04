@@ -859,6 +859,14 @@ describe("MDAST conformance: control and format characters at a text-node edge",
     assertMdastConformance("`\u{feff}x`\n");
   });
 
+  test("U+0000 is read as U+FFFD", () => {
+    assertMdastConformance("a\u{0}b\n");
+    assertMdastConformance("[g\u{0}](h\u{0})\n");
+    assertMdastConformance("`c\u{0}d` and *e\u{0}*\n");
+    assertMdastConformance("```\nx\u{0}\n```\n");
+    assertMdastConformance("> \u{0}q 😀\u{0}\n\n- \u{0}\n");
+  });
+
   test("a leading BOM is outside the position space", () => {
     assertMdastConformance("\u{feff}# h\n");
     assertMdastConformance("\u{feff}# h\n\ntext with *emphasis*\n");

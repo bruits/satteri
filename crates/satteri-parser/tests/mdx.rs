@@ -466,8 +466,9 @@ fn esm_ending_in_an_escape_stays_in_the_source() {
         "export '\\",
         "export /[\\",
     ] {
+        let expected = source.replace('\0', "\u{fffd}");
         assert!(
-            matches!(mdx_events(source).as_slice(), [Event::MdxEsm(value)] if value == source),
+            matches!(mdx_events(source).as_slice(), [Event::MdxEsm(value)] if *value == expected),
             "{source:?}"
         );
     }

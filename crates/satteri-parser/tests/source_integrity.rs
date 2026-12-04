@@ -59,6 +59,36 @@ fn a_leading_bom_is_outside_the_source_and_the_position_space() {
 }
 
 #[test]
+fn nul_parses_as_the_replacement_character() {
+    let input = "a\0b [g\0](h\0)\n\n```\nc\0\n```\n";
+    let replaced = input.replace('\0', "\u{fffd}");
+    let (with_nul, _) = parse(input, Options::empty());
+    let (with_fffd, _) = parse(&replaced, Options::empty());
+    assert_eq!(with_nul.source(), replaced);
+    assert_eq!(mdast_to_html(&with_nul), mdast_to_html(&with_fffd));
+    for id in 0..with_fffd.len() as u32 {
+        let (a, b) = (with_nul.get_node(id), with_fffd.get_node(id));
+        assert_eq!(
+            (a.start_line, a.start_column, a.end_line, a.end_column),
+            (b.start_line, b.start_column, b.end_line, b.end_column),
+            "node {id}"
+        );
+    }
+}
+
+#[cfg(feature = "mdx")]
+#[test]
+fn mdx_error_offsets_after_nul_refer_to_the_input() {
+    let (_, with_nul) = parse("\0\0 {a", satteri_parser::MDX_OPTIONS);
+    let (_, ascii) = parse("xx {a", satteri_parser::MDX_OPTIONS);
+    assert!(!ascii.is_empty());
+    assert_eq!(
+        with_nul.iter().map(|e| e.0).collect::<Vec<_>>(),
+        ascii.iter().map(|e| e.0).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn mdast_to_hast_conversion_preserves_the_source_boundary() {
     let (mdast, _) = parse(ISSUE_MARKDOWN, Options::empty());
     let hast = mdast_arena_to_hast_arena(&mdast);

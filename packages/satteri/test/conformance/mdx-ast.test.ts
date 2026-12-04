@@ -503,3 +503,9 @@ describe.each([
     assertMdastConformance(`a{'x\\${eol}y'}${eol}`);
   });
 });
+
+describe("MDX U+0000", () => {
+  test("U+0000 is read as U+FFFD in text, expressions and JSX", () => {
+    assertMdastConformance('a\u{0} {"\u{0}"} <b c="\u{0}">\u{0}</b>\n');
+  });
+});

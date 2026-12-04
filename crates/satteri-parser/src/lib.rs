@@ -77,6 +77,9 @@ pub fn parse(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, Strin
 
 /// Like [`parse`], but text borrows from `source`, line and column are only filled when `track_positions` is set,
 /// and `storage` from [`Document::into_reusable`] lends its allocations.
+///
+/// U+0000 is read as U+FFFD, as CommonMark requires. A source containing it is copied, so the document owns its
+/// text and node byte offsets refer to [`Document::source`]; MDX error offsets still refer to `source`.
 pub fn parse_document<'a>(
     source: &'a str,
     options: Options,
@@ -84,6 +87,48 @@ pub fn parse_document<'a>(
     storage: Option<Arena<Mdast>>,
 ) -> (Document<'a, Mdast>, Vec<(usize, String)>) {
     let source = strip_leading_bom(source);
+    if memchr::memchr(0, source.as_bytes()).is_some() {
+        return parse_replacing_nul(source, options, track_positions, storage);
+    }
+    parse_stripped(source, options, track_positions, storage)
+}
+
+#[cold]
+fn parse_replacing_nul(
+    source: &str,
+    options: Options,
+    track_positions: bool,
+    storage: Option<Arena<Mdast>>,
+) -> (Arena<Mdast>, Vec<(usize, String)>) {
+    let replaced = source.replace('\0', "\u{FFFD}");
+    let (document, mut errors) = parse_stripped(&replaced, options, track_positions, storage);
+    for (offset, _) in &mut errors {
+        *offset = offset_before_replacing_nul(source, *offset);
+    }
+    (document.into_owned(), errors)
+}
+
+/// Maps a byte offset in `source` with each U+0000 widened to the 3-byte U+FFFD back to `source`.
+fn offset_before_replacing_nul(source: &str, offset: usize) -> usize {
+    let mut widened = 0;
+    for nul in memchr::memchr_iter(0, source.as_bytes()) {
+        if offset <= nul + widened {
+            break;
+        }
+        if offset < nul + widened + 3 {
+            return nul;
+        }
+        widened += 2;
+    }
+    offset - widened
+}
+
+fn parse_stripped<'a>(
+    source: &'a str,
+    options: Options,
+    track_positions: bool,
+    storage: Option<Arena<Mdast>>,
+) -> (Document<'a, Mdast>, Vec<(usize, String)>) {
     let options = options.bits();
     #[cfg(not(feature = "mdx"))]
     let options = options & !ENABLE_MDX;
