@@ -1050,7 +1050,7 @@ impl Inlines {
             },
         };
         let identifier = normalize_identifier(&label);
-        if !definitions.has_link(&identifier) {
+        if !definitions.take_link(&identifier) {
             return pos + 1;
         }
         let identifier = identifier.into_owned();

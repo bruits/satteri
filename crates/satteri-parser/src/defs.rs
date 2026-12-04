@@ -1,6 +1,7 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use satteri_arena::{DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{DefinitionData, MdastNodeType};
@@ -28,9 +29,15 @@ pub(crate) struct Definition {
     label: DefVal,
 }
 
+/// Bytes reference links and images may expand to when the document is short, as in pulldown-cmark.
+const MIN_EXPANSION_BUDGET: usize = 100_000;
+
 #[derive(Default)]
 pub(crate) struct Definitions {
-    links: FxHashSet<String>,
+    /// Each link definition's URL plus title length, the bytes a reference to it copies into the output.
+    links: FxHashMap<String, usize>,
+    /// Bytes references may still expand to, so one long definition referenced many times can't blow up the output.
+    expansion_budget: Cell<usize>,
     footnotes: FxHashSet<String>,
     strings: String,
     buf: String,
@@ -39,8 +46,10 @@ pub(crate) struct Definitions {
 }
 
 impl Definitions {
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self, source_len: usize) {
         self.links.clear();
+        self.expansion_budget
+            .set(source_len.max(MIN_EXPANSION_BUDGET));
         self.footnotes.clear();
         self.strings.clear();
         self.buf.clear();
@@ -48,8 +57,24 @@ impl Definitions {
         self.line_ends.clear();
     }
 
+    /// Whether a reference to `identifier` would resolve.
     pub(crate) fn has_link(&self, identifier: &str) -> bool {
-        !self.links.is_empty() && self.links.contains(identifier)
+        !self.links.is_empty()
+            && self.expansion_budget.get() > 0
+            && self.links.contains_key(identifier)
+    }
+
+    /// Resolves a reference to `identifier`, charging its expansion to the budget.
+    pub(crate) fn take_link(&self, identifier: &str) -> bool {
+        let budget = self.expansion_budget.get();
+        if budget == 0 || self.links.is_empty() {
+            return false;
+        }
+        let Some(&size) = self.links.get(identifier) else {
+            return false;
+        };
+        self.expansion_budget.set(budget.saturating_sub(size));
+        true
     }
 
     pub(crate) fn has_footnote(&self, label: &str) -> bool {
@@ -327,7 +352,8 @@ fn parse_definition(
     }
     let raw_label = &text[start + 1..start + label_len];
     let identifier = normalize_identifier(&label).into_owned();
-    definitions.links.insert(identifier.clone());
+    let size = dest.len() + title.as_ref().map_or(0, |t| t.len());
+    definitions.links.entry(identifier.clone()).or_insert(size);
     let identifier = definitions.own(&identifier);
     let label = definitions.val(text, base, unescape(raw_label));
     let url = definitions.val(text, base, unescape(dest));

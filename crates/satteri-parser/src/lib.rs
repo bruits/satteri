@@ -143,7 +143,7 @@ fn parse_stripped<'a>(
         options
     };
     let mut scratch = SCRATCH.with(|s| s.borrow_mut().take()).unwrap_or_default();
-    scratch.definitions.clear();
+    scratch.definitions.clear(source.len());
     let blocks = block::parse_blocks(
         source,
         options,

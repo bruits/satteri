@@ -62,6 +62,21 @@ fn attribute_blocks_read_quotes_dashes_and_colons_as_written() {
 }
 
 #[test]
+fn reference_expansion_is_capped_by_the_input_size() {
+    let long = format!(
+        "[r]: /{}\n\n{}\n",
+        "a".repeat(20_000),
+        "[x][r] ".repeat(2_000)
+    );
+    let html = parse_to_html(&long);
+    assert_eq!(html.matches("<a href=").count(), 5);
+    assert!(html.len() < 2 * 100_000 + long.len());
+
+    let short = format!("[r]: /u\n\n{}\n", "[x][r] ".repeat(20_000));
+    assert_eq!(parse_to_html(&short).matches("<a href=").count(), 20_000);
+}
+
+#[test]
 fn ordered_list_after_indented_code_block_preserves_start_number() {
     let input = "    x\n\n2. a\n";
     let expected = "<pre><code>x\n</code></pre>\n<ol start=\"2\">\n<li>a</li>\n</ol>\n";
