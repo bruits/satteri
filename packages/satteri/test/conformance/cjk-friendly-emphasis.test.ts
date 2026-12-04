@@ -39,7 +39,7 @@ function html(md: string, features: Features = FEATURES): string {
 // The specification's test corpus (tats-u/markdown-cjk-friendly at e7bad67), one case per paragraph.
 // Its strikethrough file is left out: remark-cjk-friendly leaves `~` to remark-cjk-friendly-gfm-strikethrough.
 const CORPUS = new URL(
-  "../../../../crates/satteri-pulldown-cmark/third_party/markdown-cjk-friendly/",
+  "../../../../crates/satteri-parser/third_party/markdown-cjk-friendly/",
   import.meta.url,
 );
 const CASES = [
@@ -60,10 +60,7 @@ const CASES = [
 
 const COMMONMARK_EXAMPLES = JSON.parse(
   readFileSync(
-    new URL(
-      "../../../../crates/satteri-pulldown-cmark/third_party/CommonMark/spec.json",
-      import.meta.url,
-    ),
+    new URL("../../../../crates/satteri-parser/third_party/CommonMark/spec.json", import.meta.url),
     "utf8",
   ),
 ) as Array<{ markdown: string; example: number }>;
@@ -101,13 +98,10 @@ describe("cjkFriendlyEmphasis: conformance vs remark-cjk-friendly", () => {
     }
   });
 
-  // remark-cjk-friendly drops micromark's rule that a `*` run opens and closes
-  // beside another attention marker, which changes text with no CJK character in it.
-  test("a `*` run beside `_` still opens and closes, unlike the reference", () => {
+  test("a `*` run beside `_` renders the same with the feature on and off", () => {
     const md = "a*_b_*";
-    expect(html(md)).toBe("<p>a<em><em>b</em></em></p>");
+    expect(html(md)).toBe(referenceHtml(md));
     expect(html(md, {})).toBe(html(md));
-    expect(referenceHtml(md)).toBe("<p>a*<em>b</em>*</p>");
   });
 
   test("the CommonMark examples render as without the feature", () => {

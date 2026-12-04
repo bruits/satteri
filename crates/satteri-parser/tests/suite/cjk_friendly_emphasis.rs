@@ -499,7 +499,7 @@ a*~b~*
 𘸀**(x)**
 "##;
     let expected = r##"<p>**a.︀**a</p>
-<p>a<em><em>b</em></em></p>
+<p>a*<em>b</em>*</p>
 <p>a<em><del>b</del></em></p>
 <p>　︀**"x"**</p>
 <p>𘸀<strong>(x)</strong></p>

@@ -1,13 +1,14 @@
 //! Character classes of the
 //! [CommonMark CJK-friendly amendments](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md).
 
-use crate::puncttable::is_punctuation;
+use super::punct::is_punctuation;
+use super::scan::{CLOSE, OPEN, Side, classify_delimiter_run};
 
 /// Returns true when `c` is a CJK character: East Asian Width W, F or H and
 /// not an emoji by default, or Hangul.
 ///
 /// These ranges are based on Unicode version 18.
-/// The source is https://github.com/tats-u/markdown-cjk-friendly/blob/caa37236186e0d294cd6da255a1bdde81dbc0f50/ranges.md.
+/// The source is <https://github.com/tats-u/markdown-cjk-friendly/blob/caa37236186e0d294cd6da255a1bdde81dbc0f50/ranges.md>.
 pub(crate) fn is_cjk_character(c: char) -> bool {
     let cp = c as u32;
     if cp < 0x1100 {
@@ -132,4 +133,36 @@ fn is_non_emoji_general_variation_selector(c: char) -> bool {
 
 fn is_ideographic_variation_selector(c: char) -> bool {
     matches!(c, '\u{E0100}'..='\u{E01EF}')
+}
+
+/// Flanking under the amendments, which only reread a `*` or `_` run between two characters that aren't whitespace.
+#[cold]
+#[inline(never)]
+pub(super) fn flanking(text: &str, pos: usize, end: usize, delim: u8, sides: (Side, Side)) -> u8 {
+    let (prev, next) = sides;
+    let Some(prev_char) = text[..pos].chars().next_back() else {
+        return classify_delimiter_run(prev, next, delim, end - pos, false);
+    };
+    if matches!(prev, Side::Space) || matches!(next, Side::Edge | Side::Space) {
+        return classify_delimiter_run(prev, next, delim, end - pos, false);
+    }
+    let before = classify_preceding_sequence(prev_char, || {
+        text[..pos - prev_char.len_utf8()].chars().next_back()
+    });
+    let prev = match prev {
+        Side::Marker => Side::Marker,
+        _ if before.is_punctuation => Side::Punct,
+        _ => Side::Other,
+    };
+    let mut flags = classify_delimiter_run(prev, next, delim, end - pos, false);
+    if delim == b'*' {
+        let next_cjk = text[end..].chars().next().is_some_and(is_cjk_character);
+        if next_cjk || before.is_cjk || before.is_ideographic_variation_selector {
+            flags |= OPEN;
+        }
+        if next_cjk || before.is_cjk {
+            flags |= CLOSE;
+        }
+    }
+    flags
 }
