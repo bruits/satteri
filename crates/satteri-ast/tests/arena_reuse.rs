@@ -5,7 +5,7 @@ use satteri_ast::hast::{
     ConvertOptions, hast_arena_to_html, mdast_arena_to_hast_arena_into,
     mdast_arena_to_hast_arena_with_options,
 };
-use satteri_parser::Options;
+use satteri_parser::{Options, Positions};
 
 const DOC: &str = "# Héllo wörld\n\nSome *ünïcode…* text with [a link](https://example.com) and `code`.\n\n- one\n- twö\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
 
@@ -26,7 +26,7 @@ fn dirty_arena<K: ArenaKind>() -> Arena<K> {
 fn parse(
     source: &str,
     options: Options,
-    positions: bool,
+    positions: Positions,
     storage: Option<Arena<Mdast>>,
 ) -> Arena<Mdast> {
     satteri_parser::parse_document(source, options, positions, storage)
@@ -67,8 +67,8 @@ fn assert_arena_eq<K: ArenaKind>(fresh: &Arena<K>, reused: &Arena<K>, what: &str
 #[test]
 fn reusing_dirty_storage_matches_a_fresh_parse() {
     let opts = Options::ENABLE_GFM | Options::ENABLE_TABLES;
-    let fresh = parse(DOC, opts, true, None);
-    let reused = parse(DOC, opts, true, Some(dirty_arena()));
+    let fresh = parse(DOC, opts, Positions::Track, None);
+    let reused = parse(DOC, opts, Positions::Track, Some(dirty_arena()));
     assert!(
         !fresh.utf16_offsets.is_empty(),
         "non-ASCII doc must populate utf16_offsets or the comparison is vacuous"
@@ -79,15 +79,15 @@ fn reusing_dirty_storage_matches_a_fresh_parse() {
 #[test]
 fn reusing_dirty_storage_without_positions_matches_a_fresh_parse() {
     let opts = Options::ENABLE_GFM | Options::ENABLE_TABLES;
-    let fresh = parse(DOC, opts, false, None);
-    let reused = parse(DOC, opts, false, Some(dirty_arena()));
+    let fresh = parse(DOC, opts, Positions::Skip, None);
+    let reused = parse(DOC, opts, Positions::Skip, Some(dirty_arena()));
     assert_arena_eq(&fresh, &reused, "parse_no_positions_into");
 }
 
 #[test]
 fn convert_into_dirty_hast_arena_matches_fresh_convert() {
     let opts = Options::ENABLE_GFM | Options::ENABLE_TABLES;
-    let mdast = parse(DOC, opts, true, None);
+    let mdast = parse(DOC, opts, Positions::Track, None);
     let convert_opts = ConvertOptions::default();
     let fresh = mdast_arena_to_hast_arena_with_options(&mdast, &convert_opts);
     let reused = mdast_arena_to_hast_arena_into(&mdast, &convert_opts, dirty_arena::<Hast>());
@@ -102,8 +102,8 @@ fn convert_into_dirty_hast_arena_matches_fresh_convert() {
 #[test]
 fn back_to_back_reuse_of_the_same_arena_stays_clean() {
     let opts = Options::ENABLE_GFM;
-    let first = parse("first *doc*\n", opts, true, Some(dirty_arena()));
-    let second = parse(DOC, opts, true, Some(first));
-    let fresh = parse(DOC, opts, true, None);
+    let first = parse("first *doc*\n", opts, Positions::Track, Some(dirty_arena()));
+    let second = parse(DOC, opts, Positions::Track, Some(first));
+    let fresh = parse(DOC, opts, Positions::Track, None);
     assert_arena_eq(&fresh, &second, "second reuse");
 }

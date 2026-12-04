@@ -2,10 +2,10 @@ use satteri_arena::{Arena, Mdast};
 use satteri_ast::mdast_to_html;
 #[cfg(feature = "mdx")]
 use satteri_parser::MDX_OPTIONS;
-use satteri_parser::{DEFAULT_OPTIONS, Options, parse, parse_document};
+use satteri_parser::{DEFAULT_OPTIONS, MdxError, Options, Positions, parse, parse_document};
 
-fn parse_no_positions(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, String)>) {
-    let (document, errors) = parse_document(source, options, false, None);
+fn parse_no_positions(source: &str, options: Options) -> (Arena<Mdast>, Vec<MdxError>) {
+    let (document, errors) = parse_document(source, options, Positions::Skip, None);
     (document.into_owned(), errors)
 }
 
@@ -137,15 +137,15 @@ fn deferred_autolinks_preserve_partially_consumed_strong_delimiters() {
         MDX_OPTIONS,
     ] {
         for (source, expected) in cases {
-            for track_positions in [true, false] {
-                let (arena, errors) = if track_positions {
+            for positions in [Positions::Track, Positions::Skip] {
+                let (arena, errors) = if positions == Positions::Track {
                     parse(source, options)
                 } else {
                     parse_no_positions(source, options)
                 };
                 assert!(errors.is_empty(), "{source:?}");
                 assert_eq!(mdast_to_html(&arena), expected, "{source:?}");
-                let (borrowed, errors) = parse_document(source, options, track_positions, None);
+                let (borrowed, errors) = parse_document(source, options, positions, None);
                 assert!(errors.is_empty(), "{source:?}");
                 assert_eq!(mdast_to_html(&borrowed), expected, "{source:?}");
             }

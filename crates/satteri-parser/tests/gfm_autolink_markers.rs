@@ -8,10 +8,10 @@ use satteri_arena::{Arena, Mdast};
 use satteri_ast::hast::{hast_arena_to_html, mdast_arena_to_hast_arena};
 use satteri_ast::mdast::{MdastNodeType, decode_link_data};
 use satteri_ast::mdast_to_html;
-use satteri_parser::{Options, parse};
+use satteri_parser::{MdxError, Options, Positions, parse};
 
-fn parse_no_positions(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, String)>) {
-    let (document, errors) = satteri_parser::parse_document(source, options, false, None);
+fn parse_no_positions(source: &str, options: Options) -> (Arena<Mdast>, Vec<MdxError>) {
+    let (document, errors) = satteri_parser::parse_document(source, options, Positions::Skip, None);
     (document.into_owned(), errors)
 }
 

@@ -146,9 +146,14 @@ pub fn compile_with_convert_options(
     } else {
         value
     };
-    let (arena, mdx_errors) = satteri_parser::parse_document(value, parse_options, true, None);
-    if let Some((offset, msg)) = mdx_errors.first() {
-        return Err(parse_error_to_message(value, *offset, msg));
+    let (arena, mdx_errors) = satteri_parser::parse_document(
+        value,
+        parse_options,
+        satteri_parser::Positions::Track,
+        None,
+    );
+    if let Some(error) = mdx_errors.first() {
+        return Err(parse_error_to_message(value, error.offset, &error.message));
     }
     let mut hast_arena =
         satteri_ast::hast::mdast_arena_to_hast_arena_with_options(&arena, convert_options);

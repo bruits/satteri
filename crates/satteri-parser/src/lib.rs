@@ -23,6 +23,7 @@ mod simd;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::fmt;
 
 use satteri_arena::{Arena, Document, LineIndex, Mdast};
 
@@ -50,7 +51,31 @@ impl Span {
     }
 }
 
-/// Parse `source` into an owned MDAST arena with positions, and MDX errors as (byte offset, message) sorted by offset.
+/// An MDX syntax error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MdxError {
+    /// Byte offset into [`strip_leading_bom`]`(source)`.
+    pub offset: usize,
+    pub message: String,
+}
+
+impl fmt::Display for MdxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at byte {}", self.message, self.offset)
+    }
+}
+
+impl std::error::Error for MdxError {}
+
+/// Whether [`parse_document`] fills in line and column positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Positions {
+    Track,
+    /// Leaves them at zero, for output that never reads them.
+    Skip,
+}
+
+/// Parse `source` into an owned MDAST arena with positions, and its MDX errors sorted by offset.
 ///
 /// Offsets are relative to [`strip_leading_bom`]`(source)`.
 ///
@@ -58,12 +83,12 @@ impl Span {
 ///
 /// If `source` is longer than 4 GiB, as offsets are stored in 32 bits.
 #[must_use]
-pub fn parse(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, String)>) {
-    let (document, errors) = parse_document(source, options, true, None);
+pub fn parse(source: &str, options: Options) -> (Arena<Mdast>, Vec<MdxError>) {
+    let (document, errors) = parse_document(source, options, Positions::Track, None);
     (document.into_owned(), errors)
 }
 
-/// Like [`parse`], but text borrows from `source`, line and column are only filled when `track_positions` is set,
+/// Like [`parse`], but text borrows from `source`, line and column are only filled with [`Positions::Track`],
 /// and `storage` from [`Document::into_reusable`] lends its allocations.
 ///
 /// U+0000 is read as U+FFFD, as CommonMark requires. A source containing it is copied, so the document owns its
@@ -76,31 +101,31 @@ pub fn parse(source: &str, options: Options) -> (Arena<Mdast>, Vec<(usize, Strin
 pub fn parse_document(
     source: &str,
     options: Options,
-    track_positions: bool,
+    positions: Positions,
     storage: Option<Arena<Mdast>>,
-) -> (Document<'_, Mdast>, Vec<(usize, String)>) {
+) -> (Document<'_, Mdast>, Vec<MdxError>) {
     let source = strip_leading_bom(source);
     assert!(
         u32::try_from(source.len()).is_ok(),
         "sources over 4 GiB are not supported"
     );
     if memchr::memchr(0, source.as_bytes()).is_some() {
-        return parse_replacing_nul(source, options, track_positions, storage);
+        return parse_replacing_nul(source, options, positions, storage);
     }
-    parse_stripped(source, options, track_positions, storage)
+    parse_stripped(source, options, positions, storage)
 }
 
 #[cold]
 fn parse_replacing_nul(
     source: &str,
     options: Options,
-    track_positions: bool,
+    positions: Positions,
     storage: Option<Arena<Mdast>>,
-) -> (Arena<Mdast>, Vec<(usize, String)>) {
+) -> (Arena<Mdast>, Vec<MdxError>) {
     let replaced = source.replace('\0', "\u{FFFD}");
-    let (document, mut errors) = parse_stripped(&replaced, options, track_positions, storage);
-    for (offset, _) in &mut errors {
-        *offset = offset_before_replacing_nul(source, *offset);
+    let (document, mut errors) = parse_stripped(&replaced, options, positions, storage);
+    for error in &mut errors {
+        error.offset = offset_before_replacing_nul(source, error.offset);
     }
     (document.into_owned(), errors)
 }
@@ -123,9 +148,9 @@ fn offset_before_replacing_nul(source: &str, offset: usize) -> usize {
 fn parse_stripped(
     source: &str,
     options: Options,
-    track_positions: bool,
+    positions: Positions,
     storage: Option<Arena<Mdast>>,
-) -> (Document<'_, Mdast>, Vec<(usize, String)>) {
+) -> (Document<'_, Mdast>, Vec<MdxError>) {
     let mut options = options;
     #[cfg(not(feature = "mdx"))]
     options.remove(Options::ENABLE_MDX);
@@ -168,9 +193,13 @@ fn parse_stripped(
     scratch.blocks = blocks;
     SCRATCH.with(|s| *s.borrow_mut() = Some(scratch));
     document.parse_options = options.bits();
-    if track_positions {
+    if positions == Positions::Track {
         fill_line_columns(source, &mut document);
     }
+    let errors = errors
+        .into_iter()
+        .map(|(offset, message)| MdxError { offset, message })
+        .collect();
     (document, errors)
 }
 

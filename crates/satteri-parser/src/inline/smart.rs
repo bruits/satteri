@@ -46,7 +46,10 @@ impl<'t> Candidates<'t> {
 
     fn find_quotes_dashes(&self, from: usize) -> usize {
         let hay = &self.bytes[from..];
-        let found = match (self.options.intersects(QUOTES), self.options.intersects(DASHES)) {
+        let found = match (
+            self.options.intersects(QUOTES),
+            self.options.intersects(DASHES),
+        ) {
             (true, true) => memchr::memchr3(b'-', b'"', b'\'', hay),
             (true, false) => memchr::memchr2(b'"', b'\'', hay),
             (false, true) => memchr::memchr(b'-', hay),

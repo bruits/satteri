@@ -1,6 +1,6 @@
 use satteri_ast::hast::mdast_arena_to_hast_arena;
 use satteri_ast::mdast_to_html;
-use satteri_parser::{DEFAULT_OPTIONS, Options, parse_document};
+use satteri_parser::{DEFAULT_OPTIONS, Options, Positions, parse_document};
 
 #[test]
 fn merged_literal_decoded_and_break_text_retains_its_source_span() {
@@ -11,7 +11,7 @@ fn merged_literal_decoded_and_break_text_retains_its_source_span() {
         ("α &amp; \\* &#x1F600;\r\nnext", "α & * 😀\r\nnext"),
         ("a&#98;&#99;\\*text\nmore", "abc*text\nmore"),
     ] {
-        for positions in [false, true] {
+        for positions in [Positions::Skip, Positions::Track] {
             let (document, errors) = parse_document(source, DEFAULT_OPTIONS, positions, None);
             assert!(errors.is_empty());
             let arena = document.into_owned();
@@ -32,10 +32,10 @@ fn merged_literal_decoded_and_break_text_retains_its_source_span() {
                 NodePosition {
                     start_offset: 0,
                     end_offset: source.len() as u32,
-                    start_line: u32::from(positions),
-                    start_column: u32::from(positions),
-                    end_line: if positions { 2 } else { 0 },
-                    end_column: if positions { 5 } else { 0 },
+                    start_line: u32::from(positions == Positions::Track),
+                    start_column: u32::from(positions == Positions::Track),
+                    end_line: if positions == Positions::Track { 2 } else { 0 },
+                    end_column: if positions == Positions::Track { 5 } else { 0 },
                 }
             );
         }
@@ -62,7 +62,7 @@ fn direct_and_materialized_readers_agree_on_commonmark_and_extensions() {
     ]);
     for source in sources {
         for options in [Options::empty(), DEFAULT_OPTIONS] {
-            for positions in [false, true] {
+            for positions in [Positions::Skip, Positions::Track] {
                 let (document, errors) = parse_document(source, options, positions, None);
                 assert!(errors.is_empty());
                 let html = mdast_to_html(&document);
@@ -84,7 +84,7 @@ fn direct_and_materialized_readers_agree_on_commonmark_and_extensions() {
 fn nested_ancestors_keep_source_positions() {
     for depth in [32, 128, 512] {
         let source = "> ".repeat(depth) + "leaf";
-        let (document, _) = parse_document(&source, DEFAULT_OPTIONS, true, None);
+        let (document, _) = parse_document(&source, DEFAULT_OPTIONS, Positions::Track, None);
         let arena = document.into_owned();
         let mut id = 0;
         for _ in 0..depth + 2 {
@@ -111,7 +111,7 @@ fn recycled_storage_clears_source_metadata_and_position_modes() {
             "**😀**\nnext",
             "`code` `` x `` `雪😀` `a\r\nb`",
         ] {
-            for positions in [true, false] {
+            for positions in [Positions::Track, Positions::Skip] {
                 let (fresh, fresh_errors) =
                     parse_document(source, DEFAULT_OPTIONS, positions, None);
                 let (reused, errors) = parse_document(source, DEFAULT_OPTIONS, positions, storage);
@@ -139,8 +139,12 @@ fn early_strong_keeps_attention_family_registration_order() {
             "<p><strong>word</strong> ~<em>~:</em>&lt;</p>\n",
         ),
     ] {
-        let (document, errors) =
-            parse_document(source, Options::from_bits_truncate(3230), false, None);
+        let (document, errors) = parse_document(
+            source,
+            Options::from_bits_truncate(3230),
+            Positions::Skip,
+            None,
+        );
         assert!(errors.is_empty());
         assert_eq!(mdast_to_html(&document), expected);
     }
@@ -149,7 +153,7 @@ fn early_strong_keeps_attention_family_registration_order() {
 #[test]
 fn owning_the_document_preserves_values_after_releasing_source() {
     let source = String::from("hello &amp; **strong** `code`");
-    let (document, _) = parse_document(&source, DEFAULT_OPTIONS, true, None);
+    let (document, _) = parse_document(&source, DEFAULT_OPTIONS, Positions::Track, None);
     let arena = document.into_owned();
     drop(source);
     assert_eq!(
@@ -170,7 +174,7 @@ fn source_code_values_survive_owning() {
         ("`a\nb`", "a\nb"),
         ("`a\r\nb`", "a\r\nb"),
     ] {
-        for positions in [false, true] {
+        for positions in [Positions::Skip, Positions::Track] {
             let owned_source = source.to_string();
             let (document, errors) =
                 parse_document(&owned_source, DEFAULT_OPTIONS, positions, None);
@@ -195,7 +199,7 @@ fn source_code_values_survive_owning() {
 fn compact_strong_preserves_image_alt_and_positions() {
     use satteri_ast::mdast::{MdastNodeType, decode_string_ref_data};
     let source = "雪 **two\twords** ![**alt**](x)";
-    let (document, errors) = parse_document(source, DEFAULT_OPTIONS, true, None);
+    let (document, errors) = parse_document(source, DEFAULT_OPTIONS, Positions::Track, None);
     assert!(errors.is_empty());
     assert_eq!(
         mdast_to_html(&document),
@@ -231,11 +235,12 @@ fn owned_arena_reuse_preserves_wire_when_sources_and_position_modes_change() {
     let large = "**word** `code` [link](target)\n\n".repeat(1000);
     let mut reused = Arena::<Mdast>::new(String::new());
     for source in [large.as_str(), "雪😀", "", "---\ntitle: x\n---\n\nsmall"] {
-        for positions in [true, false] {
-            let (fresh, expected_errors) = if positions {
+        for positions in [Positions::Track, Positions::Skip] {
+            let (fresh, expected_errors) = if positions == Positions::Track {
                 parse(source, DEFAULT_OPTIONS)
             } else {
-                let (document, errors) = parse_document(source, DEFAULT_OPTIONS, false, None);
+                let (document, errors) =
+                    parse_document(source, DEFAULT_OPTIONS, Positions::Skip, None);
                 (document.into_owned(), errors)
             };
             let (next, errors) = parse_document(source, DEFAULT_OPTIONS, positions, Some(reused));

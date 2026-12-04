@@ -83,8 +83,8 @@ fn mdx_error_offsets_after_nul_refer_to_the_input() {
     let (_, ascii) = parse("xx {a", satteri_parser::MDX_OPTIONS);
     assert!(!ascii.is_empty());
     assert_eq!(
-        with_nul.iter().map(|e| e.0).collect::<Vec<_>>(),
-        ascii.iter().map(|e| e.0).collect::<Vec<_>>()
+        with_nul.iter().map(|e| e.offset).collect::<Vec<_>>(),
+        ascii.iter().map(|e| e.offset).collect::<Vec<_>>()
     );
 }
 

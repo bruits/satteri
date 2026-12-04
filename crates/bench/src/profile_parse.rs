@@ -25,7 +25,12 @@ fn main() {
             std::hint::black_box(satteri_parser::parse(src, opts));
         }),
         "parse-no-pos" => (md_src, |src, opts| {
-            std::hint::black_box(satteri_parser::parse_document(src, opts, false, None));
+            std::hint::black_box(satteri_parser::parse_document(
+                src,
+                opts,
+                satteri_parser::Positions::Skip,
+                None,
+            ));
         }),
         "html" => (md_src, |src, opts| {
             let (arena, _) = satteri_parser::parse(src, opts);

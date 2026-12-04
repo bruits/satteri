@@ -9,7 +9,7 @@
 
 use satteri_arena::{Document, Mdast};
 use satteri_ast::mdast::{MdastNodeType, decode_string_ref_data};
-use satteri_parser::Options;
+use satteri_parser::{Options, Positions};
 
 /// The tree in document order, flattened so assertions can scan for constructs.
 #[allow(dead_code, reason = "payloads only show up in failure output")]
@@ -59,7 +59,7 @@ fn mdx_events(input: &str) -> Vec<Event> {
 }
 
 fn events(input: &str, options: Options) -> Vec<Event> {
-    let (document, _) = satteri_parser::parse_document(input, options, false, None);
+    let (document, _) = satteri_parser::parse_document(input, options, Positions::Skip, None);
     let source = satteri_parser::strip_leading_bom(input);
     let mut out = Vec::new();
     for &child in document.get_children(0) {
@@ -128,7 +128,11 @@ fn push_events(
 }
 
 fn mdx_errors(input: &str) -> Vec<(usize, String)> {
-    satteri_parser::parse_document(input, satteri_parser::MDX_OPTIONS, false, None).1
+    satteri_parser::parse_document(input, satteri_parser::MDX_OPTIONS, Positions::Skip, None)
+        .1
+        .into_iter()
+        .map(|error| (error.offset, error.message))
+        .collect()
 }
 
 fn assert_closing_tag_without_opener(input: &str) {
@@ -1736,7 +1740,7 @@ fn unclosed_jsx_error_columns_count_utf16_code_units() {
     let (_arena, errors) = parse("\u{1F600} <Foo>\n", MDX_OPTIONS);
     assert_eq!(errors.len(), 1, "expected one error: {errors:?}");
     assert!(
-        errors[0].1.contains("(1:4)"),
+        errors[0].message.contains("(1:4)"),
         "astral char is two UTF-16 units: {errors:?}"
     );
 }

@@ -1,9 +1,9 @@
 use satteri_arena::{Document, Mdast};
 use satteri_ast::mdast_to_html;
-use satteri_parser::{DEFAULT_OPTIONS, Options, parse};
+use satteri_parser::{DEFAULT_OPTIONS, Options, Positions, parse};
 
 fn parse_unpositioned(source: &str, options: Options) -> Document<'_, Mdast> {
-    satteri_parser::parse_document(source, options, false, None).0
+    satteri_parser::parse_document(source, options, Positions::Skip, None).0
 }
 
 /// End-to-end Rust pipeline benchmarks using divan.

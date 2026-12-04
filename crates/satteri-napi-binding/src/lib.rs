@@ -13,7 +13,7 @@ use satteri_arena::{Arena, ArenaKind, Document, OffsetUnit};
 use satteri_ast::hast::mdast_arena_to_hast_arena_into;
 #[cfg(feature = "mdx")]
 use satteri_mdxjs::{compile_hast_arena, parse_error_to_message, simplify_plain_mdx_nodes};
-use satteri_parser::Options;
+use satteri_parser::{MdxError, Options, Positions};
 use satteri_plugin_api::apply_mdast_commands_lenient_with_options;
 
 mod generated;
@@ -302,9 +302,9 @@ pub fn compile_mdx(
     let parse_opts = parser_options(parse_options, true);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
     with_source_document(&source, parse_opts, |mdast, mdx_errors| {
-        if let Some((offset, msg)) = mdx_errors.first() {
+        if let Some(error) = mdx_errors.first() {
             return Err(napi::Error::from_reason(
-                parse_error_to_message(&source, *offset, msg).to_string(),
+                parse_error_to_message(&source, error.offset, &error.message).to_string(),
             ));
         }
         let mut hast =
@@ -326,7 +326,7 @@ pub fn parse_to_html(
 ) -> Result<String> {
     let opts = parser_options(parse_options, false);
     let convert_opts = js_convert_options_to_rust(env, convert_options);
-    let (arena, _) = parse_owned(&source, opts, true, None);
+    let (arena, _) = parse_owned(&source, opts, Positions::Track, None);
     Ok(satteri_ast::mdast_to_html_with_options(
         &arena,
         &convert_opts,
@@ -360,29 +360,29 @@ type AnyHandle<'a> = Either<&'a MdastHandle, &'a HastHandle>;
 fn parse_source<'a>(
     source: &'a str,
     options: Options,
-    track_positions: bool,
+    positions: Positions,
     storage: Option<SourceDocument<'static>>,
-) -> (SourceDocument<'a>, Vec<(usize, String)>) {
-    satteri_parser::parse_document(source, options, track_positions, storage)
+) -> (SourceDocument<'a>, Vec<MdxError>) {
+    satteri_parser::parse_document(source, options, positions, storage)
 }
 
 fn parse_owned(
     source: &str,
     options: Options,
-    track_positions: bool,
+    positions: Positions,
     reuse: Option<Arena<Mdast>>,
-) -> (Arena<Mdast>, Vec<(usize, String)>) {
-    let (document, errors) = parse_source(source, options, track_positions, reuse);
+) -> (Arena<Mdast>, Vec<MdxError>) {
+    let (document, errors) = parse_source(source, options, positions, reuse);
     (document.into_owned(), errors)
 }
 
 fn with_source_document<R, E>(
     source: &str,
     options: Options,
-    run: impl FnOnce(&SourceDocument<'_>, &[(usize, String)]) -> StdResult<R, E>,
+    run: impl FnOnce(&SourceDocument<'_>, &[MdxError]) -> StdResult<R, E>,
 ) -> StdResult<R, E> {
     let storage = MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().pop());
-    let (document, errors) = parse_source(source, options, false, storage);
+    let (document, errors) = parse_source(source, options, Positions::Skip, storage);
     let result = run(&document, &errors);
     if result.is_ok() {
         release_mdast_arena(document.into_reusable());
@@ -463,7 +463,7 @@ fn mdast_to_html_pooled(
 fn make_parse_fn(mdx: bool, parse_options: u32) -> impl Fn(&str) -> Arena<Mdast> {
     move |source: &str| -> Arena<Mdast> {
         let opts = Options::from_bits_truncate(parse_options);
-        let (mut parsed, _errors) = parse_owned(source, opts, true, None);
+        let (mut parsed, _errors) = parse_owned(source, opts, Positions::Track, None);
         parsed.mdx = mdx;
         parsed.parse_options = parse_options;
         parsed
@@ -492,11 +492,16 @@ fn parse_mdast_pooled(
     track_positions: bool,
 ) -> Result<Arena<Mdast>> {
     let reuse = acquire_mdast_arena();
-    let (mut mdast, mdx_errors) = parse_owned(source, opts, track_positions, Some(reuse));
+    let positions = if track_positions {
+        Positions::Track
+    } else {
+        Positions::Skip
+    };
+    let (mut mdast, mdx_errors) = parse_owned(source, opts, positions, Some(reuse));
     #[cfg(feature = "mdx")]
-    if mdx && let Some((offset, msg)) = mdx_errors.first() {
+    if mdx && let Some(error) = mdx_errors.first() {
         return Err(napi::Error::from_reason(
-            parse_error_to_message(source, *offset, msg).to_string(),
+            parse_error_to_message(source, error.offset, &error.message).to_string(),
         ));
     }
     #[cfg(not(feature = "mdx"))]
@@ -1210,9 +1215,9 @@ fn to_js_fast_impl(
     // the HAST arena, so codegen resolves dev `__source` / error line:col via
     // `Location`.
     with_source_document(source, opts, |mdast, mdx_errors| {
-        if let Some((offset, msg)) = mdx_errors.first() {
+        if let Some(error) = mdx_errors.first() {
             return Err(napi::Error::from_reason(
-                parse_error_to_message(source, *offset, msg).to_string(),
+                parse_error_to_message(source, error.offset, &error.message).to_string(),
             ));
         }
         let frontmatter = extract_mdast_frontmatter(mdast);
@@ -1431,7 +1436,7 @@ mod document_pool_tests {
     fn direct_and_owned_parses_share_storage_without_stale_state() {
         MDAST_ARENA_POOL.with(|pool| pool.borrow_mut().clear());
         let options = DEFAULT_OPTIONS;
-        let (mut old, _) = parse_owned("**old**", options, true, None);
+        let (mut old, _) = parse_owned("**old**", options, Positions::Track, None);
         old.set_node_data(0, br#"{"hName":"aside"}"#.to_vec());
         old.mdx = true;
         release_mdast_arena(old);
@@ -1444,7 +1449,12 @@ mod document_pool_tests {
         .unwrap();
         assert_eq!(rendered, "<p>new 雪</p>\n");
 
-        let (owned, errors) = parse_owned("next α", options, true, Some(acquire_mdast_arena()));
+        let (owned, errors) = parse_owned(
+            "next α",
+            options,
+            Positions::Track,
+            Some(acquire_mdast_arena()),
+        );
         assert!(errors.is_empty());
         assert_eq!(owned.source(), "next α");
         assert_eq!(mdast_to_html(&owned), "<p>next α</p>\n");

@@ -19,7 +19,11 @@ fn html(input: &str) -> String {
 }
 
 fn errors(input: &str) -> Vec<(usize, String)> {
-    parse(input, opts()).1
+    parse(input, opts())
+        .1
+        .into_iter()
+        .map(|error| (error.offset, error.message))
+        .collect()
 }
 
 #[test]
