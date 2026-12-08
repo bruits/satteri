@@ -1257,6 +1257,20 @@ mod tests {
     }
 
     #[test]
+    fn text_content_leaves_out_template_content() {
+        let arena = html_fragment_to_hast_arena(
+            "<div>a<template><p>Hi</p></template>b</div>",
+            HtmlSpace::Html,
+        );
+        let div = arena.get_children(0)[0];
+        let template = arena.get_children(div)[1];
+        let content = arena.get_children(template)[0];
+        assert_eq!(crate::hast::text_content(&arena, div), "ab");
+        assert_eq!(crate::hast::text_content(&arena, template), "");
+        assert_eq!(crate::hast::text_content(&arena, content), "Hi");
+    }
+
+    #[test]
     fn parses_noscript_content_as_markup_with_scripting_disabled() {
         let out = render("<head><noscript><link><!--c--></noscript>");
         assert!(

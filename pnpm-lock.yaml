@@ -78,6 +78,9 @@ importers:
       fast-check:
         specifier: ^4.7.0
         version: 4.7.0
+      hast-util-to-string:
+        specifier: ^3.0.1
+        version: 3.0.1
       hastscript:
         specifier: ^9.0.1
         version: 9.0.1

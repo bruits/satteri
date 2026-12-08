@@ -49,12 +49,19 @@ pub fn is_template_content(
 /// Collect concatenated text content from a HAST arena.
 ///
 /// Mirrors `hast-util-to-string`: text nodes contribute their value,
-/// other nodes recurse into children.
+/// other nodes recurse into children, and a `<template>`'s content is left out.
 pub fn text_content(arena: &satteri_arena::Arena<satteri_arena::Hast>, node_id: u32) -> String {
-    crate::text_content::text_content(arena, node_id, |nt| match HastNodeType::from_u8(nt) {
-        Some(
-            HastNodeType::Text | HastNodeType::MdxFlowExpression | HastNodeType::MdxTextExpression,
-        ) => Some(0),
-        _ => None,
-    })
+    crate::text_content::text_content_skipping(
+        arena,
+        node_id,
+        |nt| match HastNodeType::from_u8(nt) {
+            Some(
+                HastNodeType::Text
+                | HastNodeType::MdxFlowExpression
+                | HastNodeType::MdxTextExpression,
+            ) => Some(0),
+            _ => None,
+        },
+        is_template_content,
+    )
 }

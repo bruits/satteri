@@ -1,4 +1,5 @@
 import { describe, test, expect } from "vitest";
+import { toString as hastToString } from "hast-util-to-string";
 import { h } from "hastscript";
 import { parseToHtml } from "../index.js";
 import {
@@ -520,6 +521,31 @@ describe("<template> content in HAST plugins", () => {
     });
     const { html } = markdownToHtml(md, { features, hastPlugins: [plugin] });
     expect(html).toContain("<template><p>Hi</p><i>!</i></template>");
+  });
+
+  test("textContent leaves out a template's content, like hast-util-to-string", () => {
+    const ours: Record<string, string> = {};
+    const reference: Record<string, string> = {};
+    const plugin = defineHastPlugin({
+      name: "text",
+      element: {
+        filter: ["div", "template"],
+        visit(node, ctx) {
+          ours[node.tagName] = ctx.textContent(node);
+          reference[node.tagName] = hastToString(node);
+          if (node.content) {
+            ours.content = ctx.textContent(node.content);
+            reference.content = hastToString(node.content);
+          }
+        },
+      },
+    });
+    markdownToHtml("<div>a<template><p>Hi</p></template>b</div>", {
+      features,
+      hastPlugins: [plugin],
+    });
+    expect(ours).toEqual({ div: "ab", template: "", content: "Hi" });
+    expect(ours).toEqual(reference);
   });
 
   test("a template built with hastscript renders its content", () => {
