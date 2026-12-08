@@ -89,7 +89,13 @@ fn hast_node_has_name(node_type: u8) -> bool {
 pub fn walk_mdast(arena: &Arena<Mdast>, subscriptions: &[Subscription]) -> Vec<u8> {
     // MDAST has no tag-filtering: any non-empty tag_filter on an MDAST
     // subscription is a no-op (matches nothing in the current API).
-    walk_and_collect_inner(arena, subscriptions, serialize_mdast_node_inline, |_| false)
+    walk_and_collect_inner(
+        arena,
+        subscriptions,
+        serialize_mdast_node_inline,
+        |_| false,
+        |_, _| false,
+    )
 }
 
 /// Walk a HAST arena and return matched nodes as a flat binary buffer.
@@ -99,6 +105,7 @@ pub fn walk_hast(arena: &Arena<Hast>, subscriptions: &[Subscription]) -> Vec<u8>
         subscriptions,
         serialize_hast_node_inline,
         hast_node_has_name,
+        crate::hast::is_template_content,
     )
 }
 
@@ -112,6 +119,7 @@ fn walk_and_collect_inner<K: ArenaKind>(
     subscriptions: &[Subscription],
     serialize: SerializeNodeFn<K>,
     has_name: fn(u8) -> bool,
+    is_template_content: fn(&Arena<K>, u32) -> bool,
 ) -> Vec<u8> {
     if subscriptions.is_empty() {
         return 0u32.to_le_bytes().to_vec();
@@ -152,6 +160,10 @@ fn walk_and_collect_inner<K: ArenaKind>(
     while let Some(node_id) = stack.pop() {
         let node = arena.get_node(node_id);
         let node_type = node.node_type;
+        // unist visitors do not enter a `<template>`'s content.
+        if node_type == K::ROOT_TAG && node_id != 0 && is_template_content(arena, node_id) {
+            continue;
+        }
 
         let subs = &type_subs[node_type as usize];
         if !subs.is_empty() {

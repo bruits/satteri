@@ -33,6 +33,7 @@ function clean(node: HastNode): unknown {
   if ("children" in node && node.children) {
     out.children = (node.children as HastNode[]).map(clean);
   }
+  if ("content" in node && node.content) out.content = clean(node.content);
   return out;
 }
 
@@ -123,6 +124,14 @@ const cases: Array<{ name: string; md: string }> = [
   { name: "nested forms", md: `<form><form><input></form></form>` },
   { name: "inline svg in paragraph", md: `<p><svg><circle r="1"/></svg>after</p>` },
   { name: "mathml", md: `<math><mi>x</mi></math>` },
+  { name: "template", md: `<template><p>Hi</p></template>` },
+  { name: "template around markdown", md: `<template>\n\n**bold** text\n\n</template>\n\nafter` },
+  { name: "inline template", md: `a <template>b *c*</template> d` },
+  { name: "nested templates", md: `<template><template><b>x</b></template>y</template>` },
+  {
+    name: "template with text and comments",
+    md: `<template>text <!-- c --> more<p>x</p></template>`,
+  },
 ];
 
 describe("rawHtml conformance vs rehype-raw", () => {

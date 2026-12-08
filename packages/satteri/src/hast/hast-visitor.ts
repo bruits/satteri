@@ -346,8 +346,10 @@ function emitHastOp(
   w.open(type);
   // A standalone document is only serialized, and has no source for a position to point into.
   if (!document) w.position(n.position);
+  let content: unknown;
   if (type === HAST_ELEMENT) {
     w.str(OF_TAGNAME, typeof n.tagName === "string" ? n.tagName : "div");
+    if (n.tagName === "template") content = n.content;
     const props = n.properties;
     if (props !== null && typeof props === "object") {
       for (const key in props as Record<string, unknown>) {
@@ -369,6 +371,26 @@ function emitHastOp(
   }
   if (!document && n.data != null) w.data(n.data);
   const children = n.children;
+  if (Array.isArray(children)) {
+    for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
+  }
+  if (content !== null && typeof content === "object") {
+    if (!emitHastContentRoot(w, content as Record<string, unknown>, refs, document)) return false;
+  }
+  w.close();
+  return true;
+}
+
+// `root` is not an op-stream type, so content opens here; its children may still be refs.
+function emitHastContentRoot(
+  w: OpWriter,
+  content: Record<string, unknown>,
+  refs: NodeRefs,
+  document: boolean,
+): boolean {
+  w.open(HAST_ROOT);
+  if (!document && content.data != null) w.data(content.data);
+  const children = content.children;
   if (Array.isArray(children)) {
     for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
   }

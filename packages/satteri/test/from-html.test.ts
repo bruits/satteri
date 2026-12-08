@@ -1,5 +1,6 @@
 import { describe, test, expect } from "vitest";
 import { unified } from "unified";
+import rehypeRaw from "rehype-raw";
 import rehypeStringify from "rehype-stringify";
 import { htmlToHast } from "../src/index.js";
 import type { HastNode } from "../src/hast/hast-materializer.js";
@@ -34,6 +35,18 @@ const stringify = (tree: HastNode): string =>
   unified()
     .use(rehypeStringify)
     .stringify(tree as never);
+
+const rehypeRawFragment = (html: string): HastNode =>
+  unified()
+    .use(rehypeRaw)
+    .runSync({ type: "root", children: [{ type: "raw", value: html }] } as never) as HastNode;
+
+const shape = (tree: HastNode): unknown =>
+  JSON.parse(
+    JSON.stringify(tree, (key, value: unknown) =>
+      key === "position" || key === "data" ? undefined : value,
+    ),
+  );
 
 describe("htmlToHast", () => {
   test("returns a hast root wrapping the parsed document", () => {
@@ -154,15 +167,28 @@ describe("htmlToHast", () => {
     expect(findElement(tree, "td")).toBeDefined();
   });
 
-  test("preserves <template> content", () => {
-    const tree = htmlToHast("<template><p>hi</p></template>");
+  for (const html of [
+    "<template><p>hi</p></template>",
+    "<template><template><b>x</b></template>y</template>",
+    "<template>text <!-- c --> more<p>x</p></template>",
+    "<template><tr><td>x</td></tr></template>",
+  ]) {
+    test(`puts <template> content in \`content\` like rehype-raw: ${html}`, () => {
+      expect(shape(htmlToHast(html, { fragment: true }))).toEqual(shape(rehypeRawFragment(html)));
+    });
+  }
+
+  test("keeps the children of an SVG <template>", () => {
+    const tree = htmlToHast("<template><g>x</g></template>", { fragment: true, space: "svg" });
     const template = findElement(tree, "template");
     assertNodeType(template, "element");
-    const p = findElement(template, "p");
-    assertNodeType(p, "element");
-    const text = p.children[0];
-    assertNodeType(text, "text");
-    expect(text.value).toBe("hi");
+    expect(tags(template)).toEqual(["template", "g"]);
+    expect("content" in template).toBe(false);
+  });
+
+  test("serializes <template> content through rehype-stringify", () => {
+    const html = "<template><p>hi</p></template>";
+    expect(stringify(htmlToHast(html, { fragment: true }))).toBe(html);
   });
 
   test("parses <noscript> content as markup (scripting disabled)", () => {

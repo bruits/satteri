@@ -66,6 +66,17 @@ describe("hastToHtml", () => {
     expect(hastToHtml({ type: "root", children: [] })).toBe("");
   });
 
+  test("serializes a template's content", () => {
+    const tree = h("template", [h("p", "Hi")]) as HastNode;
+    expect(hastToHtml(tree)).toBe("<template><p>Hi</p></template>");
+    matchesOracle(tree);
+  });
+
+  test("round-trips a parsed template", () => {
+    const html = "<template><p>Hi</p><template>x</template></template>";
+    expect(hastToHtml(htmlToHast(html, { fragment: true }))).toBe(html);
+  });
+
   test("adds no trailing newline, unlike a rendered document", () => {
     const source = "# Hello *world*";
     expect(hastToHtml(markdownToHast(source))).toBe(`${markdownToHtml(source).html.trimEnd()}`);

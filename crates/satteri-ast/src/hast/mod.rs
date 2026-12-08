@@ -29,6 +29,23 @@ pub(crate) fn is_svg_html_integration_point(tag: &str) -> bool {
     matches!(tag, "foreignObject" | "desc" | "title")
 }
 
+/// Whether `node_id` is a `<template>`'s content: a root that is the template element's last child.
+#[must_use]
+pub fn is_template_content(
+    arena: &satteri_arena::Arena<satteri_arena::Hast>,
+    node_id: u32,
+) -> bool {
+    if node_id == 0 || arena.get_node(node_id).node_type != HastNodeType::Root as u8 {
+        return false;
+    }
+    let parent = arena.get_node(node_id).parent;
+    let data = arena.get_type_data(parent);
+    arena.get_node(parent).node_type == HastNodeType::Element as u8
+        && data.len() >= 16
+        && arena.get_str(codec::decode_element_tag(data)) == "template"
+        && arena.get_children(parent).last() == Some(&node_id)
+}
+
 /// Collect concatenated text content from a HAST arena.
 ///
 /// Mirrors `hast-util-to-string`: text nodes contribute their value,

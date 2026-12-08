@@ -64,8 +64,23 @@ export class HastChildStub {
     return this.#id;
   }
 
+  /** Only templates have one, so it is read on demand instead of installed on every element stub. */
+  get content(): HastNode | undefined {
+    return (this._materialize() as { content?: HastNode }).content;
+  }
+
   /** @internal */
   _materialize(): object {
-    return this.#resolver.materializeOne(this.#id);
+    const real = this.#resolver.materializeOne(this.#id) as { content?: HastNode };
+    if (real.content !== undefined && !Object.hasOwn(this, "content")) {
+      // Own and enumerable, so a spread of a template stub keeps its content.
+      Object.defineProperty(this, "content", {
+        value: real.content,
+        writable: false,
+        enumerable: true,
+        configurable: false,
+      });
+    }
+    return real;
   }
 }

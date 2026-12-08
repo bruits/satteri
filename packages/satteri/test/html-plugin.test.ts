@@ -1,4 +1,5 @@
 import { describe, test, expect } from "vitest";
+import { h } from "hastscript";
 import { parseToHtml } from "../index.js";
 import {
   createHastHandle,
@@ -434,5 +435,104 @@ describe("combined MDAST + HAST plugin scenarios", () => {
     });
     expect(html).not.toContain("<a");
     expect(html).toContain("here");
+  });
+});
+
+const tagsOf = (nodes: readonly HastNode[] | undefined): string[] =>
+  (nodes ?? []).map((n) => (n.type === "element" ? n.tagName : n.type));
+
+describe("<template> content in HAST plugins", () => {
+  const md = "<div><template><p>Hi</p></template></div>";
+  const features = { rawHtml: true };
+
+  test("visitors do not enter a template's content, like unist-util-visit", () => {
+    const seen: string[] = [];
+    const plugin = defineHastPlugin({
+      name: "tags",
+      element: {
+        filter: [],
+        visit(node) {
+          seen.push(node.tagName);
+        },
+      },
+    });
+    markdownToHtml(md, { features, hastPlugins: [plugin] });
+    expect(seen).toEqual(["div", "template"]);
+  });
+
+  test("a matched template has empty children and its content in `content`", () => {
+    let children: string[] = [];
+    let content: string[] = [];
+    const plugin = defineHastPlugin({
+      name: "read",
+      element: {
+        filter: ["template"],
+        visit(node) {
+          children = tagsOf(node.children);
+          content = tagsOf(node.content?.children);
+        },
+      },
+    });
+    markdownToHtml(md, { features, hastPlugins: [plugin] });
+    expect(children).toEqual([]);
+    expect(content).toEqual(["p"]);
+  });
+
+  test("a template reached through its parent's children has its content", () => {
+    let content: string[] = [];
+    const plugin = defineHastPlugin({
+      name: "read",
+      element: {
+        filter: ["div"],
+        visit(node) {
+          const template = node.children[0];
+          if (template?.type === "element") content = tagsOf(template.content?.children);
+        },
+      },
+    });
+    markdownToHtml(md, { features, hastPlugins: [plugin] });
+    expect(content).toEqual(["p"]);
+  });
+
+  test("a spread copy of a matched template keeps its content", () => {
+    const plugin = defineHastPlugin({
+      name: "spread",
+      element: {
+        filter: ["template"],
+        visit(node, ctx) {
+          ctx.replaceNode(node, { ...node, properties: { id: "t" } });
+        },
+      },
+    });
+    const { html } = markdownToHtml(md, { features, hastPlugins: [plugin] });
+    expect(html).toContain('<template id="t"><p>Hi</p></template>');
+  });
+
+  test("appending to a template's content renders inside it", () => {
+    const plugin = defineHastPlugin({
+      name: "append",
+      element: {
+        filter: ["template"],
+        visit(node, ctx) {
+          if (node.content) ctx.appendChild(node.content, h("i", "!"));
+        },
+      },
+    });
+    const { html } = markdownToHtml(md, { features, hastPlugins: [plugin] });
+    expect(html).toContain("<template><p>Hi</p><i>!</i></template>");
+  });
+
+  test("a template built with hastscript renders its content", () => {
+    const plugin = defineHastPlugin({
+      name: "replace",
+      element: {
+        filter: ["div"],
+        visit(node, ctx) {
+          ctx.replaceNode(node, h("template", h("b", "kept")));
+        },
+      },
+    });
+    const { html } = markdownToHtml(md, { features, hastPlugins: [plugin] });
+    expect(html).toContain("<template><b>kept</b></template>");
   });
 });
