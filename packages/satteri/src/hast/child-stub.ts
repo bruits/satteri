@@ -6,7 +6,7 @@ import {
 } from "../child-stub.js";
 import type { LazyChildResolver } from "../lazy-child-resolver.js";
 import type { HastNode } from "../types.js";
-import type { HastReader } from "./hast-reader.js";
+import { HAST_ELEMENT, type HastReader } from "./hast-reader.js";
 import { NAME_TO_TYPE, TYPE_NAMES } from "./generated/node-types.js";
 import { HAST_CONTAINER_TYPES } from "./hast-materializer.js";
 import type { NodeRefs } from "../visitor-shared.js";
@@ -30,7 +30,10 @@ const HAST_STUB_FIELDS: Readonly<Record<number, readonly string[]>> = {
   [N.mdxjsEsm!]: ["value"],
 };
 
-const TYPE_NAME_BY_TAG = flatByTag(TYPE_NAMES);
+/** The walk sets the high bit of a child's type when it is a `<template>` with content. */
+const TEMPLATE_CHILD = HAST_ELEMENT | 0x80;
+
+const TYPE_NAME_BY_TAG = flatByTag({ ...TYPE_NAMES, [TEMPLATE_CHILD]: "element" });
 
 const HAST_STUB_DESCRIPTORS: (readonly StubDescriptorEntry[] | undefined)[] = [];
 for (const tag of Object.keys(HAST_STUB_FIELDS)) {
@@ -39,6 +42,12 @@ for (const tag of Object.keys(HAST_STUB_FIELDS)) {
   if (HAST_CONTAINER_TYPES.has(nodeType)) fields.push("children");
   HAST_STUB_DESCRIPTORS[nodeType] = stubDescriptors(fields);
 }
+HAST_STUB_DESCRIPTORS[TEMPLATE_CHILD] = stubDescriptors([
+  "tagName",
+  "properties",
+  "children",
+  "content",
+]);
 
 const FALLBACK_DESCRIPTORS = stubDescriptors([]);
 
@@ -64,23 +73,8 @@ export class HastChildStub {
     return this.#id;
   }
 
-  /** Only templates have one, so it is read on demand instead of installed on every element stub. */
-  get content(): HastNode | undefined {
-    return (this._materialize() as { content?: HastNode }).content;
-  }
-
   /** @internal */
   _materialize(): object {
-    const real = this.#resolver.materializeOne(this.#id) as { content?: HastNode };
-    if (real.content !== undefined && !Object.hasOwn(this, "content")) {
-      // Own and enumerable, so a spread of a template stub keeps its content.
-      Object.defineProperty(this, "content", {
-        value: real.content,
-        writable: false,
-        enumerable: true,
-        configurable: false,
-      });
-    }
-    return real;
+    return this.#resolver.materializeOne(this.#id);
   }
 }

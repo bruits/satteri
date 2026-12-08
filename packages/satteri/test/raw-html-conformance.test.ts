@@ -36,7 +36,10 @@ function clean(node: HastNode): unknown {
   if ("children" in node && node.children) {
     out.children = (node.children as HastNode[]).map(clean);
   }
-  if ("content" in node && node.content) out.content = clean(node.content);
+  // Only a template's content is ever rendered, so an inert one left on a renamed element is ignored.
+  if (node.type === "element" && node.tagName === "template" && node.content) {
+    out.content = clean(node.content);
+  }
   return out;
 }
 
@@ -163,9 +166,11 @@ const findTemplate = (node: Root | Element): Element | undefined => {
 
 const italic = (): Element => h("i", "x");
 
+type TemplateEdit = (template: Readonly<Element>, ctx: HastVisitorContext) => void;
+
 const templateEdits: Array<{
   name: string;
-  ours: (template: Readonly<Element>, ctx: HastVisitorContext) => void;
+  ours: TemplateEdit;
   reference: (template: Element) => void;
 }> = [
   {
@@ -225,23 +230,64 @@ const templateEdits: Array<{
       template.content?.children.shift();
     },
   },
+  {
+    name: "setting a template's properties keeps its content",
+    ours: (template, ctx) => ctx.setField(template, "properties", { id: "t" }),
+    reference: (template) => {
+      template.properties = { id: "t" };
+    },
+  },
+  {
+    name: "replacing a template with a spread copy keeps its content",
+    ours: (template, ctx) => ctx.replaceNode(template, { ...template, properties: { id: "t" } }),
+    reference: (template) => {
+      template.properties = { id: "t" };
+    },
+  },
+  {
+    name: "renaming a template stops rendering its content",
+    ours: (template, ctx) => ctx.setField(template, "tagName", "section"),
+    reference: (template) => {
+      template.tagName = "section";
+    },
+  },
+];
+
+const reaches = [
+  {
+    name: "matched",
+    plugin: (edit: TemplateEdit) =>
+      defineHastPlugin({ name: "edit", element: { filter: ["template"], visit: edit } }),
+  },
+  {
+    name: "through its parent",
+    plugin: (edit: TemplateEdit) =>
+      defineHastPlugin({
+        name: "edit",
+        element: {
+          filter: ["div"],
+          visit: (div, ctx) => {
+            const template = div.children[0];
+            if (template?.type === "element") edit(template, ctx);
+          },
+        },
+      }),
+  },
 ];
 
 describe("template edits in HAST plugins vs rehype", () => {
   const md = "<div><template><p>Hi</p></template></div>";
   for (const { name, ours, reference: edit } of templateEdits) {
-    test(name, () => {
-      const plugin = defineHastPlugin({
-        name: "edit",
-        element: { filter: ["template"], visit: ours },
+    for (const reach of reaches) {
+      test(`${name} (template ${reach.name})`, () => {
+        const options = { features: { rawHtml: true }, hastPlugins: [reach.plugin(ours)] };
+        const expected = referenceTree(md) as Root;
+        const template = findTemplate(expected);
+        expect(template).toBeDefined();
+        if (template) edit(template);
+        expect(markdownToHtml(md, options).html.trim()).toBe(stringify(expected));
+        expect(clean(markdownToHast(md, options))).toEqual(clean(expected));
       });
-      const options = { features: { rawHtml: true }, hastPlugins: [plugin] };
-      const expected = referenceTree(md) as Root;
-      const template = findTemplate(expected);
-      expect(template).toBeDefined();
-      if (template) edit(template);
-      expect(markdownToHtml(md, options).html.trim()).toBe(stringify(expected));
-      expect(clean(markdownToHast(md, options))).toEqual(clean(expected));
-    });
+    }
   }
 });

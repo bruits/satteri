@@ -24,7 +24,8 @@
 //! [type-specific resolved data]
 //! ```
 //! Child types ride along with the ids so JS can build typed child stubs
-//! without serializing the whole arena.
+//! without serializing the whole arena. A child type has its high bit
+//! (`0x80`) set when it is a `<template>` element with content.
 //! Synthesized nodes (no source range) store all-zero position; JS surfaces those as `position: undefined`.
 //!
 //! HAST type-specific tails (after the shared prelude):
@@ -74,6 +75,9 @@ use crate::hast::HastNodeType;
 const HAST_ELEMENT_TYPE: u8 = HastNodeType::Element as u8;
 const HAST_MDX_JSX_FLOW_TYPE: u8 = HastNodeType::MdxJsxElement as u8;
 const HAST_MDX_JSX_TEXT_TYPE: u8 = HastNodeType::MdxJsxTextElement as u8;
+
+/// Lets JS give a child stub its `content` without reading the child's own children.
+const TEMPLATE_CHILD_FLAG: u8 = 0x80;
 
 /// Node types whose `type_data[0..8]` is a `StringRef` to a name that
 /// `tag_filter` should compare against. HAST elements use the HTML tag name;
@@ -289,7 +293,9 @@ fn write_walk_prelude<K: ArenaKind>(
         out.extend_from_slice(&child_id.to_le_bytes());
     }
     for &child_id in children {
-        out.push(arena.get_node(child_id).node_type);
+        let flag =
+            crate::hast::template_content(arena, child_id).map_or(0, |_| TEMPLATE_CHILD_FLAG);
+        out.push(arena.get_node(child_id).node_type | flag);
     }
 }
 

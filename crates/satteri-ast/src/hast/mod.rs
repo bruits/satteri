@@ -37,12 +37,12 @@ pub fn template_content<K: ArenaKind>(doc: &Document<'_, K>, element: u32) -> Op
     if K::KIND_TAG != Hast::KIND_TAG || node.node_type != HastNodeType::Element as u8 {
         return None;
     }
-    let data = doc.get_type_data(element);
-    if data.len() < 16 || doc.get_str(codec::decode_element_tag(data)) != "template" {
+    let &last = doc.get_children(element).last()?;
+    if doc.get_node(last).node_type != HastNodeType::Root as u8 {
         return None;
     }
-    let &last = doc.get_children(element).last()?;
-    (doc.get_node(last).node_type == HastNodeType::Root as u8).then_some(last)
+    let data = doc.get_type_data(element);
+    (data.len() >= 16 && doc.get_str(codec::decode_element_tag(data)) == "template").then_some(last)
 }
 
 #[must_use]

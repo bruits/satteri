@@ -23,7 +23,7 @@
 use satteri_arena::{Arena, ArenaBuilder, ArenaKind, Hast, Mdast, NodePosition, StringRef};
 use satteri_ast::commands::CommandError;
 use satteri_ast::hast::codec::decode_element_tag;
-use satteri_ast::hast::{HastNodeType, is_void_element};
+use satteri_ast::hast::{HastNodeType, is_void_element, template_content};
 use satteri_ast::mdast::MdastNodeType;
 use satteri_ast::mdast::codec::*;
 use satteri_ast::patch::{Patch, PatchContent, REF_NODE_TYPE};
@@ -500,6 +500,12 @@ fn apply_hast_set_field(
             node_type: node_type.name().to_string(),
             name: field_name.to_string(),
         });
+    }
+    // Only a template has content; under any other tag it would render as a child.
+    if value_str != "template" && template_content(arena, node_id).is_some() {
+        let children = arena.get_children(node_id);
+        let kept = children[..children.len() - 1].to_vec();
+        arena.set_children(node_id, &kept);
     }
     write_hast_head_string(arena, node_id, value_str)
 }
