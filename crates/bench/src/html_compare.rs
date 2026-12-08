@@ -20,9 +20,9 @@ fn main() {
         "# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6",
     ];
 
-    let opts = satteri_pulldown_cmark::DEFAULT_OPTIONS;
+    let opts = satteri_parser::DEFAULT_OPTIONS;
     for (i, source) in sources.iter().enumerate() {
-        let (arena, _) = satteri_pulldown_cmark::parse(source, opts);
+        let (arena, _) = satteri_parser::parse(source, opts);
         let html = satteri_ast::mdast_to_html(&arena);
         println!("Source #{}: {} bytes of HTML", i, html.len());
     }

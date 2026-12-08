@@ -183,7 +183,7 @@ describe("features.headingAttributes", () => {
       features: { headingAttributes: true },
     });
     if (result instanceof Promise) throw new Error("expected sync");
-    expect(result.html).toContain('<h2 id="y" class="c1 c2">Heading</h2>');
+    expect(result.html).toContain('<h2 class="c1 c2" id="y">Heading</h2>');
   });
 
   test("quoted values keep their spaces", () => {
@@ -315,6 +315,19 @@ describe("features.gfm.footnotes", () => {
     expect(result.html).toContain(">more<");
   });
 
+  test("backContent callback can compile another document mid-render", () => {
+    const outer = `${"Outer prose before the notes. ".repeat(20)}\n\nOne[^a] and two[^b].\n\n[^a]: First note.\n\n[^b]: Ünïcödé second note.\n`;
+    const inner = `${"内側の文書です。".repeat(80)}\n`;
+    const plain = markdownToHtml(outer).html;
+    const result = markdownToHtml(outer, {
+      features: {
+        gfm: { footnotes: { backContent: () => markdownToHtml(inner).html.slice(3, 7) } },
+      },
+    });
+    if (result instanceof Promise) throw new Error("expected sync");
+    expect(result.html).toBe(plain.replaceAll("\u{21A9}", "内側の文"));
+  });
+
   test("can mix template label and callback backLabel", () => {
     const result = markdownToHtml(SRC, {
       features: {
@@ -388,6 +401,17 @@ describe("markdownToHtml", () => {
   test("empty string produces empty output", () => {
     const { html } = markdownToHtml("");
     expect(html).toBe("");
+  });
+
+  test("non-ASCII text survives short and long sources", () => {
+    const text = "Ünïcödé → 日本語 😀 \uD800 end";
+    const long = `${"Plain filler sentence. ".repeat(40)}\n\n${text}\n`;
+    const expected = "Ünïcödé → 日本語 😀 \u{FFFD} end";
+    for (const source of [text, long]) {
+      expect(markdownToHtml(source).html).toContain(`<p>${expected}</p>`);
+      expect(mdxToJs(source).code).toContain(`"${expected}"`);
+      expect(markdownToJs(source).code).toContain(`"${expected}"`);
+    }
   });
 
   test("inline formatting", () => {

@@ -15,12 +15,13 @@ markdownToHtml(source, {
     gfm: true,
     frontmatter: true,
     math: false,
-    headingAttributes: false,
+    attributes: false,
     directive: false,
     superscript: false,
     subscript: false,
     wikilinks: false,
     definitionList: false,
+    breaks: false,
     smartPunctuation: false,
     rawHtml: false,
   },
@@ -142,11 +143,7 @@ Sätteri does not currently parse the TOML or YAML.
 
 ## Heading attributes
 
-Default: `false`.
-
-```ts
-headingAttributes?: boolean
-```
+Enabled by [`attributes`](#attributes). The older `headingAttributes` flag still enables heading attributes on their own, but it is deprecated.
 
 Recognizes curly-brace attribute syntax on headings:
 
@@ -170,6 +167,8 @@ The id and classes appear on the rendered heading, producing the following HTML:
 <h3 id="intro" data-level="2" hidden="">Note</h3>
 ```
 
+As in Pandoc, a block counts only if everything in it is an attribute: an id, a class, or a key that names one (letters, digits, `-`, `_`, `:`, `.` and `@`, as in `data-x`, `x-on:click` or `@click`). Anything else keeps the whole block as text, so other `{...}` syntax, such as `{base|reading}` ruby annotations, is left alone.
+
 Wrap a value in `"` or `'` quotes when it needs to contain spaces:
 
 ```markdown
@@ -180,14 +179,14 @@ Wrap a value in `"` or `'` quotes when it needs to contain spaces:
 <h1 data-label="hello world">Title</h1>
 ```
 
-Explicit `id=` and `class=` merge with the `#`/`.` shorthands instead of producing duplicate attributes. The last id wins whereas classes accumulate in source order:
+Attributes keep the order they are written in, as in `remark-directive`. Explicit `id=` and `class=` merge with the `#`/`.` shorthands instead of producing duplicate attributes: each keeps the place it first appeared, the last id wins, and classes accumulate in source order:
 
 ```markdown
 ## Heading {.intro #x class=lead id=main}
 ```
 
 ```html
-<h2 id="main" class="intro lead">Heading</h2>
+<h2 class="intro lead" id="main">Heading</h2>
 ```
 
 ### In MDX
@@ -200,7 +199,75 @@ MDX treats `{...}` as a JavaScript expression, which normally collides with the 
 # Welcome {name}
 ```
 
-A `{...}` that *is* valid JavaScript stays an expression even when it looks like attributes: `{hidden}`, `{level=2}` and `{title="Home"}` evaluate rather than apply — silently, and unlike in plain Markdown. Add a `#`/`.` shorthand to force attributes; `{#id hidden}` applies both.
+A `{...}` that _is_ valid JavaScript stays an expression even when it looks like attributes: `{hidden}`, `{level=2}` and `{title="Home"}` evaluate rather than apply — silently, and unlike in plain Markdown. Add a `#`/`.` shorthand to force attributes; `{#id hidden}` applies both.
+
+## Attributes
+
+Default: `false`.
+
+```ts
+attributes?: boolean
+```
+
+Recognizes curly-brace attributes on more elements than headings, with the [heading attribute](#heading-attributes) syntax and merge rules. It also turns on heading attributes. Attributes on fenced code blocks follow the info string and go on the `<code>`:
+
+````markdown
+```js {.highlight #example data-line=3}
+console.log("hi");
+```
+````
+
+```html
+<pre><code class="highlight language-js" id="example" data-line="3">console.log("hi");
+</code></pre>
+```
+
+The language is written before the braces, so its class comes first, holding any attribute classes followed by `language-js`. Only a block that ends the info string counts; text before it stays in the code's `meta`.
+
+Attributes on an inline element follow it with no space between: emphasis, strong, code spans, links, images and strikethrough. Blocks that follow one another merge:
+
+```text
+**Note**{.warning} see [the guide](/guide){target=_blank} and `npm i`{.cmd}{#install}
+```
+
+```html
+<p><strong class="warning">Note</strong> see <a href="/guide" target="_blank">the guide</a> and <code class="cmd" id="install">npm i</code></p>
+```
+
+A block ending a paragraph's last line goes on the paragraph, or on the list item from the item's first line. A block on a line of its own goes on the block it's written after, at the level its `>` markers and indentation put it, as kramdown places a block IAL: written inside the blockquotes and list items around the paragraph, it goes on the paragraph (on its list item, in a tight list); written lazily outside some of them, it goes on the outermost it leaves, a list item giving its list. A paragraph holding only a block goes on the list, table or thematic break before it, and a block ending a table cell goes on the cell:
+
+```text
+- Milk {.fresh}
+- Eggs
+{.groceries}
+
+| Item {.name} |
+| --- |
+| Milk |
+
+{.inventory}
+```
+
+```html
+<ul class="groceries">
+  <li class="fresh">Milk</li>
+  <li>Eggs</li>
+</ul>
+<table class="inventory">
+  <thead>
+    <tr>
+      <th class="name">Item</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Milk</td>
+    </tr>
+  </tbody>
+</table>
+```
+
+In MDX, a `{...}` after an inline element or ending a paragraph is still a JavaScript expression.
 
 ## Directives
 
@@ -243,7 +310,7 @@ Default: `false`.
 definitionList?: boolean
 ```
 
-A term line followed by one or more colon-marked definitions becomes a definition list, following the [pandoc / PHP Markdown Extra](https://pandoc.org/MANUAL.html#definition-lists) syntax:
+A term line followed by one or more definitions, each marked with a colon (`:`) or a tilde (`~`), becomes a definition list, following the [pandoc / PHP Markdown Extra](https://pandoc.org/MANUAL.html#definition-lists) syntax:
 
 ```text
 Apple
@@ -251,7 +318,26 @@ Apple
 :   A tech company.
 ```
 
+A term fits on one line, as in pandoc: after a paragraph of two or more lines, a marker line continues the paragraph instead of starting a definition.
+
 A tight definition puts its content directly in the `<dd>`; a loose one — separated from its term by a blank line — wraps it in a `<p>`. The parser produces `descriptionList`, `descriptionTerm`, and `descriptionDetails` mdast nodes, each available to plugins.
+
+## Line breaks
+
+Default: `false`.
+
+```ts
+breaks?: boolean
+```
+
+Turns every line ending inside a paragraph or heading into a hard break, as if each line ended with two spaces:
+
+```text
+Roses are red
+Violets are blue
+```
+
+renders as `<p>Roses are red<br>\nViolets are blue</p>`, and plugins see a `break` node between the two lines. Line endings in code, raw HTML, and image alt text stay as written.
 
 ## Smart punctuation
 

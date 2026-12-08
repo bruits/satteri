@@ -1,5 +1,54 @@
 # vite-plugin-satteri
 
+## 0.3.13 — 2026-11-06
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.7
+
+## 0.3.12 — 2026-10-28
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.6
+
+## 0.3.11 — 2026-10-27
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.5
+
+## 0.3.10 — 2026-10-27
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.4
+
+## 0.3.9 — 2026-10-27
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.3
+
+## 0.3.8 — 2026-10-26
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.2
+
+## 0.3.7 — 2026-10-26
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.1
+
+## 0.3.6 — 2026-10-26
+
+### Patch changes
+
+- [b2e7533](https://github.com/bruits/satteri/commit/b2e7533b3e29ed98d5004f844ca9c2e155ee7c40) Fixed forwarding of the MDX elementAttributeNameCase and stylePropertyNameCase options in the Vite plugin. — Thanks @Princesseuh!
+- Updated dependencies: satteri (npm)@0.11.0
+
 ## 0.3.5 — 2026-08-19
 
 ### Patch changes

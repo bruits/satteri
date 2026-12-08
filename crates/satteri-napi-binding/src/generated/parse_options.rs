@@ -2,9 +2,9 @@
 //!
 //! Pins the parse-option bits JS packs into `parseOptions` (see
 //! `packages/satteri/src/generated/parse-options.ts`) to the real
-//! `satteri_pulldown_cmark::Options` flags.
+//! `satteri_parser::Options` flags.
 
-use satteri_pulldown_cmark::Options;
+use satteri_parser::Options;
 
 const _: () = {
     assert!(Options::ENABLE_TABLES.bits() == 1 << 1);
@@ -26,4 +26,6 @@ const _: () = {
     assert!(Options::ENABLE_SMART_DASHES.bits() == 1 << 19);
     assert!(Options::ENABLE_SMART_ELLIPSES.bits() == 1 << 20);
     assert!(Options::ENABLE_MATH_MULTI_DOLLAR.bits() == 1 << 23);
+    assert!(Options::ENABLE_ATTRIBUTES.bits() == 1 << 24);
+    assert!(Options::ENABLE_BREAKS.bits() == 1 << 25);
 };

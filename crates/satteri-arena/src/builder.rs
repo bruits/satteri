@@ -1,3 +1,4 @@
+use crate::line_index::scan_lines;
 use crate::{ArenaKind, ArenaNode, Document, NodePosition, StringRef, TypeDataWriter};
 
 /// Builder for an owned arena. Borrowed documents use the same builder and node layout.
@@ -8,6 +9,19 @@ pub struct DocumentBuilder<'a, K: ArenaKind> {
     arena: Document<'a, K>,
     stack: Vec<OpenNode>,
     pending_children: Vec<u32>,
+    /// Byte offset where each source line starts, built on first use by
+    /// [`Self::source_offset_at`]; empty until then.
+    line_starts: Vec<u32>,
+    line_is_ascii: Vec<bool>,
+    /// Where the last non-ASCII lookup landed; plugins hand positions back in document order.
+    column_cursor: ColumnCursor,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ColumnCursor {
+    line: u32,
+    units: u32,
+    offset: u32,
 }
 // Each open node owns a suffix of pending_children. Closing it moves that
 // suffix into the arena and appends its ID to its parent's pending children.
@@ -38,6 +52,9 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
             pending_children: Vec::with_capacity(arena.children.capacity()),
             arena,
             stack: Vec::with_capacity(16),
+            line_starts: Vec::new(),
+            line_is_ascii: Vec::new(),
+            column_cursor: ColumnCursor::default(),
         }
     }
 
@@ -153,6 +170,55 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
         self.arena.nodes[parent as usize].children_start = start;
         self.arena.nodes[parent as usize].children_count = 1;
         id
+    }
+
+    /// Byte offset of a 1-based `(line, column)` in the source, the inverse of
+    /// [`crate::LineIndex::utf16_offset_at`]: columns count UTF-16 code units.
+    /// `None` when the pair is outside the source or splits a character.
+    pub fn source_offset_at(&mut self, line: u32, column: u32) -> Option<u32> {
+        if self.line_starts.is_empty() {
+            self.index_lines();
+        }
+        let line_index = line.checked_sub(1)? as usize;
+        let start = *self.line_starts.get(line_index)?;
+        let source = self.arena.source();
+        let end = self
+            .line_starts
+            .get(line_index + 1)
+            .map_or(source.len() as u32, |&next| next);
+        let target = column.checked_sub(1)?;
+        if self.line_is_ascii[line_index] {
+            return (target <= end - start).then_some(start + target);
+        }
+        let cursor = self.column_cursor;
+        let (mut units, from) = if cursor.line == line && cursor.units <= target {
+            (cursor.units, cursor.offset)
+        } else {
+            (0, start)
+        };
+        for (index, ch) in source[from as usize..end as usize].char_indices() {
+            if units == target {
+                let offset = from + index as u32;
+                self.column_cursor = ColumnCursor {
+                    line,
+                    units,
+                    offset,
+                };
+                return Some(offset);
+            }
+            units += ch.len_utf16() as u32;
+        }
+        (units == target).then_some(end)
+    }
+
+    fn index_lines(&mut self) {
+        let (starts, meta) = scan_lines(self.arena.source().as_bytes());
+        self.line_is_ascii = if meta.is_empty() {
+            vec![true; starts.len()]
+        } else {
+            meta.iter().map(|line| line.is_ascii).collect()
+        };
+        self.line_starts = starts;
     }
 
     #[inline(always)]
@@ -294,5 +360,40 @@ mod tests {
         assert_eq!(node.start_offset, 0);
         assert_eq!(node.end_offset, 5);
         assert_eq!(node.data_len, 1);
+    }
+
+    #[test]
+    fn source_offset_at_counts_columns_in_utf16_units() {
+        // "é" is 2 bytes and 1 unit; "😀" is 4 bytes and 2 units.
+        let mut builder: ArenaBuilder<Mdast> = ArenaBuilder::new("# T😀tle\r\n\né😀 b".to_string());
+        assert_eq!(builder.source_offset_at(1, 1), Some(0));
+        assert_eq!(builder.source_offset_at(1, 4), Some(3)); // the 😀
+        assert_eq!(builder.source_offset_at(1, 6), Some(7)); // the `t` after it
+        assert_eq!(builder.source_offset_at(1, 9), Some(10)); // end of the line's text
+        assert_eq!(builder.source_offset_at(3, 1), Some(13)); // after the CRLF and the LF
+        assert_eq!(builder.source_offset_at(3, 4), Some(19)); // the space after é😀
+        assert_eq!(builder.source_offset_at(3, 6), Some(21)); // end of the source
+    }
+
+    #[test]
+    fn source_offset_at_resolves_earlier_columns_after_later_ones() {
+        let mut builder: ArenaBuilder<Mdast> = ArenaBuilder::new("é😀 b\nplain".to_string());
+        assert_eq!(builder.source_offset_at(1, 5), Some(7));
+        assert_eq!(builder.source_offset_at(1, 2), Some(2));
+        assert_eq!(builder.source_offset_at(1, 3), None);
+        assert_eq!(builder.source_offset_at(1, 6), Some(8));
+        assert_eq!(builder.source_offset_at(2, 3), Some(11));
+        assert_eq!(builder.source_offset_at(2, 7), None);
+        assert_eq!(builder.source_offset_at(1, 1), Some(0));
+    }
+
+    #[test]
+    fn source_offset_at_rejects_positions_outside_the_source() {
+        let mut builder: ArenaBuilder<Mdast> = ArenaBuilder::new("a😀\nb".to_string());
+        assert_eq!(builder.source_offset_at(0, 1), None);
+        assert_eq!(builder.source_offset_at(1, 0), None);
+        assert_eq!(builder.source_offset_at(1, 3), None); // inside the surrogate pair
+        assert_eq!(builder.source_offset_at(2, 3), None); // past the end of the line
+        assert_eq!(builder.source_offset_at(3, 1), None); // past the last line
     }
 }

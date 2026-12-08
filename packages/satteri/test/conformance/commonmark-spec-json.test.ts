@@ -17,10 +17,7 @@ interface SpecExample {
 }
 
 const specPath = fileURLToPath(
-  new URL(
-    "../../../../crates/satteri-pulldown-cmark/third_party/CommonMark/spec.json",
-    import.meta.url,
-  ),
+  new URL("../../../../crates/satteri-parser/third_party/CommonMark/spec.json", import.meta.url),
 );
 const examples = JSON.parse(readFileSync(specPath, "utf8")) as SpecExample[];
 

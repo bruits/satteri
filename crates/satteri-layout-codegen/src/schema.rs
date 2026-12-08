@@ -1231,6 +1231,11 @@ pub const OP_CODES: WireTable = WireTable {
             0x0b,
             "[len: u32 LE][ColumnAlign bytes] — table column alignment",
         ),
+        wc(
+            "OP_POSITION",
+            0x0c,
+            "[start line, start column, end line, end column: u32 LE each] — source position, columns in UTF-16 units",
+        ),
     ],
 };
 
@@ -1387,7 +1392,7 @@ pub const TS_WIRE_TABLES: &[&WireTable] = &[
     &MDX_ATTR_KINDS,
 ];
 
-/// Bit positions of the `satteri_pulldown_cmark::Options` flags the JS package
+/// Bit positions of the `satteri_parser::Options` flags the JS package
 /// packs into the `parseOptions` integer the NAPI entry points take. Holds only
 /// the flags the public `Features` type reaches; `ENABLE_MDX` is added Rust-side.
 pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[
@@ -1410,6 +1415,8 @@ pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[
     ("ENABLE_SMART_DASHES", 19),
     ("ENABLE_SMART_ELLIPSES", 20),
     ("ENABLE_MATH_MULTI_DOLLAR", 23),
+    ("ENABLE_ATTRIBUTES", 24),
+    ("ENABLE_BREAKS", 25),
 ];
 
 /// `ArenaNode` `#[repr(C)]` size; pinned to the real struct by the generated
@@ -1437,9 +1444,12 @@ pub const ARENA_NODE_FIELDS: &[(&str, usize)] = &[
 /// Raw-buffer header fields in write order; each occupies 4 bytes (u32 LE,
 /// `magic` being the 4 magic bytes). `Arena::to_raw_buffer` writes at these
 /// offsets and the JS readers' `HEADER` table reads them back.
+/// `magic`, `kind` and `format_version` must keep their offsets in every format version, so any reader can refuse a buffer from another one.
 pub const ARENA_HEADER_FIELDS: &[&str] = &[
     "magic",
     "kind",
+    "format_version",
+    "offset_unit",
     "node_struct_size",
     "node_count",
     "nodes_offset",
@@ -1449,6 +1459,7 @@ pub const ARENA_HEADER_FIELDS: &[&str] = &[
     "type_data_offset",
     "string_pool_len",
     "string_pool_offset",
+    "source_len",
     "node_data_count",
     "node_data_offset",
 ];
@@ -1457,3 +1468,6 @@ pub const ARENA_HEADER_FIELDS: &[&str] = &[
 pub const ARENA_MAGIC: u32 = u32::from_le_bytes(*b"MDAR");
 /// `Arena<K>` kind tags carried in the header's `kind` field.
 pub const ARENA_KINDS: &[(&str, u8)] = &[("Mdast", 1), ("Hast", 2)];
+/// Bump on any wire change an older reader would misread: node numbering, a `type_data` layout, the header, offset units.
+pub const ARENA_FORMAT_VERSION: u32 = 1;
+pub const ARENA_OFFSET_UNITS: &[(&str, u32)] = &[("Utf16", 0), ("Byte", 1)];

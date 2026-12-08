@@ -1,6 +1,9 @@
 import { describe, test, expect } from "vitest";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkDirective from "remark-directive";
 import { assertExtMdastConformance } from "./helpers.js";
-import { mdxToMdast } from "../../src/index.js";
+import { markdownToMdast, mdxToMdast } from "../../src/index.js";
 
 const DIR: ["directive"] = ["directive"];
 
@@ -113,6 +116,10 @@ describe("Directive MDAST conformance", () => {
 
     test("multiple inline code spans in one label", () => {
       assertExtMdastConformance(":::note[Use `a` then `b` here]\nx\n:::", DIR);
+    });
+
+    test("an unclosed math run in a label leaves math after it", () => {
+      assertExtMdastConformance(":d[$a] $b$\n", ["directive", "math"]);
     });
   });
 
@@ -292,6 +299,16 @@ describe("Directive MDAST conformance", () => {
     test("`> :::` inside blockquote does not close outer directive", () => {
       assertExtMdastConformance(":::container\n> text\n> :::\n> x\n:::\n", DIR);
     });
+
+    test("a fence with text after the colons stays content", () => {
+      assertExtMdastConformance(":::warning\nBefore\n\n::: card\nAfter\n:::\n", DIR);
+      assertExtMdastConformance(":::note\nLine one\n::: not a fence\nLine two\n:::\n", DIR);
+      assertExtMdastConformance("> :::warning\n> Before\n>\n> ::: card\n> After\n> :::\n", DIR);
+    });
+
+    test("spaces and tabs after the colons still close", () => {
+      assertExtMdastConformance(":::note\ntext\n::: \t\n\nafter\n", DIR);
+    });
   });
 
   describe("text directives: colon boundary in headings", () => {
@@ -324,6 +341,61 @@ describe("Directive MDAST conformance", () => {
     });
   });
 
+  describe("attribute and label syntax", () => {
+    test("a character an attribute can't hold makes the block text", () => {
+      for (const attrs of ["{=}", "{#}", "{c=d=e}", '{c="x"d}', "{c=<}", "{c=`}", "{—}", "{c d}"]) {
+        assertExtMdastConformance(`a :b${attrs}`, DIR);
+      }
+    });
+
+    test("a backslash doesn't escape a quote in a value", () => {
+      assertExtMdastConformance('a :b{c="d\\"e"}', DIR);
+    });
+
+    test("names may be non-ASCII and `=` may have spaces around it", () => {
+      assertExtMdastConformance("a :b{é=1} :c{é} :d{ e = f }", DIR);
+    });
+
+    test("values decode character references", () => {
+      assertExtMdastConformance('a :b{title="a&amp;b" #c&#64;d}', DIR);
+    });
+
+    test("a text directive's label and attributes may span lines", () => {
+      assertExtMdastConformance("a :b[x\ny]", DIR);
+      assertExtMdastConformance("a :b{\nc}", DIR);
+      assertExtMdastConformance("a :b{c=d\n}", DIR);
+    });
+
+    test("a text directive may follow an escaped colon", () => {
+      assertExtMdastConformance("a \\::b c \\\\::d \\::e[f]{g}", DIR);
+    });
+
+    test("a leaf directive spans the whitespace after it", () => {
+      assertExtMdastConformance("::a \n\n::b[c]{d} \t\nx", DIR);
+      assertExtMdastConformance("> ::a \n", DIR);
+    });
+
+    test("an unclosed container runs to the end of the input outside a quote", () => {
+      assertExtMdastConformance(":::a\nb\n\n\n", DIR);
+      assertExtMdastConformance("- :::a\n  b\n", DIR);
+      assertExtMdastConformance("> :::a\n> b\n", DIR);
+    });
+
+    test("a label ends at its 33rd open bracket", () => {
+      for (const depth of [32, 33]) {
+        assertExtMdastConformance(`a :b[${"[".repeat(depth)}${"]".repeat(depth)}]`, DIR);
+        assertExtMdastConformance(`${":a[".repeat(depth + 1)}x${"]".repeat(depth + 1)}`, DIR);
+      }
+    });
+
+    test("unclosed labels and attributes parse in linear time", () => {
+      for (const unit of [":a[", ":a{#", ':a{b="']) {
+        const tree = markdownToMdast(unit.repeat(100000), { features: { directive: true } });
+        expect(tree.children).toHaveLength(1);
+      }
+    });
+  });
+
   describe("MDX JSX inside directive labels", () => {
     const labelChildren = (md: string, depth: number): any[] => {
       let node: any = mdxToMdast(md, { features: { directive: true } });
@@ -346,4 +418,30 @@ describe("Directive MDAST conformance", () => {
       expect(jsx.data?._mdxExplicitJsx).toBe(true);
     });
   });
+});
+
+function attributeKeys(tree: unknown): string[] {
+  type Tree = { children: { children: { attributes?: Record<string, unknown> }[] }[] };
+  return Object.keys((tree as Tree).children[0]?.children[0]?.attributes ?? {});
+}
+
+describe("Directive attributes (match mdast-util-directive)", () => {
+  const reference = unified().use(remarkParse).use(remarkDirective);
+
+  const CASES: Array<[string, string]> = [
+    ["shortcuts and key-values keep source order", ":span[x]{#deep data-level=3 .active .b}"],
+    ["an explicit class joins the shortcut classes", ":span[x]{.a class=b .c}"],
+    ["an explicit class before a shortcut class", ":span[x]{class=b .a}"],
+    ["a later id replaces an earlier one", ":span[x]{#x id=y}"],
+    ["a repeated key keeps its first place", ":span[x]{k=1 #i k=2}"],
+  ];
+
+  for (const [name, md] of CASES) {
+    test(name, () => {
+      // Values and structure; `toEqual` does not compare key order, so check it too.
+      assertExtMdastConformance(md, DIR);
+      const satteri = markdownToMdast(md, { features: { directive: true } });
+      expect(attributeKeys(satteri)).toEqual(attributeKeys(reference.parse(md)));
+    });
+  }
 });

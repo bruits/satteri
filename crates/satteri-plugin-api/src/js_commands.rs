@@ -932,6 +932,28 @@ fn replay_opstream<'a, C: OpCollector<'a>>(
                     c.data(bytes);
                 }
             }
+            OP_POSITION => {
+                let [start_line, start_column, end_line, end_column] = [
+                    reader.read_u32()?,
+                    reader.read_u32()?,
+                    reader.read_u32()?,
+                    reader.read_u32()?,
+                ];
+                // JS offsets count UTF-16 units, so the byte offsets come from lines and columns.
+                if !stack.is_empty()
+                    && let Some(start_offset) = builder.source_offset_at(start_line, start_column)
+                    && let Some(end_offset) = builder.source_offset_at(end_line, end_column)
+                {
+                    builder.set_position_current(NodePosition {
+                        start_offset,
+                        end_offset,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    });
+                }
+            }
             other => return Err(CommandError::UnknownCommand(other)),
         }
     }
