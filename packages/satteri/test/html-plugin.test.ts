@@ -523,6 +523,36 @@ describe("<template> content in HAST plugins", () => {
     expect(html).toContain("<template><p>Hi</p><i>!</i></template>");
   });
 
+  test("setting a template's children to its own content keeps a single content", () => {
+    let children: string[] = [];
+    let content: string[] = [];
+    const plugins = [
+      defineHastPlugin({
+        name: "set",
+        element: {
+          filter: ["template"],
+          visit(node, ctx) {
+            if (node.content) ctx.setField(node, "children", [node.content]);
+          },
+        },
+      }),
+      defineHastPlugin({
+        name: "read",
+        element: {
+          filter: ["template"],
+          visit(node) {
+            children = tagsOf(node.children);
+            content = tagsOf(node.content?.children);
+          },
+        },
+      }),
+    ];
+    const { html } = markdownToHtml(md, { features, hastPlugins: plugins });
+    expect(html).toContain("<template><p>Hi</p></template>");
+    expect(children).toEqual([]);
+    expect(content).toEqual(["p"]);
+  });
+
   test("textContent leaves out a template's content, like hast-util-to-string", () => {
     const ours: Record<string, string> = {};
     const reference: Record<string, string> = {};

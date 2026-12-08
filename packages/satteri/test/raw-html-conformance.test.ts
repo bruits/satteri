@@ -4,7 +4,10 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import rehypeRaw from "rehype-raw";
 import rehypeStringify from "rehype-stringify";
-import { markdownToHast } from "../src/index.js";
+import { h } from "hastscript";
+import type { Element, Root } from "hast";
+import { defineHastPlugin, markdownToHast, markdownToHtml } from "../src/index.js";
+import type { HastVisitorContext } from "../src/index.js";
 import type { HastNode } from "../src/hast/hast-materializer.js";
 
 const reference = unified()
@@ -144,6 +147,84 @@ describe("rawHtml conformance vs rehype-raw", () => {
     test(`hast tree matches: ${name}`, () => {
       const ours = markdownToHast(md, { features: { rawHtml: true } });
       expect(clean(ours)).toEqual(clean(referenceTree(md)));
+    });
+  }
+});
+
+const findTemplate = (node: Root | Element): Element | undefined => {
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    if (child.tagName === "template") return child;
+    const found = findTemplate(child);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+const italic = (): Element => h("i", "x");
+
+const templateEdits: Array<{
+  name: string;
+  ours: (template: Readonly<Element>, ctx: HastVisitorContext) => void;
+  reference: (template: Element) => void;
+}> = [
+  {
+    name: "setting a template's children keeps its content",
+    ours: (template, ctx) => ctx.setField(template, "children", [italic()]),
+    reference: (template) => {
+      template.children = [italic()];
+    },
+  },
+  {
+    name: "appending to a template adds a child, not content",
+    ours: (template, ctx) => ctx.appendChild(template, italic()),
+    reference: (template) => {
+      template.children.push(italic());
+    },
+  },
+  {
+    name: "prepending to a template adds a child, not content",
+    ours: (template, ctx) => ctx.prependChild(template, italic()),
+    reference: (template) => {
+      template.children.unshift(italic());
+    },
+  },
+  {
+    name: "inserting into a template's content",
+    ours: (template, ctx) => {
+      if (template.content) ctx.insertChildAt(template.content, 0, italic());
+    },
+    reference: (template) => {
+      template.content?.children.unshift(italic());
+    },
+  },
+  {
+    name: "removing a node from a template's content",
+    ours: (template, ctx) => {
+      const first = template.content?.children[0];
+      if (first) ctx.removeNode(first);
+    },
+    reference: (template) => {
+      template.content?.children.shift();
+    },
+  },
+];
+
+describe("template edits in HAST plugins vs rehype", () => {
+  const md = "<div><template><p>Hi</p></template></div>";
+  for (const { name, ours, reference: edit } of templateEdits) {
+    test(name, () => {
+      const plugin = defineHastPlugin({
+        name: "edit",
+        element: { filter: ["template"], visit: ours },
+      });
+      const options = { features: { rawHtml: true }, hastPlugins: [plugin] };
+      const expected = referenceTree(md) as Root;
+      const template = findTemplate(expected);
+      expect(template).toBeDefined();
+      if (template) edit(template);
+      expect(markdownToHtml(md, options).html.trim()).toBe(stringify(expected));
+      expect(clean(markdownToHast(md, options))).toEqual(clean(expected));
     });
   }
 });
