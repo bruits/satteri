@@ -34,7 +34,7 @@ export type SettableFieldKey<N, IsMdast extends boolean = false> = {
           ) extends true
           ? K
           : never
-        : K extends "properties"
+        : K extends "properties" | "content"
           ? IsMdast extends false
             ? N extends { type: "element"; properties: object }
               ? K

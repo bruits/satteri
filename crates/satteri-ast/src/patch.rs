@@ -690,6 +690,18 @@ fn apply_patches_impl<K: ArenaKind>(
         {
             return Err(unsupported("sibling insert on root (root has no siblings)"));
         }
+        if matches!(
+            patch,
+            Patch::Replace { .. }
+                | Patch::InsertBefore { .. }
+                | Patch::InsertAfter { .. }
+                | Patch::Wrap { .. }
+        ) && crate::hast::is_template_content(arena, anchor)
+        {
+            return Err(unsupported(
+                "replace, insert or wrap on template content (content is not a child)",
+            ));
+        }
         if let std::collections::hash_map::Entry::Vacant(e) = patch_map.entry(anchor) {
             e.insert(Vec::new());
             anchor_order.push(anchor);
@@ -1352,6 +1364,9 @@ fn apply_patches_impl<K: ArenaKind>(
                 if winning_set_children.is_none() {
                     flush_pending_splices(arena, &mut pending_splices, anchor, &mut stranded);
                 }
+                let target = redirect.get(&anchor).copied().unwrap_or(anchor);
+                // A template's content root stays last, outside the children being edited.
+                let content = crate::hast::template_content(arena, target);
                 let mut new_list: Vec<u32> = Vec::new();
                 for &pi in group {
                     if let Patch::PrependChild { .. } = &patches[pi] {
@@ -1361,14 +1376,19 @@ fn apply_patches_impl<K: ArenaKind>(
                 if let Some(wi) = winning_set_children {
                     new_list.extend_from_slice(&grafted[&wi]);
                 } else {
-                    new_list.extend_from_slice(arena.get_children(anchor));
+                    let children = arena.get_children(anchor);
+                    new_list.extend_from_slice(
+                        &children[..children.len() - usize::from(content.is_some())],
+                    );
                 }
                 for &pi in group {
                     if let Patch::AppendChild { .. } = &patches[pi] {
                         new_list.extend_from_slice(&grafted[&pi]);
                     }
                 }
-                let target = redirect.get(&anchor).copied().unwrap_or(anchor);
+                if let Some(content) = content.filter(|id| !new_list.contains(id)) {
+                    new_list.push(content);
+                }
                 arena.set_children(target, &new_list);
                 if winning_set_children.is_some() {
                     flush_pending_splices(arena, &mut pending_splices, target, &mut stranded);

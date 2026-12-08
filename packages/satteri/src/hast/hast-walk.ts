@@ -111,6 +111,7 @@ class WalkElement {
   declare position?: Position;
   declare data?: Record<string, unknown>;
   declare children?: HastNode[];
+  declare content?: HastNode;
 
   readonly #nodeId: number;
   #wire: WalkWire;
@@ -213,6 +214,9 @@ function readElementFromBinary(
   const tagName = readWalkElementTag(wire.view, wire.buf, offset);
   const pos = walkElementPropsAt(wire.view, offset);
   const propCount = walkElementPropCount(wire.view, pos);
+  const contentAt = childCount - 1;
+  const hasContent =
+    childCount > 0 && wire.buf[childTypesPos + contentAt] === HAST_ROOT && tagName === "template";
   const node = new WalkElement(
     tagName,
     nodeId,
@@ -221,10 +225,17 @@ function readElementFromBinary(
     propCount,
     childIdsPos,
     childTypesPos,
-    childCount,
+    hasContent ? contentAt : childCount,
   );
   if (position !== undefined) node.position = position;
   if (data !== null) node.data = data;
+  if (hasContent) {
+    const { view, resolver } = wire;
+    const contentId = view.getUint32(childIdsPos + contentAt * 4, true);
+    node.content = resolver.hasHotSnapshot()
+      ? resolver.materializeOne(contentId)
+      : (new HastChildStub(resolver, contentId, HAST_ROOT) as unknown as HastNode);
+  }
   return node as unknown as HastNode;
 }
 

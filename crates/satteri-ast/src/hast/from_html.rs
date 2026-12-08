@@ -425,6 +425,7 @@ impl TreeSink for HtmlSink {
 enum EmitTask {
     Emit(usize, HtmlSpace),
     EmitArena(u32, HtmlSpace),
+    OpenRoot,
     Close,
 }
 
@@ -466,6 +467,10 @@ fn emit(
         let (id, space) = match task {
             EmitTask::Close => {
                 builder.close_node();
+                continue;
+            }
+            EmitTask::OpenRoot => {
+                builder.open_node(HastNodeType::Root as u8);
                 continue;
             }
             EmitTask::EmitArena(aid, space) => {
@@ -528,13 +533,12 @@ fn emit(
                 builder.arena_mut().set_type_data(element, &data);
 
                 stack.push(EmitTask::Close);
-                // `<template>` content lives in a detached document, not the
-                // element's children. The arena has no separate content field,
-                // so emit it as the template's children rather than dropping it.
                 if let Some(contents) = template_contents {
+                    stack.push(EmitTask::Close);
                     for &child in nodes[*contents].children.iter().rev() {
                         stack.push(EmitTask::Emit(child, child_space));
                     }
+                    stack.push(EmitTask::OpenRoot);
                 }
                 for &child in nodes[id].children.iter().rev() {
                     stack.push(EmitTask::Emit(child, child_space));
@@ -611,6 +615,13 @@ fn emit_arena_node(
     let data = src.get_type_data(aid);
 
     match HastNodeType::from_u8(node_type) {
+        Some(HastNodeType::Root) if super::is_template_content(src, aid) => {
+            builder.open_node(node_type);
+            stack.push(EmitTask::Close);
+            for &child in src.get_children(aid).iter().rev() {
+                stack.push(EmitTask::EmitArena(child, space));
+            }
+        }
         Some(HastNodeType::Root) => {
             for &child in src.get_children(aid).iter().rev() {
                 stack.push(EmitTask::EmitArena(child, space));
@@ -1206,6 +1217,57 @@ mod tests {
             render("<template>foo</template>"),
             "<html><head><template>foo</template></head><body></body></html>"
         );
+    }
+
+    #[test]
+    fn template_content_is_a_root_after_the_template_children() {
+        let arena = html_fragment_to_hast_arena(
+            "<template><p>hi</p><template>b</template></template>",
+            HtmlSpace::Html,
+        );
+        let template = arena.get_children(0)[0];
+        let [content] = arena.get_children(template) else {
+            panic!("template children: {:?}", arena.get_children(template));
+        };
+        assert_eq!(arena.get_node(*content).node_type, HastNodeType::Root as u8);
+        let [p, nested] = arena.get_children(*content) else {
+            panic!("content children: {:?}", arena.get_children(*content));
+        };
+        assert_eq!(arena.get_node(*p).node_type, HastNodeType::Element as u8);
+        let [nested_content] = arena.get_children(*nested) else {
+            panic!(
+                "nested template children: {:?}",
+                arena.get_children(*nested)
+            );
+        };
+        assert_eq!(
+            arena.get_node(*nested_content).node_type,
+            HastNodeType::Root as u8
+        );
+    }
+
+    #[test]
+    fn svg_template_keeps_its_children() {
+        let arena = html_fragment_to_hast_arena("<template><g>x</g></template>", HtmlSpace::Svg);
+        let template = arena.get_children(0)[0];
+        let [g] = arena.get_children(template) else {
+            panic!("template children: {:?}", arena.get_children(template));
+        };
+        assert_eq!(arena.get_node(*g).node_type, HastNodeType::Element as u8);
+    }
+
+    #[test]
+    fn text_content_leaves_out_template_content() {
+        let arena = html_fragment_to_hast_arena(
+            "<div>a<template><p>Hi</p></template>b</div>",
+            HtmlSpace::Html,
+        );
+        let div = arena.get_children(0)[0];
+        let template = arena.get_children(div)[1];
+        let content = arena.get_children(template)[0];
+        assert_eq!(crate::hast::text_content(&arena, div), "ab");
+        assert_eq!(crate::hast::text_content(&arena, template), "");
+        assert_eq!(crate::hast::text_content(&arena, content), "Hi");
     }
 
     #[test]

@@ -535,7 +535,15 @@ pub fn simplify_plain_mdx_nodes(
         // Element format: [tag_name: StringRef(8B)][prop_count: u32(4B)][_pad: u32(4B)]
         // The layout is the same! name_ref is already at offset 0, and attr_count (0) becomes prop_count (0).
         // We only need to change the node_type byte.
+        let is_template = name == "template";
         arena.get_node_mut(node_id).node_type = HastNodeType::Element as u8;
+        if is_template {
+            // As in hastscript, a template element's children are its content.
+            let children = arena.get_children(node_id).to_vec();
+            let content = arena.alloc_node(HastNodeType::Root as u8);
+            arena.set_children(content, &children);
+            arena.set_children(node_id, &[content]);
+        }
     }
 }
 

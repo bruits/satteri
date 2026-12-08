@@ -116,16 +116,38 @@ export class HastReader {
   }
 
   getChildrenCount(nodeId: number): number {
-    return this.#u32[this.#nodesW + nodeId * this.#strideW + W_CHILDREN_COUNT] ?? 0;
+    const count = this.#u32[this.#nodesW + nodeId * this.#strideW + W_CHILDREN_COUNT] ?? 0;
+    return this.getContentId(nodeId) === -1 ? count : count - 1;
+  }
+
+  /** The root holding a `<template>`'s content, stored as the element's last child, or -1. */
+  getContentId(nodeId: number): number {
+    const u32 = this.#u32;
+    const w = this.#nodesW + nodeId * this.#strideW;
+    const count = u32[w + W_CHILDREN_COUNT] ?? 0;
+    if (count === 0) return -1;
+    const last = u32[this.#childrenW + (u32[w + W_CHILDREN_START] ?? 0) + count - 1] ?? 0;
+    return this.#isContentOf(last, nodeId) ? last : -1;
+  }
+
+  // Wrapping the document root also nests a root, so only a template's counts as content.
+  #isContentOf(childId: number, nodeId: number): boolean {
+    if (childId === 0 || this.getNodeType(childId) !== HAST_ROOT) return false;
+    if (this.getNodeType(nodeId) !== HAST_ELEMENT) return false;
+    const at = this.#typeDataAt(nodeId, 16);
+    if (at === -1) return false;
+    const w = at >> 2;
+    return (this.#u32[w + 1] ?? 0) === 8 && this.getString(this.#u32[w] ?? 0, 8) === "template";
   }
 
   getChildIds(nodeId: number): number[] {
     const u32 = this.#u32;
     const w = this.#nodesW + nodeId * this.#strideW;
     const childrenStart = u32[w + W_CHILDREN_START] ?? 0;
-    const childrenCount = u32[w + W_CHILDREN_COUNT] ?? 0;
+    let childrenCount = u32[w + W_CHILDREN_COUNT] ?? 0;
     if (childrenCount === 0) return [];
     const base = this.#childrenW + childrenStart;
+    if (this.#isContentOf(u32[base + childrenCount - 1] ?? 0, nodeId)) childrenCount--;
     const ids: number[] = [];
     for (let i = 0; i < childrenCount; i++) {
       ids.push(u32[base + i] ?? 0);

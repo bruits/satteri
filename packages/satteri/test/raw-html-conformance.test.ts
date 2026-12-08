@@ -4,7 +4,10 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import rehypeRaw from "rehype-raw";
 import rehypeStringify from "rehype-stringify";
-import { markdownToHast } from "../src/index.js";
+import { h } from "hastscript";
+import type { Element, Root } from "hast";
+import { defineHastPlugin, markdownToHast, markdownToHtml } from "../src/index.js";
+import type { HastVisitorContext } from "../src/index.js";
 import type { HastNode } from "../src/hast/hast-materializer.js";
 
 const reference = unified()
@@ -32,6 +35,10 @@ function clean(node: HastNode): unknown {
   }
   if ("children" in node && node.children) {
     out.children = (node.children as HastNode[]).map(clean);
+  }
+  // Only a template's content is ever rendered, so an inert one left on a renamed element is ignored.
+  if (node.type === "element" && node.tagName === "template" && node.content) {
+    out.content = clean(node.content);
   }
   return out;
 }
@@ -123,6 +130,14 @@ const cases: Array<{ name: string; md: string }> = [
   { name: "nested forms", md: `<form><form><input></form></form>` },
   { name: "inline svg in paragraph", md: `<p><svg><circle r="1"/></svg>after</p>` },
   { name: "mathml", md: `<math><mi>x</mi></math>` },
+  { name: "template", md: `<template><p>Hi</p></template>` },
+  { name: "template around markdown", md: `<template>\n\n**bold** text\n\n</template>\n\nafter` },
+  { name: "inline template", md: `a <template>b *c*</template> d` },
+  { name: "nested templates", md: `<template><template><b>x</b></template>y</template>` },
+  {
+    name: "template with text and comments",
+    md: `<template>text <!-- c --> more<p>x</p></template>`,
+  },
 ];
 
 describe("rawHtml conformance vs rehype-raw", () => {
@@ -136,5 +151,143 @@ describe("rawHtml conformance vs rehype-raw", () => {
       const ours = markdownToHast(md, { features: { rawHtml: true } });
       expect(clean(ours)).toEqual(clean(referenceTree(md)));
     });
+  }
+});
+
+const findTemplate = (node: Root | Element): Element | undefined => {
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    if (child.tagName === "template") return child;
+    const found = findTemplate(child);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+const italic = (): Element => h("i", "x");
+
+type TemplateEdit = (template: Readonly<Element>, ctx: HastVisitorContext) => void;
+
+const templateEdits: Array<{
+  name: string;
+  ours: TemplateEdit;
+  reference: (template: Element) => void;
+}> = [
+  {
+    name: "setting a template's children keeps its content",
+    ours: (template, ctx) => ctx.setField(template, "children", [italic()]),
+    reference: (template) => {
+      template.children = [italic()];
+    },
+  },
+  {
+    name: "appending to a template adds a child, not content",
+    ours: (template, ctx) => ctx.appendChild(template, italic()),
+    reference: (template) => {
+      template.children.push(italic());
+    },
+  },
+  {
+    name: "prepending to a template adds a child, not content",
+    ours: (template, ctx) => ctx.prependChild(template, italic()),
+    reference: (template) => {
+      template.children.unshift(italic());
+    },
+  },
+  {
+    name: "inserting into a template's content",
+    ours: (template, ctx) => {
+      if (template.content) ctx.insertChildAt(template.content, 0, italic());
+    },
+    reference: (template) => {
+      template.content?.children.unshift(italic());
+    },
+  },
+  {
+    name: "replacing a template's content",
+    ours: (template, ctx) =>
+      ctx.setField(template, "content", { type: "root", children: [italic()] }),
+    reference: (template) => {
+      template.content = { type: "root", children: [italic()] };
+    },
+  },
+  {
+    name: "removing a template's content",
+    ours: (template, ctx) => {
+      if (template.content) ctx.removeNode(template.content);
+    },
+    reference: (template) => {
+      delete template.content;
+    },
+  },
+  {
+    name: "removing a node from a template's content",
+    ours: (template, ctx) => {
+      const first = template.content?.children[0];
+      if (first) ctx.removeNode(first);
+    },
+    reference: (template) => {
+      template.content?.children.shift();
+    },
+  },
+  {
+    name: "setting a template's properties keeps its content",
+    ours: (template, ctx) => ctx.setField(template, "properties", { id: "t" }),
+    reference: (template) => {
+      template.properties = { id: "t" };
+    },
+  },
+  {
+    name: "replacing a template with a spread copy keeps its content",
+    ours: (template, ctx) => ctx.replaceNode(template, { ...template, properties: { id: "t" } }),
+    reference: (template) => {
+      template.properties = { id: "t" };
+    },
+  },
+  {
+    name: "renaming a template stops rendering its content",
+    ours: (template, ctx) => ctx.setField(template, "tagName", "section"),
+    reference: (template) => {
+      template.tagName = "section";
+    },
+  },
+];
+
+const reaches = [
+  {
+    name: "matched",
+    plugin: (edit: TemplateEdit) =>
+      defineHastPlugin({ name: "edit", element: { filter: ["template"], visit: edit } }),
+  },
+  {
+    name: "through its parent",
+    plugin: (edit: TemplateEdit) =>
+      defineHastPlugin({
+        name: "edit",
+        element: {
+          filter: ["div"],
+          visit: (div, ctx) => {
+            const template = div.children[0];
+            if (template?.type === "element") edit(template, ctx);
+          },
+        },
+      }),
+  },
+];
+
+describe("template edits in HAST plugins vs rehype", () => {
+  const md = "<div><template><p>Hi</p></template></div>";
+  for (const { name, ours, reference: edit } of templateEdits) {
+    for (const reach of reaches) {
+      test(`${name} (template ${reach.name})`, () => {
+        const options = { features: { rawHtml: true }, hastPlugins: [reach.plugin(ours)] };
+        const expected = referenceTree(md) as Root;
+        const template = findTemplate(expected);
+        expect(template).toBeDefined();
+        if (template) edit(template);
+        expect(markdownToHtml(md, options).html.trim()).toBe(stringify(expected));
+        expect(clean(markdownToHast(md, options))).toEqual(clean(expected));
+      });
+    }
   }
 });

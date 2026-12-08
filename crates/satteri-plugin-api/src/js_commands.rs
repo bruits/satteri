@@ -23,7 +23,7 @@
 use satteri_arena::{Arena, ArenaBuilder, ArenaKind, Hast, Mdast, NodePosition, StringRef};
 use satteri_ast::commands::CommandError;
 use satteri_ast::hast::codec::decode_element_tag;
-use satteri_ast::hast::{HastNodeType, is_void_element};
+use satteri_ast::hast::{HastNodeType, is_void_element, template_content};
 use satteri_ast::mdast::MdastNodeType;
 use satteri_ast::mdast::codec::*;
 use satteri_ast::patch::{Patch, PatchContent, REF_NODE_TYPE};
@@ -501,6 +501,12 @@ fn apply_hast_set_field(
             name: field_name.to_string(),
         });
     }
+    // Only a template has content; under any other tag it would render as a child.
+    if value_str != "template" && template_content(arena, node_id).is_some() {
+        let children = arena.get_children(node_id);
+        let kept = children[..children.len() - 1].to_vec();
+        arena.set_children(node_id, &kept);
+    }
     write_hast_head_string(arena, node_id, value_str)
 }
 
@@ -783,6 +789,9 @@ trait OpCollector<'a>: Sized {
     fn u8_field(&mut self, _field: u8, _value: u8) {}
     fn u32_field(&mut self, _field: u8, _value: u32) {}
     fn align(&mut self, _bytes: &'a [u8]) {}
+    fn accepts_nested_root(&self) -> bool {
+        false
+    }
 }
 
 /// Content grafted into an existing tree, or a whole document built from
@@ -828,9 +837,12 @@ fn replay_opstream<'a, C: OpCollector<'a>>(
                 let node_type = reader.read_u8()?;
                 C::check_tag(node_type, scope)?;
                 // A root is only valid as the stream's top-level wrapper
-                // (the apply splices its children); nested it would smuggle
-                // a node the JS visitors refuse to encode.
-                if !stack.is_empty() && node_type == <C::Kind as ArenaKind>::ROOT_TAG {
+                // (the apply splices its children) or as a template's content.
+                if node_type == <C::Kind as ArenaKind>::ROOT_TAG
+                    && stack
+                        .last()
+                        .is_some_and(|parent| !parent.accepts_nested_root())
+                {
                     return Err(CommandError::UnencodableNodeType("root"));
                 }
                 if stack.len() >= scope.max_depth() {
@@ -1281,6 +1293,10 @@ fn finalize_hast_collector(c: &mut HastFieldCollector<'_>, builder: &mut ArenaBu
 impl<'a> OpCollector<'a> for HastFieldCollector<'a> {
     type Kind = Hast;
     const NUMERIC_OPS: bool = false;
+
+    fn accepts_nested_root(&self) -> bool {
+        self.node_type == HastNodeType::Element as u8 && self.tag == Some("template")
+    }
 
     fn open(node_type: u8) -> Self {
         HastFieldCollector {
