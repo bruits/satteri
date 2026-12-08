@@ -199,6 +199,23 @@ const templateEdits: Array<{
     },
   },
   {
+    name: "replacing a template's content",
+    ours: (template, ctx) =>
+      ctx.setField(template, "content", { type: "root", children: [italic()] }),
+    reference: (template) => {
+      template.content = { type: "root", children: [italic()] };
+    },
+  },
+  {
+    name: "removing a template's content",
+    ours: (template, ctx) => {
+      if (template.content) ctx.removeNode(template.content);
+    },
+    reference: (template) => {
+      delete template.content;
+    },
+  },
+  {
     name: "removing a node from a template's content",
     ours: (template, ctx) => {
       const first = template.content?.children[0];

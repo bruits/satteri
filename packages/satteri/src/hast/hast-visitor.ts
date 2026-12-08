@@ -374,7 +374,8 @@ function emitHastOp(
   if (Array.isArray(children)) {
     for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
   }
-  if (content !== null && typeof content === "object") {
+  if (content != null) {
+    if ((content as { type?: unknown }).type !== "root") return false;
     if (!emitHastContentRoot(w, content as Record<string, unknown>, refs, document)) return false;
   }
   w.close();
@@ -599,6 +600,13 @@ class HastVisitorContextImpl implements HastVisitorContext {
     ) {
       // These are structured fields, so re-encode the node rather than a scalar command.
       this.replaceNode(node, { ...node, [key]: value } as HastContent);
+      return;
+    }
+    if (key === "content" && node.type === "element" && node.tagName === "template") {
+      if ((value as { type?: unknown } | null)?.type !== "root") {
+        throw new Error('setField: a template\'s "content" must be a root node.');
+      }
+      this.replaceNode(node, { ...node, content: value } as HastContent);
       return;
     }
     if (key === "data") {

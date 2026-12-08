@@ -16,7 +16,7 @@ import { visitHastHandle, resolveSubscriptions } from "../src/hast/hast-visitor.
 import { markdownToHtml, defineMdastPlugin, defineHastPlugin } from "../src/index.js";
 import { DEFAULT_PARSE_OPTIONS } from "../src/compile.js";
 import type { HastNode } from "../src/hast/hast-materializer.js";
-import type { HastVisitorInstance } from "../src/hast/hast-visitor.js";
+import type { HastVisitorContext, HastVisitorInstance } from "../src/hast/hast-visitor.js";
 
 function makeHastReader(source: string): {
   reader: HastReader;
@@ -551,6 +551,48 @@ describe("<template> content in HAST plugins", () => {
     expect(html).toContain("<template><p>Hi</p></template>");
     expect(children).toEqual([]);
     expect(content).toEqual(["p"]);
+  });
+
+  const contentEdits: Array<{
+    name: string;
+    edit: (content: Readonly<HastNode>, ctx: HastVisitorContext) => void;
+  }> = [
+    { name: "replaceNode", edit: (content, ctx) => ctx.replaceNode(content, h("i", "x")) },
+    { name: "insertBefore", edit: (content, ctx) => ctx.insertBefore(content, h("i", "x")) },
+    { name: "insertAfter", edit: (content, ctx) => ctx.insertAfter(content, h("i", "x")) },
+    { name: "wrapNode", edit: (content, ctx) => ctx.wrapNode(content, h("i")) },
+  ];
+  for (const { name, edit } of contentEdits) {
+    test(`${name} on a template's content throws, as the content is not a child`, () => {
+      const plugin = defineHastPlugin({
+        name,
+        element: {
+          filter: ["template"],
+          visit(node, ctx) {
+            if (node.content) edit(node.content, ctx);
+          },
+        },
+      });
+      expect(() => markdownToHtml(md, { features, hastPlugins: [plugin] })).toThrow(
+        /template content/,
+      );
+    });
+  }
+
+  test("setting a template's content to anything but a root throws", () => {
+    const plugin = defineHastPlugin({
+      name: "content",
+      element: {
+        filter: ["template"],
+        visit(node, ctx) {
+          // @ts-expect-error a template's content is a root
+          ctx.setField(node, "content", h("i", "x"));
+        },
+      },
+    });
+    expect(() => markdownToHtml(md, { features, hastPlugins: [plugin] })).toThrow(
+      /must be a root node/,
+    );
   });
 
   test("textContent leaves out a template's content, like hast-util-to-string", () => {

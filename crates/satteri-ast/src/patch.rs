@@ -690,6 +690,18 @@ fn apply_patches_impl<K: ArenaKind>(
         {
             return Err(unsupported("sibling insert on root (root has no siblings)"));
         }
+        if matches!(
+            patch,
+            Patch::Replace { .. }
+                | Patch::InsertBefore { .. }
+                | Patch::InsertAfter { .. }
+                | Patch::Wrap { .. }
+        ) && crate::hast::is_template_content(arena, anchor)
+        {
+            return Err(unsupported(
+                "replace, insert or wrap on template content (content is not a child)",
+            ));
+        }
         if let std::collections::hash_map::Entry::Vacant(e) = patch_map.entry(anchor) {
             e.insert(Vec::new());
             anchor_order.push(anchor);

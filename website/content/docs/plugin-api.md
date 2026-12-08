@@ -462,6 +462,8 @@ ctx.replaceNode(node, [{ type: "html", value: "<div>" }, node, { type: "html", v
 
 `replaceNode`, `insertBefore`, `insertAfter`, `prependChild`, `appendChild`, and `insertChildAt` each accept either a single node or an array of nodes. An array is inserted in order at the target position, so `replaceNode(node, [a, b])` leaves `a` and `b` where `node` was. Passing `replaceNode` an empty array removes the node.
 
+A HAST `<template>` element keeps its content in `content`, a `root` outside its `children`, and only that content is rendered. Visitors don't enter it and `textContent` leaves it out. Edit it through `node.content` with the child operations, replace it with `setField(node, "content", root)`, or drop it with `removeNode(node.content)`. The content isn't a child, so `replaceNode`, `insertBefore`, `insertAfter` and `wrapNode` throw on it.
+
 The three setters address three different places, and which one you want depends on where the value lives rather than on which tree you are in.
 
 `setField` writes a scalar field of the node itself. `key` must be a supported string, number, boolean, or nullable scalar field of the node type, and `value` must match that field's type, on both MDAST and HAST. This is how you rename a node: `setField(node, "tagName", "App.Link")` turns a HAST `<a>` into `<App.Link>`, and `setField(node, "name", "warning")` renames an MDX JSX element or a directive. An MDX JSX `name` also accepts `null` to create a fragment. `children` and `data` have dedicated `setField` overloads; `data` is an open bag serialized to JSON, and `null` clears it. Other container-shaped fields use their dedicated setter (`setAttribute` or `setProperty`) or a full `replaceNode`; for example, replace a GFM table node to change its `align` array.
