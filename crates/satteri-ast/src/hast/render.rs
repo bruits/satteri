@@ -10,7 +10,7 @@ use crate::hast::codec::{
 };
 use crate::hast::escape::{escape_html_attr_value, escape_html_body_text};
 use crate::hast::properties::{property_to_attribute, trim_js_whitespace};
-use crate::hast::{HastNodeType, is_svg_html_integration_point, is_template_content};
+use crate::hast::{HastNodeType, is_svg_html_integration_point, template_content};
 use crate::shared::{
     PROP_BOOL_FALSE, PROP_BOOL_TRUE, PROP_COMMA_SEP, PROP_COMMA_SEP_NUM, PROP_INT, PROP_SPACE_SEP,
     PROP_STRING, PROP_TOKEN_LIST,
@@ -189,12 +189,15 @@ fn render_node_at<'cb>(
                 out.push('>');
                 let child_context = context.for_children(tag);
                 let mut children = view.get_children(node_id);
-                if !element_in_svg && tag == "template" {
-                    // HTML serializes a template's content, never its children.
-                    children = children
-                        .last()
-                        .filter(|&&last| is_template_content(view, last))
-                        .map_or(&[], std::slice::from_ref);
+                if tag == "template" {
+                    // HTML serializes only a template's content, SVG only its children.
+                    let split =
+                        children.len() - usize::from(template_content(view, node_id).is_some());
+                    children = if element_in_svg {
+                        &children[..split]
+                    } else {
+                        &children[split..]
+                    };
                 }
                 for &child_id in children {
                     render_node_inner(

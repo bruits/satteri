@@ -66,17 +66,8 @@ describe("hastToHtml", () => {
     expect(hastToHtml({ type: "root", children: [] })).toBe("");
   });
 
-  test("serializes a template's content", () => {
-    const tree = h("template", [h("p", "Hi")]) as HastNode;
-    expect(hastToHtml(tree)).toBe("<template><p>Hi</p></template>");
-    matchesOracle(tree);
-  });
-
   test("serializes a template's content but not its children", () => {
-    const tree = {
-      ...el("template", {}, [h("i", "x")]),
-      content: { type: "root", children: [h("p", "Hi")] },
-    } as HastNode;
+    const tree = { ...h("template", [h("p", "Hi")]), children: [h("i", "x")] } as HastNode;
     expect(hastToHtml(tree)).toBe("<template><p>Hi</p></template>");
     matchesOracle(tree);
   });
@@ -87,8 +78,9 @@ describe("hastToHtml", () => {
     matchesOracle(tree);
   });
 
-  test("serializes the children of an SVG template", () => {
-    const tree = el("svg", {}, [el("template", {}, [el("g", {})])]) as HastNode;
+  test("serializes the children of an SVG template but not its content", () => {
+    const template = { ...el("template", {}, [el("g", {})]), content: h(null, [h("b", "c")]) };
+    const tree = el("svg", {}, [template]) as HastNode;
     expect(hastToHtml(tree)).toBe("<svg><template><g></g></template></svg>");
     matchesOracle(tree);
   });
