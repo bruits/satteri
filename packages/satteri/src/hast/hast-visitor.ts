@@ -15,7 +15,7 @@ import {
   STRUCTURAL_CMD,
   type StructuralOp,
 } from "../command-buffer.js";
-import { CMD_SET_CHILDREN, CMD_SET_TAIL } from "../generated/wire-constants.js";
+import { CMD_SET_CHILDREN, CMD_SET_CONTENT, CMD_SET_TAIL } from "../generated/wire-constants.js";
 import type {
   MdxFlowExpressionHast,
   MdxjsEsmHast,
@@ -609,7 +609,15 @@ class HastVisitorContextImpl implements HastVisitorContext {
       if ((value as { type?: unknown } | null)?.type !== "root") {
         throw new Error('setField: a template\'s "content" must be a root node.');
       }
-      this.replaceNode(node, { ...node, content: value } as HastContent);
+      const ok = this.#commandBuffer.emitOpstreamCommand(CMD_SET_CONTENT, id, () =>
+        emitHastContentRoot(
+          this.#commandBuffer,
+          value as Record<string, unknown>,
+          this.#refs,
+          false,
+        ),
+      );
+      if (!ok) throw unencodableContentError(value);
       return;
     }
     if (key === "data") {

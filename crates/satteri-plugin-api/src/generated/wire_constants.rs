@@ -42,6 +42,7 @@ pub const OF_FIELD_COUNT: usize = 17;
 // Command bytes (0x01–0x0F range). Each is followed by [nodeId: u32 LE];
 // structural commands then carry [payloadType: u8][payload…].
 pub const CMD_REMOVE: u8 = 0x01;
+pub const CMD_SET_CONTENT: u8 = 0x02; // payload is a root whose children and data become the target template's content
 pub const CMD_INSERT_BEFORE: u8 = 0x05;
 pub const CMD_INSERT_AFTER: u8 = 0x06;
 pub const CMD_PREPEND_CHILD: u8 = 0x07;

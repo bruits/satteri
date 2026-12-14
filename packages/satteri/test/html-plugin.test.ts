@@ -553,6 +553,33 @@ describe("<template> content in HAST plugins", () => {
     expect(content).toEqual(["p"]);
   });
 
+  test("setting the content of a template with none adds it", () => {
+    const plugins = [
+      defineHastPlugin({
+        name: "rename",
+        element: {
+          filter: ["div"],
+          visit(node, ctx) {
+            ctx.setField(node, "tagName", "template");
+          },
+        },
+      }),
+      defineHastPlugin({
+        name: "fill",
+        element: {
+          filter: ["template"],
+          visit(node, ctx) {
+            if (!node.content) {
+              ctx.setField(node, "content", { type: "root", children: [h("i", "x")] });
+            }
+          },
+        },
+      }),
+    ];
+    const { html } = markdownToHtml("<div>a</div>", { features, hastPlugins: plugins });
+    expect(html.trim()).toBe("<template><i>x</i></template>");
+  });
+
   const contentEdits: Array<{
     name: string;
     edit: (content: Readonly<HastNode>, ctx: HastVisitorContext) => void;

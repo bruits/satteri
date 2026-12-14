@@ -23,7 +23,7 @@
 use satteri_arena::{Arena, ArenaBuilder, ArenaKind, Hast, Mdast, NodePosition, StringRef};
 use satteri_ast::commands::CommandError;
 use satteri_ast::hast::codec::decode_element_tag;
-use satteri_ast::hast::{HastNodeType, is_void_element, template_content};
+use satteri_ast::hast::{HastNodeType, is_template, is_void_element, template_content};
 use satteri_ast::mdast::MdastNodeType;
 use satteri_ast::mdast::codec::*;
 use satteri_ast::patch::{Patch, PatchContent, REF_NODE_TYPE};
@@ -600,6 +600,45 @@ fn apply_set_tail<K: ArenaKind>(
     };
     arena.set_type_data(node_id, &data);
     Ok(())
+}
+
+/// The content root a `CMD_SET_CONTENT` payload fills, made empty first when the template has none.
+fn prepare_template_content(
+    arena: &mut Arena<Hast>,
+    node_id: u32,
+    payload: &[u32],
+) -> Result<u32, CommandError> {
+    let &[root] = payload else {
+        return Err(CommandError::UnsupportedPatchShape(
+            "template content payload must be one root",
+        ));
+    };
+    if arena.get_node(root).node_type != HastNodeType::Root as u8 {
+        return Err(CommandError::UnsupportedPatchShape(
+            "template content payload must be one root",
+        ));
+    }
+    if !is_template(arena, node_id) {
+        let node_type = HastNodeType::from_u8(arena.get_node(node_id).node_type)
+            .map_or("unknown", HastNodeType::name);
+        return Err(CommandError::UnknownField {
+            node_type: node_type.to_string(),
+            name: "content".to_string(),
+        });
+    }
+    let content = template_content(arena, node_id).unwrap_or_else(|| {
+        let content = arena.alloc_node(HastNodeType::Root as u8);
+        let mut children = arena.get_children(node_id).to_vec();
+        children.push(content);
+        arena.set_children(node_id, &children);
+        content
+    });
+    let data = arena
+        .get_node_data(root)
+        .map(<[u8]>::to_vec)
+        .unwrap_or_default();
+    arena.set_node_data(content, data);
+    Ok(content)
 }
 
 /// Directives store `attributes` as a flat string map, MDX JSX as a typed list.
@@ -1963,6 +2002,17 @@ pub fn apply_hast_commands_lenient(
                 let arena = builder.arena_mut();
                 let layout = hast_tail_layout(arena.get_node(node_id).node_type);
                 apply_set_tail(arena, node_id, &payload, layout)?;
+            }
+
+            CMD_SET_CONTENT => {
+                let node_id = reader.read_anchor(original_len)?;
+                let ops = read_opstream_payload(&mut reader)?;
+                let roots = replay_hast_opstream(ops, &mut builder, original_len, node_id)?;
+                let content = prepare_template_content(builder.arena_mut(), node_id, &roots)?;
+                patches.push(Patch::SetChildren {
+                    node_id: content,
+                    new_children: PatchContent::Grafted(roots),
+                });
             }
 
             CMD_INSERT_BEFORE => {

@@ -1275,6 +1275,11 @@ pub const COMMANDS: WireTable = WireTable {
     hex: true,
     consts: &[
         wc("CMD_REMOVE", 0x01, ""),
+        wc(
+            "CMD_SET_CONTENT",
+            0x02,
+            "payload is a root whose children and data become the target template's content",
+        ),
         wc("CMD_INSERT_BEFORE", 0x05, ""),
         wc("CMD_INSERT_AFTER", 0x06, ""),
         wc("CMD_PREPEND_CHILD", 0x07, ""),

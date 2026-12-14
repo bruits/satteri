@@ -131,6 +131,7 @@ const cases: Array<{ name: string; md: string }> = [
   { name: "inline svg in paragraph", md: `<p><svg><circle r="1"/></svg>after</p>` },
   { name: "mathml", md: `<math><mi>x</mi></math>` },
   { name: "template", md: `<template><p>Hi</p></template>` },
+  { name: "empty template", md: `<template></template>` },
   { name: "template around markdown", md: `<template>\n\n**bold** text\n\n</template>\n\nafter` },
   { name: "inline template", md: `a <template>b *c*</template> d` },
   { name: "nested templates", md: `<template><template><b>x</b></template>y</template>` },
@@ -209,6 +210,39 @@ const templateEdits: Array<{
       ctx.setField(template, "content", { type: "root", children: [italic()] }),
     reference: (template) => {
       template.content = { type: "root", children: [italic()] };
+    },
+  },
+  {
+    name: "appending to a template, then replacing its content",
+    ours: (template, ctx) => {
+      ctx.appendChild(template, italic());
+      ctx.setField(template, "content", { type: "root", children: [italic()] });
+    },
+    reference: (template) => {
+      template.children.push(italic());
+      template.content = { type: "root", children: [italic()] };
+    },
+  },
+  {
+    name: "setting a template's properties, then replacing its content",
+    ours: (template, ctx) => {
+      ctx.setField(template, "properties", { id: "t" });
+      ctx.setField(template, "content", { type: "root", children: [italic()] });
+    },
+    reference: (template) => {
+      template.properties = { id: "t" };
+      template.content = { type: "root", children: [italic()] };
+    },
+  },
+  {
+    name: "replacing a template's content with its old nodes and a new one",
+    ours: (template, ctx) => {
+      const old = template.content?.children ?? [];
+      ctx.setField(template, "content", { type: "root", children: [...old, italic()] });
+    },
+    reference: (template) => {
+      const old = template.content?.children ?? [];
+      template.content = { type: "root", children: [...old, italic()] };
     },
   },
   {

@@ -32,6 +32,7 @@ export const OF_TAGNAME = 15;
 export const OF_EXPLICIT = 16;
 
 export const CMD_REMOVE = 0x01;
+export const CMD_SET_CONTENT = 0x02;
 export const CMD_INSERT_BEFORE = 0x05;
 export const CMD_INSERT_AFTER = 0x06;
 export const CMD_PREPEND_CHILD = 0x07;

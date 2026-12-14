@@ -30,6 +30,18 @@ pub(crate) fn is_svg_html_integration_point(tag: &str) -> bool {
     matches!(tag, "foreignObject" | "desc" | "title")
 }
 
+#[must_use]
+pub fn is_template<K: ArenaKind>(doc: &Document<'_, K>, node_id: u32) -> bool {
+    let Some(node) = doc.nodes.get(node_id as usize) else {
+        return false;
+    };
+    if K::KIND_TAG != Hast::KIND_TAG || node.node_type != HastNodeType::Element as u8 {
+        return false;
+    }
+    let data = doc.get_type_data(node_id);
+    data.len() >= 16 && doc.get_str(codec::decode_element_tag(data)) == "template"
+}
+
 /// The root holding a `<template>`'s content, stored as the element's last child.
 #[must_use]
 pub fn template_content<K: ArenaKind>(doc: &Document<'_, K>, element: u32) -> Option<u32> {
@@ -38,11 +50,11 @@ pub fn template_content<K: ArenaKind>(doc: &Document<'_, K>, element: u32) -> Op
         return None;
     }
     let &last = doc.get_children(element).last()?;
+    // The cheap last-child check runs first: the walk asks this of every child it sends.
     if doc.get_node(last).node_type != HastNodeType::Root as u8 {
         return None;
     }
-    let data = doc.get_type_data(element);
-    (data.len() >= 16 && doc.get_str(codec::decode_element_tag(data)) == "template").then_some(last)
+    is_template(doc, element).then_some(last)
 }
 
 #[must_use]
