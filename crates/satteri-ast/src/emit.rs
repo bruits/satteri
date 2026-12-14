@@ -228,6 +228,8 @@ pub(crate) trait ConvertSink {
 
     fn produces_output(&self, child_id: u32) -> bool;
     fn has_no_h_data(&self, node_id: u32) -> bool;
+    /// Whether the node's `hName` turns it into an element other than `tag`.
+    fn renames_element(&self, node_id: u32, tag: &str) -> bool;
 
     /// A directive renders only through `hName`, so a sink that ignores node data drops the subtree.
     fn open_directive(&mut self, node_id: u32) -> Option<Children>;
@@ -819,8 +821,10 @@ fn emit_children_unwrap_paragraphs_task<S: ConvertSink>(
         if !sink.produces_output(child_id) {
             continue;
         }
+        // As in mdast-util-to-hast, only a paragraph that still becomes a `<p>` is unwrapped.
         let is_para = MdastNodeType::from_u8(view.get_node(child_id).node_type)
-            == Some(MdastNodeType::Paragraph);
+            == Some(MdastNodeType::Paragraph)
+            && !sink.renames_element(child_id, "p");
         if is_para {
             if let (true, Some(td)) = (first, task) {
                 emit_checkbox(td, sink);
