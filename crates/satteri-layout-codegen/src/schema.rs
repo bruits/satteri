@@ -1280,6 +1280,11 @@ pub const COMMANDS: WireTable = WireTable {
         wc("CMD_PREPEND_CHILD", 0x07, ""),
         wc("CMD_APPEND_CHILD", 0x08, ""),
         wc("CMD_WRAP", 0x09, ""),
+        wc(
+            "CMD_SET_TAIL",
+            0x0a,
+            "payload is one node whose properties, attributes or align replace the target's",
+        ),
         wc("CMD_REPLACE", 0x0b, ""),
         wc(
             "CMD_SET_PROPERTY",

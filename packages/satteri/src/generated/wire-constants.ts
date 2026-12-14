@@ -37,6 +37,7 @@ export const CMD_INSERT_AFTER = 0x06;
 export const CMD_PREPEND_CHILD = 0x07;
 export const CMD_APPEND_CHILD = 0x08;
 export const CMD_WRAP = 0x09;
+export const CMD_SET_TAIL = 0x0a;
 export const CMD_REPLACE = 0x0b;
 export const CMD_SET_PROPERTY = 0x0c;
 export const CMD_SET_CHILDREN = 0x0d;

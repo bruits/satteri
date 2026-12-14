@@ -15,7 +15,7 @@ import {
   STRUCTURAL_CMD,
   type StructuralOp,
 } from "../command-buffer.js";
-import { CMD_SET_CHILDREN } from "../generated/wire-constants.js";
+import { CMD_SET_CHILDREN, CMD_SET_TAIL } from "../generated/wire-constants.js";
 import type {
   MdxFlowExpressionHast,
   MdxjsEsmHast,
@@ -598,8 +598,11 @@ class HastVisitorContextImpl implements HastVisitorContext {
         (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement")) ||
       (key === "properties" && node.type === "element")
     ) {
-      // These are structured fields, so re-encode the node rather than a scalar command.
-      this.replaceNode(node, { ...node, [key]: value } as HastContent);
+      // A replacement would discard the node's other edits, so only the field travels.
+      const ok = this.#commandBuffer.emitOpstreamCommand(CMD_SET_TAIL, id, () =>
+        emitHastOp(this.#commandBuffer, { type: node.type, [key]: value }, true, this.#refs),
+      );
+      if (!ok) throw unencodableContentError(value);
       return;
     }
     if (key === "content" && node.type === "element" && node.tagName === "template") {
