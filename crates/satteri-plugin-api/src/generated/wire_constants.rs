@@ -42,11 +42,13 @@ pub const OF_FIELD_COUNT: usize = 17;
 // Command bytes (0x01–0x0F range). Each is followed by [nodeId: u32 LE];
 // structural commands then carry [payloadType: u8][payload…].
 pub const CMD_REMOVE: u8 = 0x01;
+pub const CMD_SET_CONTENT: u8 = 0x02; // payload is a root whose children and data become the target template's content
 pub const CMD_INSERT_BEFORE: u8 = 0x05;
 pub const CMD_INSERT_AFTER: u8 = 0x06;
 pub const CMD_PREPEND_CHILD: u8 = 0x07;
 pub const CMD_APPEND_CHILD: u8 = 0x08;
 pub const CMD_WRAP: u8 = 0x09;
+pub const CMD_SET_TAIL: u8 = 0x0a; // payload is one node whose properties, attributes or align replace the target's
 pub const CMD_REPLACE: u8 = 0x0b;
 pub const CMD_SET_PROPERTY: u8 = 0x0c; // [valueType: u8][name str][value str], PROP_* value kinds
 pub const CMD_SET_CHILDREN: u8 = 0x0d; // payload is a Root-wrapped child list

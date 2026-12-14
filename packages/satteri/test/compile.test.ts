@@ -1240,6 +1240,30 @@ describe("mdxToJs", () => {
     expect(js).toContain("__html");
   });
 
+  describe("a raw <template>", () => {
+    const rawTemplate = defineMdastPlugin({
+      name: "template",
+      paragraph() {
+        return { raw: "<template><p>Hi</p></template>", mdxExpressions: false };
+      },
+    });
+
+    test("compiles its content to the template's JSX children", () => {
+      const { code: js } = mdxToJs("x\n", { mdastPlugins: [rawTemplate] });
+      expect(js).toContain(
+        '_jsx(_components.template, { children: _jsx(_components.p, { children: "Hi" }) })',
+      );
+    });
+
+    test("collapses with its content under optimizeStatic", () => {
+      const { code: js } = mdxToJs("x\n", {
+        mdastPlugins: [rawTemplate],
+        optimizeStatic: { component: "Fragment", prop: "set:html" },
+      });
+      expect(js).toContain('"set:html": "<template><p>Hi</p></template>"');
+    });
+  });
+
   test("optimizeStatic preserves dynamic MDX components", () => {
     const { code: js } = mdxToJs("# Static\n\n<Dynamic />\n\nAlso static", {
       optimizeStatic: {

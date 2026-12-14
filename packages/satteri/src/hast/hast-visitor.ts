@@ -15,7 +15,7 @@ import {
   STRUCTURAL_CMD,
   type StructuralOp,
 } from "../command-buffer.js";
-import { CMD_SET_CHILDREN } from "../generated/wire-constants.js";
+import { CMD_SET_CHILDREN, CMD_SET_CONTENT, CMD_SET_TAIL } from "../generated/wire-constants.js";
 import type {
   MdxFlowExpressionHast,
   MdxjsEsmHast,
@@ -312,12 +312,17 @@ export function encodeHastDocument<T>(nodes: readonly HastNode[], use: (ops: Uin
   }
 }
 
-function emitHastRootOp(w: OpWriter, n: Record<string, unknown>, refs: NodeRefs): boolean {
+function emitHastRootOp(
+  w: OpWriter,
+  n: Record<string, unknown>,
+  refs: NodeRefs,
+  document = false,
+): boolean {
   w.open(HAST_ROOT);
-  if (n.data != null) w.data(n.data);
+  if (!document && n.data != null) w.data(n.data);
   const children = n.children;
   if (Array.isArray(children)) {
-    for (const c of children) if (!emitHastOp(w, c, false, refs)) return false;
+    for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
   }
   w.close();
   return true;
@@ -346,8 +351,10 @@ function emitHastOp(
   w.open(type);
   // A standalone document is only serialized, and has no source for a position to point into.
   if (!document) w.position(n.position);
+  let content: unknown;
   if (type === HAST_ELEMENT) {
     w.str(OF_TAGNAME, typeof n.tagName === "string" ? n.tagName : "div");
+    if (n.tagName === "template") content = n.content;
     const props = n.properties;
     if (props !== null && typeof props === "object") {
       for (const key in props as Record<string, unknown>) {
@@ -371,6 +378,10 @@ function emitHastOp(
   const children = n.children;
   if (Array.isArray(children)) {
     for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
+  }
+  if (content != null) {
+    if ((content as { type?: unknown }).type !== "root") return false;
+    if (!emitHastRootOp(w, content as Record<string, unknown>, refs, document)) return false;
   }
   w.close();
   return true;
@@ -575,8 +586,21 @@ class HastVisitorContextImpl implements HastVisitorContext {
         (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement")) ||
       (key === "properties" && node.type === "element")
     ) {
-      // These are structured fields, so re-encode the node rather than a scalar command.
-      this.replaceNode(node, { ...node, [key]: value } as HastContent);
+      // A replacement would discard the node's other edits, so only the field travels.
+      const ok = this.#commandBuffer.emitOpstreamCommand(CMD_SET_TAIL, id, () =>
+        emitHastOp(this.#commandBuffer, { type: node.type, [key]: value }, true, this.#refs),
+      );
+      if (!ok) throw unencodableContentError(value);
+      return;
+    }
+    if (key === "content" && node.type === "element" && node.tagName === "template") {
+      if ((value as { type?: unknown } | null)?.type !== "root") {
+        throw new Error('setField: a template\'s "content" must be a root node.');
+      }
+      const ok = this.#commandBuffer.emitOpstreamCommand(CMD_SET_CONTENT, id, () =>
+        emitHastRootOp(this.#commandBuffer, value as Record<string, unknown>, this.#refs, false),
+      );
+      if (!ok) throw unencodableContentError(value);
       return;
     }
     if (key === "data") {

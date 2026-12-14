@@ -1,7 +1,8 @@
 import { describe, test, expect } from "vitest";
-import { markdownToHtml, mdxToJs } from "../src/compile.js";
+import { markdownToHtml, markdownToMdast, mdxToHast, mdxToJs, mdxToMdast } from "../src/compile.js";
 import { defineMdastPlugin, defineHastPlugin } from "../src/plugin.js";
 import type { HastNode, MdastNode } from "../src/types.js";
+import type { HastVisitorContext } from "../src/index.js";
 import type { Root as MdastRoot } from "mdast";
 import type { Root as HastRoot, Element } from "hast";
 
@@ -1594,5 +1595,145 @@ describe("hast lifecycle hooks", () => {
     });
     expect(visited).toEqual(["h1"]);
     expect(seenAtAfter).toEqual(["before", "after"]);
+  });
+});
+
+describe("setField on properties, attributes or align keeps the node's other edits", () => {
+  type ParagraphEdit = (node: Readonly<Element>, ctx: HastVisitorContext) => void;
+  const editParagraph = (edit: ParagraphEdit) =>
+    markdownToHtml("a *b* c", {
+      hastPlugins: [defineHastPlugin({ name: "edit", element: { filter: ["p"], visit: edit } })],
+    }).html.trim();
+  const id = { id: "a" };
+
+  test.each<[string, ParagraphEdit, string]>([
+    [
+      "a rename before it",
+      (node, ctx) => {
+        ctx.setField(node, "tagName", "section");
+        ctx.setField(node, "properties", id);
+      },
+      '<section id="a">a <em>b</em> c</section>',
+    ],
+    [
+      "a child appended before it",
+      (node, ctx) => {
+        ctx.appendChild(node, { type: "text", value: "!" });
+        ctx.setField(node, "properties", id);
+      },
+      '<p id="a">a <em>b</em> c!</p>',
+    ],
+    [
+      "a child removed before it",
+      (node, ctx) => {
+        const first = node.children[0];
+        if (first) ctx.removeNode(first);
+        ctx.setField(node, "properties", id);
+      },
+      '<p id="a"><em>b</em> c</p>',
+    ],
+    [
+      "a child removed after it",
+      (node, ctx) => {
+        ctx.setField(node, "properties", id);
+        const first = node.children[0];
+        if (first) ctx.removeNode(first);
+      },
+      '<p id="a"><em>b</em> c</p>',
+    ],
+    [
+      "a property set after it",
+      (node, ctx) => {
+        ctx.setField(node, "properties", id);
+        ctx.setProperty(node, "className", ["k"]);
+      },
+      '<p id="a" class="k">a <em>b</em> c</p>',
+    ],
+  ])("HAST properties with %s", (_, edit, expected) => {
+    expect(editParagraph(edit)).toBe(expected);
+  });
+
+  test("HAST MDX JSX attributes with a rename, an appended child and its explicit-JSX flag", () => {
+    const tree = mdxToHast('<A x="1">hi</A>', {
+      hastPlugins: [
+        defineHastPlugin({
+          name: "edit",
+          mdxJsxFlowElement: {
+            filter: [],
+            visit(node, ctx) {
+              ctx.setField(node, "name", "B");
+              ctx.appendChild(node, { type: "text", value: "!" });
+              ctx.setField(node, "attributes", [
+                { type: "mdxJsxAttribute", name: "y", value: "2" },
+              ]);
+            },
+          },
+        }),
+      ],
+    });
+    expect(tree).toMatchObject({
+      children: [
+        {
+          name: "B",
+          attributes: [{ name: "y", value: "2" }],
+          data: { _mdxExplicitJsx: true },
+          children: [{ value: "hi" }, { value: "!" }],
+        },
+      ],
+    });
+  });
+
+  test("MDAST directive attributes with a rename, data and an appended child", () => {
+    const tree = markdownToMdast(":::note\nhi\n:::", {
+      features: { directive: true },
+      mdastPlugins: [
+        defineMdastPlugin({
+          name: "edit",
+          containerDirective(node, ctx) {
+            ctx.setField(node, "name", "tip");
+            ctx.setField(node, "data", { x: 1 });
+            ctx.appendChild(node, { type: "paragraph", children: [{ type: "text", value: "!" }] });
+            ctx.setField(node, "attributes", { y: "2" });
+          },
+        }),
+      ],
+    });
+    expect(tree.children[0]).toMatchObject({
+      name: "tip",
+      attributes: { y: "2" },
+      data: { x: 1 },
+      children: [{ type: "paragraph" }, { type: "paragraph" }],
+    });
+  });
+
+  test("MDAST table align with a removed row", () => {
+    const tree = markdownToMdast("| a | b |\n| --- | --- |\n| 1 | 2 |", {
+      mdastPlugins: [
+        defineMdastPlugin({
+          name: "edit",
+          table(node, ctx) {
+            const row = node.children[1];
+            if (row) ctx.removeNode(row);
+            ctx.setField(node, "align", ["right", null]);
+          },
+        }),
+      ],
+    });
+    expect(tree.children[0]).toMatchObject({ align: ["right", null], children: [{}] });
+  });
+
+  test("MDAST setProperty on MDX JSX attributes with a rename", () => {
+    const tree = mdxToMdast('<A x="1" />', {
+      mdastPlugins: [
+        defineMdastPlugin({
+          name: "edit",
+          mdxJsxFlowElement(node, ctx) {
+            ctx.setField(node, "name", "B");
+            ctx.setProperty(node, "attributes", []);
+          },
+        }),
+      ],
+    });
+    expect(tree.children[0]).toMatchObject({ name: "B", attributes: [] });
   });
 });
