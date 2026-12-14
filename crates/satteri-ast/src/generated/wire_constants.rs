@@ -25,3 +25,6 @@ pub const MDX_ATTR_LITERAL_PROP: u8 = 1; // name="literal"
 pub const MDX_ATTR_EXPRESSION_PROP: u8 = 2; // name={expr}
 #[cfg(feature = "mdx")]
 pub const MDX_ATTR_SPREAD: u8 = 3; // {...expr}
+
+// Bits the subscription walk sets on a child's type byte, so JS can shape a child stub without reading the child.
+pub const TEMPLATE_CHILD_FLAG: u8 = 0x80; // a `<template>` element with content

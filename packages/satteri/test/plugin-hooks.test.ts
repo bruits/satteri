@@ -1653,7 +1653,7 @@ describe("setField on properties, attributes or align keeps the node's other edi
     expect(editParagraph(edit)).toBe(expected);
   });
 
-  test("HAST MDX JSX attributes with a rename and an appended child", () => {
+  test("HAST MDX JSX attributes with a rename, an appended child and its explicit-JSX flag", () => {
     const tree = mdxToHast('<A x="1">hi</A>', {
       hastPlugins: [
         defineHastPlugin({

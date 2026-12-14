@@ -462,7 +462,7 @@ ctx.replaceNode(node, [{ type: "html", value: "<div>" }, node, { type: "html", v
 
 `replaceNode`, `insertBefore`, `insertAfter`, `prependChild`, `appendChild`, and `insertChildAt` each accept either a single node or an array of nodes. An array is inserted in order at the target position, so `replaceNode(node, [a, b])` leaves `a` and `b` where `node` was. Passing `replaceNode` an empty array removes the node.
 
-A HAST `<template>` element keeps its content in `content`, a `root` outside its `children`, and only that content is rendered. Visitors don't enter it and `textContent` leaves it out. Edit it through `node.content` with the child operations, replace it with `setField(node, "content", root)`, or drop it with `removeNode(node.content)`. The content isn't a child, so `replaceNode`, `insertBefore`, `insertAfter` and `wrapNode` throw on it.
+A HAST `<template>` element keeps its content in `content`, a `root` outside its `children`, and only that content is rendered. Visitors don't enter it and `textContent` leaves it out. Edit it through `node.content` with the child operations, replace it with `setField(node, "content", root)`, or drop it with `removeNode(node.content)`. The content isn't a child, so `replaceNode`, `insertBefore`, `insertAfter` and `wrapNode` throw on it, as does passing it where a node goes. Renaming the template to another tag drops its content.
 
 The three setters address three different places, and which one you want depends on where the value lives rather than on which tree you are in.
 

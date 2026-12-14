@@ -64,3 +64,5 @@ export const MDX_ATTR_BOOLEAN_PROP = 0;
 export const MDX_ATTR_LITERAL_PROP = 1;
 export const MDX_ATTR_EXPRESSION_PROP = 2;
 export const MDX_ATTR_SPREAD = 3;
+
+export const TEMPLATE_CHILD_FLAG = 0x80;

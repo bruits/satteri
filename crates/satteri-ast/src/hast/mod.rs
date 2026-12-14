@@ -59,7 +59,9 @@ pub fn template_content<K: ArenaKind>(doc: &Document<'_, K>, element: u32) -> Op
 
 #[must_use]
 pub fn is_template_content<K: ArenaKind>(doc: &Document<'_, K>, node_id: u32) -> bool {
-    template_content(doc, doc.get_node(node_id).parent) == Some(node_id)
+    let node = doc.get_node(node_id);
+    node.node_type == HastNodeType::Root as u8
+        && template_content(doc, node.parent) == Some(node_id)
 }
 
 /// Collect concatenated text content from a HAST arena.

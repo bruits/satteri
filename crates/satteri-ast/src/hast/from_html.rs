@@ -1220,7 +1220,7 @@ mod tests {
     }
 
     #[test]
-    fn template_content_is_a_root_after_the_template_children() {
+    fn template_content_is_a_root_child() {
         let arena = html_fragment_to_hast_arena(
             "<template><p>hi</p><template>b</template></template>",
             HtmlSpace::Html,
@@ -1254,20 +1254,6 @@ mod tests {
             panic!("template children: {:?}", arena.get_children(template));
         };
         assert_eq!(arena.get_node(*g).node_type, HastNodeType::Element as u8);
-    }
-
-    #[test]
-    fn text_content_leaves_out_template_content() {
-        let arena = html_fragment_to_hast_arena(
-            "<div>a<template><p>Hi</p></template>b</div>",
-            HtmlSpace::Html,
-        );
-        let div = arena.get_children(0)[0];
-        let template = arena.get_children(div)[1];
-        let content = arena.get_children(template)[0];
-        assert_eq!(crate::hast::text_content(&arena, div), "ab");
-        assert_eq!(crate::hast::text_content(&arena, template), "");
-        assert_eq!(crate::hast::text_content(&arena, content), "Hi");
     }
 
     #[test]

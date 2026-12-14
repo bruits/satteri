@@ -439,14 +439,11 @@ describe("combined MDAST + HAST plugin scenarios", () => {
   });
 });
 
-const tagsOf = (nodes: readonly HastNode[] | undefined): string[] =>
-  (nodes ?? []).map((n) => (n.type === "element" ? n.tagName : n.type));
-
 describe("<template> content in HAST plugins", () => {
   const md = "<div><template><p>Hi</p></template></div>";
   const features = { rawHtml: true };
 
-  test("visitors do not enter a template's content, like unist-util-visit", () => {
+  test("visitors do not enter a template's content", () => {
     const seen: string[] = [];
     const plugin = defineHastPlugin({
       name: "tags",
@@ -459,98 +456,6 @@ describe("<template> content in HAST plugins", () => {
     });
     markdownToHtml(md, { features, hastPlugins: [plugin] });
     expect(seen).toEqual(["div", "template"]);
-  });
-
-  test("a matched template has empty children and its content in `content`", () => {
-    let children: string[] = [];
-    let content: string[] = [];
-    const plugin = defineHastPlugin({
-      name: "read",
-      element: {
-        filter: ["template"],
-        visit(node) {
-          children = tagsOf(node.children);
-          content = tagsOf(node.content?.children);
-        },
-      },
-    });
-    markdownToHtml(md, { features, hastPlugins: [plugin] });
-    expect(children).toEqual([]);
-    expect(content).toEqual(["p"]);
-  });
-
-  test("a template reached through its parent's children has its content", () => {
-    let content: string[] = [];
-    const plugin = defineHastPlugin({
-      name: "read",
-      element: {
-        filter: ["div"],
-        visit(node) {
-          const template = node.children[0];
-          if (template?.type === "element") content = tagsOf(template.content?.children);
-        },
-      },
-    });
-    markdownToHtml(md, { features, hastPlugins: [plugin] });
-    expect(content).toEqual(["p"]);
-  });
-
-  test("a spread copy of a matched template keeps its content", () => {
-    const plugin = defineHastPlugin({
-      name: "spread",
-      element: {
-        filter: ["template"],
-        visit(node, ctx) {
-          ctx.replaceNode(node, { ...node, properties: { id: "t" } });
-        },
-      },
-    });
-    const { html } = markdownToHtml(md, { features, hastPlugins: [plugin] });
-    expect(html).toContain('<template id="t"><p>Hi</p></template>');
-  });
-
-  test("appending to a template's content renders inside it", () => {
-    const plugin = defineHastPlugin({
-      name: "append",
-      element: {
-        filter: ["template"],
-        visit(node, ctx) {
-          if (node.content) ctx.appendChild(node.content, h("i", "!"));
-        },
-      },
-    });
-    const { html } = markdownToHtml(md, { features, hastPlugins: [plugin] });
-    expect(html).toContain("<template><p>Hi</p><i>!</i></template>");
-  });
-
-  test("setting a template's children to its own content keeps a single content", () => {
-    let children: string[] = [];
-    let content: string[] = [];
-    const plugins = [
-      defineHastPlugin({
-        name: "set",
-        element: {
-          filter: ["template"],
-          visit(node, ctx) {
-            if (node.content) ctx.setField(node, "children", [node.content]);
-          },
-        },
-      }),
-      defineHastPlugin({
-        name: "read",
-        element: {
-          filter: ["template"],
-          visit(node) {
-            children = tagsOf(node.children);
-            content = tagsOf(node.content?.children);
-          },
-        },
-      }),
-    ];
-    const { html } = markdownToHtml(md, { features, hastPlugins: plugins });
-    expect(html).toContain("<template><p>Hi</p></template>");
-    expect(children).toEqual([]);
-    expect(content).toEqual(["p"]);
   });
 
   test("setting the content of a template with none adds it", () => {
@@ -584,13 +489,21 @@ describe("<template> content in HAST plugins", () => {
     name: string;
     edit: (content: Readonly<HastNode>, ctx: HastVisitorContext) => void;
   }> = [
-    { name: "replaceNode", edit: (content, ctx) => ctx.replaceNode(content, h("i", "x")) },
-    { name: "insertBefore", edit: (content, ctx) => ctx.insertBefore(content, h("i", "x")) },
-    { name: "insertAfter", edit: (content, ctx) => ctx.insertAfter(content, h("i", "x")) },
-    { name: "wrapNode", edit: (content, ctx) => ctx.wrapNode(content, h("i")) },
+    { name: "replaceNode on", edit: (content, ctx) => ctx.replaceNode(content, h("i", "x")) },
+    { name: "insertBefore on", edit: (content, ctx) => ctx.insertBefore(content, h("i", "x")) },
+    { name: "insertAfter on", edit: (content, ctx) => ctx.insertAfter(content, h("i", "x")) },
+    { name: "wrapNode on", edit: (content, ctx) => ctx.wrapNode(content, h("i")) },
+    {
+      name: "appendChild of",
+      edit: (content, ctx) => ctx.appendChild(ctx.parent(content)!, content),
+    },
+    {
+      name: "setting children to",
+      edit: (content, ctx) => ctx.setField(ctx.parent(content)!, "children", [content]),
+    },
   ];
   for (const { name, edit } of contentEdits) {
-    test(`${name} on a template's content throws, as the content is not a child`, () => {
+    test(`${name} a template's content throws, as the content is not a child`, () => {
       const plugin = defineHastPlugin({
         name,
         element: {

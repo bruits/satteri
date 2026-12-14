@@ -24,8 +24,8 @@
 //! [type-specific resolved data]
 //! ```
 //! Child types ride along with the ids so JS can build typed child stubs
-//! without serializing the whole arena. A child type has its high bit
-//! (`0x80`) set when it is a `<template>` element with content.
+//! without serializing the whole arena. A child type has `TEMPLATE_CHILD_FLAG`
+//! set when it is a `<template>` element with content.
 //! Synthesized nodes (no source range) store all-zero position; JS surfaces those as `position: undefined`.
 //!
 //! HAST type-specific tails (after the shared prelude):
@@ -70,14 +70,12 @@ pub struct Subscription {
     pub tag_filter: Vec<String>,
 }
 
+use crate::generated::wire_constants::TEMPLATE_CHILD_FLAG;
 use crate::hast::HastNodeType;
 
 const HAST_ELEMENT_TYPE: u8 = HastNodeType::Element as u8;
 const HAST_MDX_JSX_FLOW_TYPE: u8 = HastNodeType::MdxJsxElement as u8;
 const HAST_MDX_JSX_TEXT_TYPE: u8 = HastNodeType::MdxJsxTextElement as u8;
-
-/// Lets JS give a child stub its `content` without reading the child's own children.
-const TEMPLATE_CHILD_FLAG: u8 = 0x80;
 
 /// Node types whose `type_data[0..8]` is a `StringRef` to a name that
 /// `tag_filter` should compare against. HAST elements use the HTML tag name;
@@ -93,13 +91,7 @@ fn hast_node_has_name(node_type: u8) -> bool {
 pub fn walk_mdast(arena: &Arena<Mdast>, subscriptions: &[Subscription]) -> Vec<u8> {
     // MDAST has no tag-filtering: any non-empty tag_filter on an MDAST
     // subscription is a no-op (matches nothing in the current API).
-    walk_and_collect_inner(
-        arena,
-        subscriptions,
-        serialize_mdast_node_inline,
-        |_| false,
-        |_, _| false,
-    )
+    walk_and_collect_inner(arena, subscriptions, serialize_mdast_node_inline, |_| false)
 }
 
 /// Walk a HAST arena and return matched nodes as a flat binary buffer.
@@ -109,7 +101,6 @@ pub fn walk_hast(arena: &Arena<Hast>, subscriptions: &[Subscription]) -> Vec<u8>
         subscriptions,
         serialize_hast_node_inline,
         hast_node_has_name,
-        crate::hast::is_template_content,
     )
 }
 
@@ -123,7 +114,6 @@ fn walk_and_collect_inner<K: ArenaKind>(
     subscriptions: &[Subscription],
     serialize: SerializeNodeFn<K>,
     has_name: fn(u8) -> bool,
-    is_template_content: fn(&Arena<K>, u32) -> bool,
 ) -> Vec<u8> {
     if subscriptions.is_empty() {
         return 0u32.to_le_bytes().to_vec();
@@ -165,7 +155,7 @@ fn walk_and_collect_inner<K: ArenaKind>(
         let node = arena.get_node(node_id);
         let node_type = node.node_type;
         // unist visitors do not enter a `<template>`'s content.
-        if node_type == K::ROOT_TAG && node_id != 0 && is_template_content(arena, node_id) {
+        if crate::hast::is_template_content(arena, node_id) {
             continue;
         }
 

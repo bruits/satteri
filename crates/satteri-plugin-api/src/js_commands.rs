@@ -602,7 +602,7 @@ fn apply_set_tail<K: ArenaKind>(
     Ok(())
 }
 
-/// The content root a `CMD_SET_CONTENT` payload fills, made empty first when the template has none.
+/// The template's content root for a `CMD_SET_CONTENT` payload, appended empty when it has none.
 fn prepare_template_content(
     arena: &mut Arena<Hast>,
     node_id: u32,
@@ -938,8 +938,7 @@ fn replay_opstream<'a, C: OpCollector<'a>>(
                 }
                 let node_type = reader.read_u8()?;
                 C::check_tag(node_type, scope)?;
-                // A root is only valid as the stream's top-level wrapper
-                // (the apply splices its children) or as a template's content.
+                // A nested root is only valid as a template's content; JS never encodes one elsewhere.
                 if node_type == <C::Kind as ArenaKind>::ROOT_TAG
                     && stack
                         .last()

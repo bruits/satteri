@@ -312,12 +312,17 @@ export function encodeHastDocument<T>(nodes: readonly HastNode[], use: (ops: Uin
   }
 }
 
-function emitHastRootOp(w: OpWriter, n: Record<string, unknown>, refs: NodeRefs): boolean {
+function emitHastRootOp(
+  w: OpWriter,
+  n: Record<string, unknown>,
+  refs: NodeRefs,
+  document = false,
+): boolean {
   w.open(HAST_ROOT);
-  if (n.data != null) w.data(n.data);
+  if (!document && n.data != null) w.data(n.data);
   const children = n.children;
   if (Array.isArray(children)) {
-    for (const c of children) if (!emitHastOp(w, c, false, refs)) return false;
+    for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
   }
   w.close();
   return true;
@@ -376,24 +381,7 @@ function emitHastOp(
   }
   if (content != null) {
     if ((content as { type?: unknown }).type !== "root") return false;
-    if (!emitHastContentRoot(w, content as Record<string, unknown>, refs, document)) return false;
-  }
-  w.close();
-  return true;
-}
-
-// `root` is not an op-stream type, so content opens here; its children may still be refs.
-function emitHastContentRoot(
-  w: OpWriter,
-  content: Record<string, unknown>,
-  refs: NodeRefs,
-  document: boolean,
-): boolean {
-  w.open(HAST_ROOT);
-  if (!document && content.data != null) w.data(content.data);
-  const children = content.children;
-  if (Array.isArray(children)) {
-    for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
+    if (!emitHastRootOp(w, content as Record<string, unknown>, refs, document)) return false;
   }
   w.close();
   return true;
@@ -610,12 +598,7 @@ class HastVisitorContextImpl implements HastVisitorContext {
         throw new Error('setField: a template\'s "content" must be a root node.');
       }
       const ok = this.#commandBuffer.emitOpstreamCommand(CMD_SET_CONTENT, id, () =>
-        emitHastContentRoot(
-          this.#commandBuffer,
-          value as Record<string, unknown>,
-          this.#refs,
-          false,
-        ),
+        emitHastRootOp(this.#commandBuffer, value as Record<string, unknown>, this.#refs, false),
       );
       if (!ok) throw unencodableContentError(value);
       return;

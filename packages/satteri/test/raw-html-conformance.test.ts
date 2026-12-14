@@ -182,6 +182,17 @@ const templateEdits: Array<{
     },
   },
   {
+    name: "setting a template's children keeps edits to its content",
+    ours: (template, ctx) => {
+      if (template.content) ctx.appendChild(template.content, italic());
+      ctx.setField(template, "children", [italic()]);
+    },
+    reference: (template) => {
+      template.content?.children.push(italic());
+      template.children = [italic()];
+    },
+  },
+  {
     name: "appending to a template adds a child, not content",
     ours: (template, ctx) => ctx.appendChild(template, italic()),
     reference: (template) => {

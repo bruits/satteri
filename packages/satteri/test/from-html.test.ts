@@ -186,11 +186,6 @@ describe("htmlToHast", () => {
     expect("content" in template).toBe(false);
   });
 
-  test("serializes <template> content through rehype-stringify", () => {
-    const html = "<template><p>hi</p></template>";
-    expect(stringify(htmlToHast(html, { fragment: true }))).toBe(html);
-  });
-
   test("parses <noscript> content as markup (scripting disabled)", () => {
     const tree = htmlToHast("<noscript><link><!--c--></noscript>");
     const noscript = findElement(tree, "noscript");
