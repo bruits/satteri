@@ -533,6 +533,69 @@ fn apply_hast_set_attribute(
     }
 }
 
+/// How a node type stores its tail: its `properties`, `attributes` or `align`.
+#[derive(Clone, Copy)]
+enum TailLayout {
+    /// A 16-byte header holding the name, entry count and flags, then the entries.
+    Headed,
+    Bare,
+}
+
+fn hast_tail_layout(node_type: u8) -> Option<TailLayout> {
+    matches!(
+        HastNodeType::from_u8(node_type),
+        Some(HastNodeType::Element | HastNodeType::MdxJsxElement | HastNodeType::MdxJsxTextElement)
+    )
+    .then_some(TailLayout::Headed)
+}
+
+fn mdast_tail_layout(node_type: u8) -> Option<TailLayout> {
+    match MdastNodeType::from_u8(node_type)? {
+        MdastNodeType::Table => Some(TailLayout::Bare),
+        MdastNodeType::MdxJsxFlowElement
+        | MdastNodeType::MdxJsxTextElement
+        | MdastNodeType::ContainerDirective
+        | MdastNodeType::LeafDirective
+        | MdastNodeType::TextDirective => Some(TailLayout::Headed),
+        _ => None,
+    }
+}
+
+/// Gives `node_id` the tail of the payload's one node, keeping its own name, flags, data and children.
+fn apply_set_tail<K: ArenaKind>(
+    arena: &mut Arena<K>,
+    node_id: u32,
+    payload: &[u32],
+    layout: Option<TailLayout>,
+) -> Result<(), CommandError> {
+    let (&[source], Some(layout)) = (payload, layout) else {
+        return Err(CommandError::UnsupportedPatchShape(
+            "setField payload must be one node of a type with properties, attributes or align",
+        ));
+    };
+    if arena.get_node(source).node_type != arena.get_node(node_id).node_type {
+        return Err(CommandError::UnsupportedPatchShape(
+            "setField payload must have the node's own type",
+        ));
+    }
+    let own = arena.get_type_data(node_id);
+    let tail = arena.get_type_data(source);
+    let data = match layout {
+        TailLayout::Headed => {
+            if own.len() < 16 || tail.len() < 16 {
+                return Err(CommandError::TypeDataTooShort);
+            }
+            let mut data = own[..16].to_vec();
+            data[8..12].copy_from_slice(&tail[8..12]);
+            data.extend_from_slice(&tail[16..]);
+            data
+        }
+        TailLayout::Bare => tail.to_vec(),
+    };
+    arena.set_type_data(node_id, &data);
+    Ok(())
+}
+
 /// Directives store `attributes` as a flat string map, MDX JSX as a typed list.
 fn apply_mdast_set_attribute(
     arena: &mut Arena<Mdast>,
@@ -1371,6 +1434,16 @@ pub fn hast_arena_from_opstream(ops: &[u8]) -> Result<Arena<Hast>, CommandError>
     Ok(builder.finish())
 }
 
+fn read_opstream_payload<'a>(reader: &mut BufReader<'a>) -> Result<&'a [u8], CommandError> {
+    match reader.read_u8()? {
+        PAYLOAD_OPSTREAM => {
+            let len = reader.read_u32()? as usize;
+            reader.read_bytes(len)
+        }
+        other => Err(CommandError::UnknownPayloadType(other)),
+    }
+}
+
 /// Returns (arena, keep_children) for a HAST sub-tree payload: an op-stream,
 /// or (wrap only) `PAYLOAD_RAW` parsed as an HTML fragment. Other ops don't
 /// need raw: the `raw` node type covers opaque HTML.
@@ -1632,6 +1705,15 @@ pub fn apply_mdast_commands_lenient_with_options(
                 apply_mdast_set_attribute(builder.arena_mut(), node_id, name, value_type, value)?;
             }
 
+            CMD_SET_TAIL => {
+                let node_id = reader.read_anchor(original_len)?;
+                let ops = read_opstream_payload(&mut reader)?;
+                let payload = replay_mdast_opstream(ops, &mut builder, original_len, node_id)?;
+                let arena = builder.arena_mut();
+                let layout = mdast_tail_layout(arena.get_node(node_id).node_type);
+                apply_set_tail(arena, node_id, &payload, layout)?;
+            }
+
             CMD_INSERT_BEFORE => {
                 let node_id = reader.read_anchor(original_len)?;
                 let parent_type = mdast_sibling_slot_parent_type(builder.arena_ref(), node_id);
@@ -1856,6 +1938,15 @@ pub fn apply_hast_commands_lenient(
                 let value_len = reader.read_u32()? as usize;
                 let value = reader.read_str(value_len)?;
                 apply_hast_set_attribute(builder.arena_mut(), node_id, name, value_type, value)?;
+            }
+
+            CMD_SET_TAIL => {
+                let node_id = reader.read_anchor(original_len)?;
+                let ops = read_opstream_payload(&mut reader)?;
+                let payload = replay_hast_opstream(ops, &mut builder, original_len, node_id)?;
+                let arena = builder.arena_mut();
+                let layout = hast_tail_layout(arena.get_node(node_id).node_type);
+                apply_set_tail(arena, node_id, &payload, layout)?;
             }
 
             CMD_INSERT_BEFORE => {

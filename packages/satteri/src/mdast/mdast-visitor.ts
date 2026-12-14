@@ -36,7 +36,7 @@ import {
   type StructuralOp,
 } from "../command-buffer.js";
 import type { ContainerDirective, LeafDirective, TextDirective } from "../directive-types.js";
-import { CMD_SET_CHILDREN } from "../generated/wire-constants.js";
+import { CMD_SET_CHILDREN, CMD_SET_TAIL } from "../generated/wire-constants.js";
 import type { MdastHandle } from "../handles.js";
 import { LazyChildResolver } from "../lazy-child-resolver.js";
 import type {
@@ -429,8 +429,17 @@ class MdastVisitorContextImpl implements MdastVisitorContext {
       (key === "attributes" && (isMdxJsxElement(node) || isDirective(node))) ||
       (key === "align" && node.type === "table")
     ) {
-      // These are structured node fields, so re-encode the node rather than a scalar command.
-      this.replaceNode(node, { ...node, [key]: value } as MdastTarget);
+      // A replacement would discard the node's other edits, so only the field travels.
+      const ok = this.#commandBuffer.emitOpstreamCommand(CMD_SET_TAIL, id, () =>
+        emitMdastOp(
+          this.#commandBuffer,
+          { type: node.type, [key]: value },
+          true,
+          false,
+          this.#refs,
+        ),
+      );
+      if (!ok) throw unencodableContentError(value);
       return;
     }
     if (key === "data") value = value != null ? JSON.stringify(value) : null;
@@ -486,9 +495,8 @@ class MdastVisitorContextImpl implements MdastVisitorContext {
       }
       return;
     }
-    const target = this.#pendingNodes.get(id) ?? node;
-    if (key === "attributes" && isMdxJsxElement(target)) {
-      this.replaceNode(node, { ...target, attributes: value } as MdastTarget);
+    if (key === "attributes" && isMdxJsxElement(this.#pendingNodes.get(id) ?? node)) {
+      this.setField(node, key, value);
       return;
     }
     if (key === "data") value = value != null ? JSON.stringify(value) : null;
