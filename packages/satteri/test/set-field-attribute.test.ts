@@ -93,6 +93,101 @@ describe("setField", () => {
     });
     expect(after?.name).toBe("danger");
   });
+
+  test("updates table align in place without discarding row mutations", () => {
+    const md = "| a | b |\n| :--- | ---: |\n| c | d |\n| e | f |\n";
+    const extraRow = {
+      type: "tableRow" as const,
+      children: [
+        { type: "tableCell" as const, children: [{ type: "text" as const, value: "g" }] },
+        { type: "tableCell" as const, children: [{ type: "text" as const, value: "h" }] },
+      ],
+    };
+
+    const removeBeforeAlign = defineMdastPlugin({
+      name: "remove-before-align",
+      table(t, ctx) {
+        ctx.removeNode(t.children[1]!);
+        ctx.setField(t, "align", [null, null]);
+      },
+    });
+    const removeBeforeHtml = markdownToHtml(md, { mdastPlugins: [removeBeforeAlign] }).html;
+    expect(rowsOf(removeBeforeHtml)).toEqual(["ab", "ef"]);
+    expect(removeBeforeHtml).not.toContain("text-align:");
+
+    const alignBeforeRemove = defineMdastPlugin({
+      name: "align-before-remove",
+      table(t, ctx) {
+        ctx.setField(t, "align", ["center", "right"]);
+        ctx.removeNode(t.children[1]!);
+      },
+    });
+    const alignBeforeHtml = markdownToHtml(md, { mdastPlugins: [alignBeforeRemove] }).html;
+    expect(rowsOf(alignBeforeHtml)).toEqual(["ab", "ef"]);
+    expect(alignBeforeHtml).toContain('style="text-align: center"');
+    expect(alignBeforeHtml).toContain('style="text-align: right"');
+
+    const removeChildAtWithAlign = defineMdastPlugin({
+      name: "remove-child-at-with-align",
+      table(t, ctx) {
+        ctx.removeChildAt(t, 1);
+        ctx.setField(t, "align", []);
+      },
+    });
+    expect(rowsOf(markdownToHtml(md, { mdastPlugins: [removeChildAtWithAlign] }).html)).toEqual([
+      "ab",
+      "ef",
+    ]);
+
+    const appendWithAlign = defineMdastPlugin({
+      name: "append-with-align",
+      table(t, ctx) {
+        ctx.appendChild(t, extraRow);
+        ctx.setField(t, "align", [null, "center"]);
+      },
+    });
+    const appendHtml = markdownToHtml(md, { mdastPlugins: [appendWithAlign] }).html;
+    expect(rowsOf(appendHtml)).toEqual(["ab", "cd", "ef", "gh"]);
+    expect(appendHtml).toContain('style="text-align: center"');
+
+    const prependAndVisitorRemove = defineMdastPlugin({
+      name: "prepend-and-visitor-remove",
+      table(t, ctx) {
+        ctx.prependChild(t, extraRow);
+        ctx.setField(t, "align", null);
+      },
+      tableRow(row, ctx) {
+        if (ctx.textContent(row) === "cd") {
+          ctx.removeNode(row);
+        }
+      },
+    });
+    const combinedHtml = markdownToHtml(md, { mdastPlugins: [prependAndVisitorRemove] }).html;
+    expect(rowsOf(combinedHtml)).toEqual(["gh", "ab", "ef"]);
+    expect(combinedHtml).not.toContain("text-align:");
+  });
+
+  test("preserves distinction between empty align and null column alignments", () => {
+    const md = "| a | b |\n| --- | --- |\n| c |\n";
+
+    const keepColumnCount = defineMdastPlugin({
+      name: "keep-column-count",
+      table(t, ctx) {
+        ctx.setField(t, "align", [null, null]);
+      },
+    });
+    const paddedHtml = markdownToHtml(md, { mdastPlugins: [keepColumnCount] }).html;
+    expect(paddedHtml.match(/<td>/g)?.length).toBe(2);
+
+    const clearAlign = defineMdastPlugin({
+      name: "clear-align",
+      table(t, ctx) {
+        ctx.setField(t, "align", []);
+      },
+    });
+    const unpaddedHtml = markdownToHtml(md, { mdastPlugins: [clearAlign] }).html;
+    expect(unpaddedHtml.match(/<td>/g)?.length).toBe(1);
+  });
 });
 
 describe("setAttribute", () => {
@@ -247,4 +342,10 @@ function editDirective(source: string, edit: DirectiveEdit): LeafDirective | und
     mdastPlugins: [mutate, observe],
   });
   return seen[0];
+}
+
+function rowsOf(html: string): string[] {
+  return [...html.matchAll(/<tr>(.*?)<\/tr>/gs)].map((m) =>
+    m[1]!.replace(/<\/?t[hd][^>]*>/g, "").replace(/\s/g, ""),
+  );
 }

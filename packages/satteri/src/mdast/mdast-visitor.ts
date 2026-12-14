@@ -425,14 +425,12 @@ class MdastVisitorContextImpl implements MdastVisitorContext {
       }
       return;
     }
-    if (
-      (key === "attributes" && (isMdxJsxElement(node) || isDirective(node))) ||
-      (key === "align" && node.type === "table")
-    ) {
+    if (key === "attributes" && (isMdxJsxElement(node) || isDirective(node))) {
       // These are structured node fields, so re-encode the node rather than a scalar command.
       this.replaceNode(node, { ...node, [key]: value } as MdastTarget);
       return;
     }
+    if (key === "align" && node.type === "table") value = encodeTableAlignTokens(value);
     if (key === "data") value = value != null ? JSON.stringify(value) : null;
     this.#commandBuffer.setField(id, key, value);
   }
@@ -490,6 +488,13 @@ class MdastVisitorContextImpl implements MdastVisitorContext {
     if (key === "attributes" && isMdxJsxElement(target)) {
       this.replaceNode(node, { ...target, attributes: value } as MdastTarget);
       return;
+    }
+    if (key === "align" && target.type === "table") {
+      if (this.#pendingNodes.has(id)) {
+        this.replaceNode(node, { ...target, align: value } as MdastTarget);
+        return;
+      }
+      value = encodeTableAlignTokens(value);
     }
     if (key === "data") value = value != null ? JSON.stringify(value) : null;
     this.#commandBuffer.setProperty(id, key, value);
@@ -827,6 +832,17 @@ function emitMdastOp(
 
 function alignCode(a: unknown): number {
   return a === "left" ? 1 : a === "right" ? 2 : a === "center" ? 3 : 0;
+}
+
+function encodeTableAlignTokens(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((item) =>
+    item === null || item === undefined
+      ? "none"
+      : item === "left" || item === "right" || item === "center"
+        ? item
+        : "?",
+  );
 }
 
 function isRawMdastContent(

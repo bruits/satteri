@@ -141,6 +141,9 @@ fn apply_mdast_set_field(
     }
 
     let node_type = arena.get_node(node_id).node_type;
+    if node_type == MdastNodeType::Table as u8 && prop_name == "align" {
+        return apply_table_align_field(arena, node_id, value_type, value_str);
+    }
 
     // The property doesn't resolve to a slot for this node type at all.
     let slot = mdast_prop_slot(node_type, prop_name).ok_or_else(|| CommandError::UnknownField {
@@ -155,6 +158,35 @@ fn apply_mdast_set_field(
         node_type: mdast_type_name(node_type),
         name: prop_name.to_string(),
     })
+}
+
+fn apply_table_align_field(
+    arena: &mut Arena<Mdast>,
+    node_id: u32,
+    value_type: u8,
+    value_str: &str,
+) -> Result<(), CommandError> {
+    let invalid = || CommandError::InvalidPropertyValue {
+        node_type: MdastNodeType::Table.name().to_string(),
+        name: "align".to_string(),
+    };
+    let alignments = match value_type {
+        PROP_NULL => Vec::new(),
+        PROP_SPACE_SEP if value_str.is_empty() => Vec::new(),
+        PROP_SPACE_SEP => value_str
+            .split(' ')
+            .map(|token| match token {
+                "none" => Ok(ColumnAlign::None),
+                "left" => Ok(ColumnAlign::Left),
+                "right" => Ok(ColumnAlign::Right),
+                "center" => Ok(ColumnAlign::Center),
+                _ => Err(invalid()),
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => return Err(invalid()),
+    };
+    arena.set_type_data(node_id, &encode_table_data(&alignments));
+    Ok(())
 }
 
 /// Write a resolved slot. `Ok(None)` means the slot can't hold this value
@@ -3196,5 +3228,48 @@ mod tests {
             matches!(err, CommandError::UnknownPayloadType(p) if p == PAYLOAD_RAW),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn mdast_set_field_updates_table_align_in_place() {
+        let mut b = ArenaBuilder::<Mdast>::new(String::new());
+        b.open_node(MdastNodeType::Root as u8);
+        b.open_node(MdastNodeType::Table as u8);
+        b.set_data_current(&encode_table_data(&[ColumnAlign::Left, ColumnAlign::Right]));
+        b.close_node();
+        b.close_node();
+        let mut arena = b.finish();
+
+        apply_mdast_set_field(&mut arena, 1, "align", PROP_SPACE_SEP, "center none right").unwrap();
+        assert_eq!(
+            decode_table_alignments(arena.get_type_data(1)),
+            vec![ColumnAlign::Center, ColumnAlign::None, ColumnAlign::Right]
+        );
+
+        apply_mdast_set_field(&mut arena, 1, "align", PROP_SPACE_SEP, "").unwrap();
+        assert!(decode_table_alignments(arena.get_type_data(1)).is_empty());
+
+        apply_mdast_set_field(&mut arena, 1, "align", PROP_SPACE_SEP, "none").unwrap();
+        assert_eq!(
+            decode_table_alignments(arena.get_type_data(1)),
+            vec![ColumnAlign::None]
+        );
+
+        apply_mdast_set_field(&mut arena, 1, "align", PROP_NULL, "").unwrap();
+        assert!(decode_table_alignments(arena.get_type_data(1)).is_empty());
+
+        for (value_type, value_str) in [
+            (PROP_STRING, "left"),
+            (PROP_INT, "1"),
+            (PROP_BOOL_TRUE, ""),
+            (PROP_SPACE_SEP, "middle"),
+            (PROP_SPACE_SEP, "left ?"),
+        ] {
+            assert!(matches!(
+                apply_mdast_set_field(&mut arena, 1, "align", value_type, value_str),
+                Err(CommandError::InvalidPropertyValue { ref node_type, ref name })
+                    if node_type == "table" && name == "align"
+            ));
+        }
     }
 }
