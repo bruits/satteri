@@ -42,8 +42,17 @@ bitflags::bitflags! {
         const ENABLE_SUBSCRIPT = 1 << 14;
         /// Obsidian-style `[[wikilinks]]`.
         const ENABLE_WIKILINKS = 1 << 15;
-        /// Container (`:::`), leaf (`::`) and text (`:`) directives.
+        /// Container (`:::`), leaf (`::`) and text (`:`) directives: all of
+        /// [`ENABLE_CONTAINER_DIRECTIVE`](Self::ENABLE_CONTAINER_DIRECTIVE),
+        /// [`ENABLE_LEAF_DIRECTIVE`](Self::ENABLE_LEAF_DIRECTIVE) and
+        /// [`ENABLE_TEXT_DIRECTIVE`](Self::ENABLE_TEXT_DIRECTIVE).
         const ENABLE_DIRECTIVE = 1 << 16;
+        /// Container directives (`:::name`).
+        const ENABLE_CONTAINER_DIRECTIVE = 1 << 26;
+        /// Leaf directives (`::name`).
+        const ENABLE_LEAF_DIRECTIVE = 1 << 27;
+        /// Text directives (`:name`).
+        const ENABLE_TEXT_DIRECTIVE = 1 << 28;
         /// MDX: JSX elements, expressions, and ESM `import`/`export`.
         const ENABLE_MDX = 1 << 17;
         /// `{#id .class key=value}` attributes on fenced code, inline elements,
@@ -54,7 +63,7 @@ bitflags::bitflags! {
         const ENABLE_BREAKS = 1 << 25;
         /// `*` and `_` emphasis next to CJK characters, following the
         /// [CommonMark CJK-friendly amendments](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md).
-        const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 26;
+        const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 29;
     }
 }
 

@@ -233,6 +233,29 @@ fn patch_payload<K: ArenaKind>(patch: &Patch<K>) -> Option<&PatchContent<K>> {
     }
 }
 
+fn ref_target<K: ArenaKind>(
+    arena: &Arena<K>,
+    td: &[u8],
+    arena_len: u32,
+) -> Result<u32, CommandError> {
+    let Some(bytes) = td.first_chunk::<4>() else {
+        return Err(unsupported("ref node with short type_data"));
+    };
+    let target = u32::from_le_bytes(*bytes);
+    if target >= arena_len {
+        return Err(unsupported("ref target out of bounds"));
+    }
+    if target != 0 && arena.get_node(target).parent == u32::MAX {
+        return Err(unsupported("detached ref target"));
+    }
+    if crate::hast::is_template_content(arena, target) {
+        return Err(unsupported(
+            "ref to template content (content is not a child)",
+        ));
+    }
+    Ok(target)
+}
+
 fn unsupported(reason: &'static str) -> CommandError {
     CommandError::UnsupportedPatchShape(reason)
 }
@@ -690,6 +713,18 @@ fn apply_patches_impl<K: ArenaKind>(
         {
             return Err(unsupported("sibling insert on root (root has no siblings)"));
         }
+        if matches!(
+            patch,
+            Patch::Replace { .. }
+                | Patch::InsertBefore { .. }
+                | Patch::InsertAfter { .. }
+                | Patch::Wrap { .. }
+        ) && crate::hast::is_template_content(arena, anchor)
+        {
+            return Err(unsupported(
+                "replace, insert or wrap on template content (content is not a child)",
+            ));
+        }
         if let std::collections::hash_map::Entry::Vacant(e) = patch_map.entry(anchor) {
             e.insert(Vec::new());
             anchor_order.push(anchor);
@@ -820,16 +855,7 @@ fn apply_patches_impl<K: ArenaKind>(
                             continue;
                         }
                         let td = sub.get_type_data(sub_id);
-                        if td.len() < 4 {
-                            return Err(unsupported("ref node with short type_data"));
-                        }
-                        let target = u32::from_le_bytes([td[0], td[1], td[2], td[3]]);
-                        if target >= arena_len {
-                            return Err(unsupported("ref target out of bounds"));
-                        }
-                        if target != 0 && arena.get_node(target).parent == u32::MAX {
-                            return Err(unsupported("detached ref target"));
-                        }
+                        let target = ref_target(arena, td, arena_len)?;
                         ref_uses.push((anchor, target));
                         ref_positions.entry(pi).or_default().push((
                             sub_id,
@@ -851,16 +877,7 @@ fn apply_patches_impl<K: ArenaKind>(
                     while let Some(id) = stack.pop() {
                         if arena.get_node(id).node_type == REF_NODE_TYPE {
                             let td = arena.get_type_data(id);
-                            if td.len() < 4 {
-                                return Err(unsupported("ref node with short type_data"));
-                            }
-                            let target = u32::from_le_bytes([td[0], td[1], td[2], td[3]]);
-                            if target >= arena_len {
-                                return Err(unsupported("ref target out of bounds"));
-                            }
-                            if target != 0 && arena.get_node(target).parent == u32::MAX {
-                                return Err(unsupported("detached ref target"));
-                            }
+                            let target = ref_target(arena, td, arena_len)?;
                             ref_uses.push((anchor, target));
                             ref_placeholders.entry(pi).or_default().push((
                                 id,
@@ -902,13 +919,18 @@ fn apply_patches_impl<K: ArenaKind>(
     let mut deciders: FxHashMap<u32, (Vec<u32>, bool)> = FxHashMap::default();
     let mut truly_dead: FxHashSet<u32> = FxHashSet::default();
     let mut dropped_set: FxHashSet<u32> = FxHashSet::default();
+    // Setting a template's children keeps its content; only deleting the template discards it.
+    let discards_child = |parent: u32, child: u32| {
+        discards.get(&parent) == Some(&true)
+            && (plans[&parent].deleted || !crate::hast::is_template_content(arena, child))
+    };
     if ref_uses.is_empty() {
         if !discards.is_empty() {
             for &anchor in &anchor_order {
                 let mut cur = anchor;
                 while cur != 0 {
                     let parent = arena.get_node(cur).parent;
-                    if let Some(&true) = discards.get(&parent) {
+                    if discards_child(parent, cur) {
                         dropped_set.insert(anchor);
                         break;
                     }
@@ -937,7 +959,7 @@ fn apply_patches_impl<K: ArenaKind>(
                 if !ends_in_discard {
                     // A discarding ancestor cannot rescue its own children:
                     // its splice emits nothing below it.
-                    if let Some(&true) = discards.get(&parent) {
+                    if discards_child(parent, cur) {
                         ends_in_discard = true;
                     } else if ref_targets.contains(&parent) {
                         chain.push(parent);
@@ -1352,6 +1374,9 @@ fn apply_patches_impl<K: ArenaKind>(
                 if winning_set_children.is_none() {
                     flush_pending_splices(arena, &mut pending_splices, anchor, &mut stranded);
                 }
+                let target = redirect.get(&anchor).copied().unwrap_or(anchor);
+                // A template's content root stays last, outside the children being edited.
+                let content = crate::hast::template_content(arena, target);
                 let mut new_list: Vec<u32> = Vec::new();
                 for &pi in group {
                     if let Patch::PrependChild { .. } = &patches[pi] {
@@ -1361,14 +1386,17 @@ fn apply_patches_impl<K: ArenaKind>(
                 if let Some(wi) = winning_set_children {
                     new_list.extend_from_slice(&grafted[&wi]);
                 } else {
-                    new_list.extend_from_slice(arena.get_children(anchor));
+                    let children = arena.get_children(anchor);
+                    new_list.extend_from_slice(
+                        &children[..children.len() - usize::from(content.is_some())],
+                    );
                 }
                 for &pi in group {
                     if let Patch::AppendChild { .. } = &patches[pi] {
                         new_list.extend_from_slice(&grafted[&pi]);
                     }
                 }
-                let target = redirect.get(&anchor).copied().unwrap_or(anchor);
+                new_list.extend(content);
                 arena.set_children(target, &new_list);
                 if winning_set_children.is_some() {
                     flush_pending_splices(arena, &mut pending_splices, target, &mut stranded);

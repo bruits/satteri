@@ -1275,11 +1275,21 @@ pub const COMMANDS: WireTable = WireTable {
     hex: true,
     consts: &[
         wc("CMD_REMOVE", 0x01, ""),
+        wc(
+            "CMD_SET_CONTENT",
+            0x02,
+            "payload is a root whose children and data become the target template's content",
+        ),
         wc("CMD_INSERT_BEFORE", 0x05, ""),
         wc("CMD_INSERT_AFTER", 0x06, ""),
         wc("CMD_PREPEND_CHILD", 0x07, ""),
         wc("CMD_APPEND_CHILD", 0x08, ""),
         wc("CMD_WRAP", 0x09, ""),
+        wc(
+            "CMD_SET_TAIL",
+            0x0a,
+            "payload is one node whose properties, attributes or align replace the target's",
+        ),
         wc("CMD_REPLACE", 0x0b, ""),
         wc(
             "CMD_SET_PROPERTY",
@@ -1375,12 +1385,26 @@ pub const MDX_ATTR_KINDS: WireTable = WireTable {
     ],
 };
 
+/// Bits the subscription walk sets on a child's type byte, so JS can shape a child stub without reading the child.
+pub const WALK_CHILD_FLAGS: WireTable = WireTable {
+    doc: &[
+        "Bits the subscription walk sets on a child's type byte, so JS can shape a child stub without reading the child.",
+    ],
+    cfg: None,
+    hex: true,
+    consts: &[wc(
+        "TEMPLATE_CHILD_FLAG",
+        0x80,
+        "a `<template>` element with content",
+    )],
+};
+
 /// Tables emitted into `satteri-plugin-api/src/generated/wire_constants.rs`.
 pub const PLUGIN_WIRE_TABLES: &[&WireTable] =
     &[&OP_CODES, &OP_FIELDS, &COMMANDS, &PAYLOADS, &RAW_FLAGS];
 /// Tables emitted into `satteri-ast/src/generated/wire_constants.rs`
 /// (re-exported by `shared.rs`).
-pub const AST_WIRE_TABLES: &[&WireTable] = &[&PROP_KINDS, &MDX_ATTR_KINDS];
+pub const AST_WIRE_TABLES: &[&WireTable] = &[&PROP_KINDS, &MDX_ATTR_KINDS, &WALK_CHILD_FLAGS];
 /// Tables emitted into `packages/satteri/src/generated/wire-constants.ts`.
 pub const TS_WIRE_TABLES: &[&WireTable] = &[
     &OP_CODES,
@@ -1390,6 +1414,7 @@ pub const TS_WIRE_TABLES: &[&WireTable] = &[
     &RAW_FLAGS,
     &PROP_KINDS,
     &MDX_ATTR_KINDS,
+    &WALK_CHILD_FLAGS,
 ];
 
 /// Bit positions of the `satteri_parser::Options` flags the JS package
@@ -1417,7 +1442,10 @@ pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[
     ("ENABLE_MATH_MULTI_DOLLAR", 23),
     ("ENABLE_ATTRIBUTES", 24),
     ("ENABLE_BREAKS", 25),
-    ("ENABLE_CJK_FRIENDLY_EMPHASIS", 26),
+    ("ENABLE_CONTAINER_DIRECTIVE", 26),
+    ("ENABLE_LEAF_DIRECTIVE", 27),
+    ("ENABLE_TEXT_DIRECTIVE", 28),
+    ("ENABLE_CJK_FRIENDLY_EMPHASIS", 29),
 ];
 
 /// `ArenaNode` `#[repr(C)]` size; pinned to the real struct by the generated

@@ -275,10 +275,24 @@ In MDX, a `{...}` after an inline element or ending a paragraph is still a JavaS
 Default: `false`.
 
 ```ts
-directive?: boolean
+directive?: boolean | {
+  container?: boolean
+  leaf?: boolean
+  text?: boolean
+}
 ```
 
 Enables container (`:::name`), leaf (`::name`), and text (`:name`) directives as defined by [remark-directive](https://github.com/remarkjs/remark-directive). The parser produces directive nodes. Rendering them is up to a plugin; the default mdast→hast conversion drops them.
+
+Pass `true` to enable all three forms, or an options object to turn on just the ones you want. Text directives start at any colon followed by a name, so in prose such as `10:30` or `Nutzer:innen` the colon starts a directive and the default output drops the rest of the word. If you only need blocks, turn text directives off:
+
+```js
+markdownToHtml(source, {
+  features: { directive: { text: false } },
+});
+```
+
+Omitted keys in the options object default to `true`, so `{ text: false }` enables container and leaf directives.
 
 ## Superscript / subscript
 

@@ -1456,6 +1456,12 @@ impl ConvertSink for HastSink<'_> {
         HData::read(self.view, node_id).is_empty()
     }
 
+    fn renames_element(&self, node_id: u32, tag: &str) -> bool {
+        HData::read(self.view, node_id)
+            .h_name()
+            .is_some_and(|name| name != tag)
+    }
+
     fn open_directive(&mut self, node_id: u32) -> Option<Children> {
         let h = HData::read(self.view, node_id);
         let name = h.h_name()?;
@@ -1646,6 +1652,32 @@ mod hast_convert_tests {
         assert_eq!(first_element_tag(&hast), "section");
         let html = hast_arena_to_html(&hast);
         assert!(html.contains("<section>Hello world</section>"));
+    }
+
+    #[test]
+    fn h_name_paragraph_in_tight_list_item_is_kept() {
+        let mut mdast = parse_md("- a\n- b\n");
+        let para_id = find_first(&mdast, MdastNodeType::Paragraph);
+        set_data(
+            &mut mdast,
+            para_id,
+            r#"{"hName":"span","hProperties":{"className":["t"]}}"#,
+        );
+        let html = hast_arena_to_html(&mdast_arena_to_hast_arena(&mdast));
+        assert!(
+            html.contains("<li>\n<span class=\"t\">a</span>\n</li>"),
+            "got {html}"
+        );
+        assert!(html.contains("<li>b</li>"), "got {html}");
+    }
+
+    #[test]
+    fn h_name_p_paragraph_in_tight_list_item_is_unwrapped() {
+        let mut mdast = parse_md("- a\n");
+        let para_id = find_first(&mdast, MdastNodeType::Paragraph);
+        set_data(&mut mdast, para_id, r#"{"hName":"p"}"#);
+        let html = hast_arena_to_html(&mdast_arena_to_hast_arena(&mdast));
+        assert!(html.contains("<li>a</li>"), "got {html}");
     }
 
     #[test]

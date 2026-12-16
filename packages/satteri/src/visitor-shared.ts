@@ -34,7 +34,7 @@ export type SettableFieldKey<N, IsMdast extends boolean = false> = {
           ) extends true
           ? K
           : never
-        : K extends "properties"
+        : K extends "properties" | "content"
           ? IsMdast extends false
             ? N extends { type: "element"; properties: object }
               ? K
@@ -72,6 +72,8 @@ export interface PluginOptions {
    * (~15% faster parse), and `node.position` is `undefined`.
    */
   position?: boolean;
+  /** Display warnings about dropped transforms. Default: true. */
+  warnings?: boolean;
 }
 
 const EMPTY_BYTES = new Uint8Array(0);
@@ -96,6 +98,12 @@ export function requireRootReplacement<T>(content: T): T {
 
 export function asArray<T>(value: T | T[]): T[] {
   return Array.isArray(value) ? value : [value];
+}
+
+/** Resolve an insert index the way `Array.prototype.splice` resolves its start. */
+export function insertIndex(index: number, length: number): number {
+  const at = Math.trunc(index) || 0;
+  return at < 0 ? Math.max(length + at, 0) : Math.min(at, length);
 }
 
 export function unencodableContentError(content: unknown): Error {

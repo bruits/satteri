@@ -23,6 +23,7 @@ export interface MaterializerSpec<TReader extends MaterializerReader, TNode exte
   typeNames: Readonly<Record<number, string>>;
   // Custom MDAST nodes determine leafness from their fields, not just their type.
   hasChildren(nodeType: number, node: TNode, reader: TReader, nodeId: number): boolean;
+  contentId?(reader: TReader, nodeId: number, nodeType: number): number;
   // The materializer owns children, data, identity, and freezing; populate only eager type fields.
   populate(node: TNode, reader: TReader, nodeId: number, nodeType: number): void;
 }
@@ -166,6 +167,16 @@ export function createMaterializer<TReader extends MaterializerReader, TNode ext
         node,
         "children",
         cache.children ?? mutableChildrenDescriptor(reader, nodeId),
+      );
+    }
+
+    const contentId = spec.contentId?.(reader, nodeId, nodeType) ?? -1;
+    if (contentId !== -1) {
+      (node as { content?: TNode }).content = materialize(
+        reader,
+        contentId,
+        cache.frozen,
+        cache.refs,
       );
     }
 
