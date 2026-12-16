@@ -66,6 +66,30 @@ describe("hastToHtml", () => {
     expect(hastToHtml({ type: "root", children: [] })).toBe("");
   });
 
+  test("serializes a template's content but not its children", () => {
+    const tree = { ...h("template", [h("p", "Hi")]), children: [h("i", "x")] } as HastNode;
+    expect(hastToHtml(tree)).toBe("<template><p>Hi</p></template>");
+    matchesOracle(tree);
+  });
+
+  test("leaves out the children of a template with no content", () => {
+    const tree = el("template", {}, [h("p", "Hi")]) as HastNode;
+    expect(hastToHtml(tree)).toBe("<template></template>");
+    matchesOracle(tree);
+  });
+
+  test("serializes the children of an SVG template but not its content", () => {
+    const template = { ...el("template", {}, [el("g", {})]), content: h(null, [h("b", "c")]) };
+    const tree = el("svg", {}, [template]) as HastNode;
+    expect(hastToHtml(tree)).toBe("<svg><template><g></g></template></svg>");
+    matchesOracle(tree);
+  });
+
+  test("round-trips a parsed template", () => {
+    const html = "<template><p>Hi</p><template>x</template></template>";
+    expect(hastToHtml(htmlToHast(html, { fragment: true }))).toBe(html);
+  });
+
   test("adds no trailing newline, unlike a rendered document", () => {
     const source = "# Hello *world*";
     expect(hastToHtml(markdownToHast(source))).toBe(`${markdownToHtml(source).html.trimEnd()}`);

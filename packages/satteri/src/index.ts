@@ -23,6 +23,7 @@ export type {
   HastTreeOptions,
   HtmlToHastOptions,
   SmartPunctuationOptions,
+  DirectiveOptions,
   Frontmatter,
   MarkdownToHtmlResult,
   MarkdownToJsResult,

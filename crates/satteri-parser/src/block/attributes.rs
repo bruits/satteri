@@ -22,7 +22,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     #[cold]
     #[inline(never)]
     pub(super) fn heading_block(&self, start: usize, end: usize) -> Option<HeadingBlock> {
-        let search_end = if self.options.contains(Options::ENABLE_DIRECTIVE) {
+        let search_end = if self.options.contains(Options::ENABLE_TEXT_DIRECTIVE) {
             self.before_directive_run(start, end)
         } else {
             end
@@ -294,7 +294,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         let math = self
             .options
             .intersects(Options::ENABLE_MATH_SINGLE_DOLLAR | Options::ENABLE_MATH_MULTI_DOLLAR);
-        let directives = self.options.contains(Options::ENABLE_DIRECTIVE);
+        let directives = self.options.contains(Options::ENABLE_TEXT_DIRECTIVE);
         let line_start = memchr::memrchr2(b'\n', b'\r', &self.src[..open]).map_or(0, |i| i + 1);
         let escaped = self.src[..open]
             .iter()

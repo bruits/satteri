@@ -25,7 +25,7 @@ use satteri_arena::{
 };
 use satteri_ast::commands::{CommandError, NodeLabel};
 use satteri_ast::hast::codec::{decode_element_tag, encode_element_data};
-use satteri_ast::hast::{HastNodeType, is_void_element};
+use satteri_ast::hast::{HastNodeType, is_template, is_void_element};
 use satteri_ast::mdast::MdastNodeType;
 use satteri_ast::mdast::codec::*;
 use satteri_ast::patch::{
@@ -668,6 +668,33 @@ fn apply_hast_list_field(
     }
 }
 
+/// The root a `CMD_SET_CONTENT` payload hands a template as its content.
+fn template_content_root(
+    arena: &Arena<Hast>,
+    node_id: u32,
+    payload: &[u32],
+) -> Result<u32, CommandError> {
+    let &[root] = payload else {
+        return Err(CommandError::UnsupportedPatchShape(
+            "template content payload must be one root",
+        ));
+    };
+    if arena.get_node(root).node_type != HastNodeType::Root as u8 {
+        return Err(CommandError::UnsupportedPatchShape(
+            "template content payload must be one root",
+        ));
+    }
+    if !is_template(arena, node_id) {
+        let node_type = HastNodeType::from_u8(arena.get_node(node_id).node_type)
+            .map_or("unknown", HastNodeType::name);
+        return Err(CommandError::UnknownField {
+            node_type: node_type.to_string(),
+            name: "content".to_string(),
+        });
+    }
+    Ok(root)
+}
+
 /// Directives store `attributes` as a flat string map, MDX JSX as a typed list.
 fn apply_mdast_set_attribute(
     arena: &mut Arena<Mdast>,
@@ -918,6 +945,9 @@ trait OpCollector<'a>: Sized {
     fn u8_field(&mut self, _field: u8, _value: u8) {}
     fn u32_field(&mut self, _field: u8, _value: u32) {}
     fn align(&mut self, _bytes: &'a [u8]) {}
+    fn accepts_nested_root(&self) -> bool {
+        false
+    }
 }
 
 /// Content grafted into an existing tree, or a whole document built from
@@ -962,10 +992,12 @@ fn replay_opstream<'a, C: OpCollector<'a>>(
                 }
                 let node_type = reader.read_u8()?;
                 C::check_tag(node_type, scope)?;
-                // A root is only valid as the stream's top-level wrapper
-                // (the apply splices its children); nested it would smuggle
-                // a node the JS visitors refuse to encode.
-                if !stack.is_empty() && node_type == <C::Kind as ArenaKind>::ROOT_TAG {
+                // A nested root is only valid as a template's content; JS never encodes one elsewhere.
+                if node_type == <C::Kind as ArenaKind>::ROOT_TAG
+                    && stack
+                        .last()
+                        .is_some_and(|parent| !parent.accepts_nested_root())
+                {
                     return Err(CommandError::UnencodableNodeType("root"));
                 }
                 if stack.len() >= scope.max_depth() {
@@ -1515,6 +1547,10 @@ impl<'a> OpCollector<'a> for HastFieldCollector<'a> {
     type Kind = Hast;
     const NUMERIC_OPS: bool = false;
 
+    fn accepts_nested_root(&self) -> bool {
+        self.node_type == HastNodeType::Element as u8 && self.tag == Some("template")
+    }
+
     fn open(node_type: u8) -> Self {
         HastFieldCollector {
             node_type,
@@ -1602,6 +1638,16 @@ pub fn hast_arena_from_opstream(ops: &[u8]) -> Result<Arena<Hast>, CommandError>
         return Err(CommandError::MissingDocumentRoot);
     }
     Ok(builder.finish())
+}
+
+fn read_opstream_payload<'a>(reader: &mut BufReader<'a>) -> Result<&'a [u8], CommandError> {
+    match reader.read_u8()? {
+        PAYLOAD_OPSTREAM => {
+            let len = reader.read_u32()? as usize;
+            reader.read_bytes(len)
+        }
+        other => Err(CommandError::UnknownPayloadType(other)),
+    }
 }
 
 /// A HAST sub-tree payload: an op-stream,
@@ -2098,9 +2144,24 @@ pub fn apply_hast_commands_lenient(
                 let name = reader.read_str(name_len)?;
                 let value_len = reader.read_u32()? as usize;
                 let value = reader.read_str(value_len)?;
+                let content = applier.template_content(builder.arena_ref(), node_id);
                 applier.edit_node(builder.arena_mut(), node_id, |arena| {
                     apply_hast_field(arena, cmd, node_id, name, value_type, value)
                 })?;
+                // Only a template has content; under any other tag it would render as a child.
+                if let Some(content) = content
+                    && !is_template(builder.arena_ref(), node_id)
+                {
+                    applier.apply(builder.arena_mut(), &Patch::Remove { node_id: content })?;
+                }
+            }
+
+            CMD_SET_CONTENT => {
+                let node_id = reader.read_anchor(original_len)?;
+                let ops = read_opstream_payload(&mut reader)?;
+                let roots = replay_hast_opstream(ops, &mut builder, original_len, node_id)?;
+                let root = template_content_root(builder.arena_ref(), node_id, &roots)?;
+                applier.set_template_content(builder.arena_mut(), node_id, root)?;
             }
 
             CMD_INSERT_BEFORE => {

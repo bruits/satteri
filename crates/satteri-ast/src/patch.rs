@@ -293,6 +293,16 @@ impl PatchApplier {
                 self.dropped.push(anchor);
                 return Ok(false);
             }
+            Patch::Replace { .. }
+            | Patch::InsertBefore { .. }
+            | Patch::InsertAfter { .. }
+            | Patch::Wrap { .. }
+                if self.is_template_content(arena, anchor) =>
+            {
+                return Err(unsupported(
+                    "replace, insert or wrap on template content (content is not a child)",
+                ));
+            }
             Patch::Replace { new_tree, .. } => self.replace(arena, anchor, new_tree)?,
             Patch::InsertBefore { new_tree, .. } => {
                 self.insert_sibling(arena, anchor, new_tree, false)?
@@ -327,6 +337,56 @@ impl PatchApplier {
             self.dropped.push(node_id);
             Ok(())
         }
+    }
+
+    /// Give `template` the children and data of `root` as its content. `Ok(false)` means the template was not in the tree.
+    pub fn set_template_content<K: ArenaKind>(
+        &mut self,
+        arena: &mut Arena<K>,
+        template: u32,
+        root: u32,
+    ) -> Result<bool, CommandError> {
+        if !in_tree(arena, template) {
+            self.dropped.push(template);
+            return Ok(false);
+        }
+        let content = self.template_content(arena, template).unwrap_or_else(|| {
+            let content = arena.alloc_node(K::ROOT_TAG);
+            self.insert_before(arena, template, NONE, &[content]);
+            content
+        });
+        let data = arena
+            .get_node_data(root)
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default();
+        arena.set_node_data(content, data);
+        self.apply(
+            arena,
+            &Patch::SetChildren {
+                node_id: content,
+                new_children: PatchContent::Grafted(vec![root]),
+            },
+        )
+    }
+
+    /// The root holding a `<template>`'s content: its last child, as this pass has left it.
+    pub fn template_content<K: ArenaKind>(
+        &mut self,
+        arena: &Arena<K>,
+        element: u32,
+    ) -> Option<u32> {
+        if !crate::hast::is_template(arena, element) {
+            return None;
+        }
+        let last = self.lists.open(arena, element).1;
+        (last != NONE && arena.get_node(last).node_type == K::ROOT_TAG).then_some(last)
+    }
+
+    fn is_template_content<K: ArenaKind>(&mut self, arena: &Arena<K>, id: u32) -> bool {
+        let node = arena.get_node(id);
+        node.node_type == K::ROOT_TAG
+            && node.parent != NONE
+            && self.template_content(arena, node.parent) == Some(id)
     }
 
     /// Write the edited child lists back into the arena, returning the nodes of the edits that were dropped.
@@ -421,7 +481,7 @@ impl PatchApplier {
         self.claim_refs(arena, &tops, anchor, anchor, false)?
             .place(arena, &mut tops);
         let at = if append {
-            NONE
+            self.template_content(arena, anchor).unwrap_or(NONE)
         } else {
             self.lists.open(arena, anchor).0
         };
@@ -435,9 +495,12 @@ impl PatchApplier {
         anchor: u32,
         content: &PatchContent<K>,
     ) -> Result<(), CommandError> {
+        // A template's content root stays last, outside the children being set.
+        let template_content = self.template_content(arena, anchor);
         let mut tops = materialize(arena, content, Top::Splice);
         self.claim_refs(arena, &tops, anchor, anchor, false)?
             .place(arena, &mut tops);
+        tops.extend(template_content);
         self.set(arena, anchor, &tops);
         Ok(())
     }
@@ -503,7 +566,15 @@ impl PatchApplier {
         while let Some(id) = stack.pop() {
             named.clear();
             match arena.get_node(id).node_type {
-                REF_NODE_TYPE => named.push(ref_target(arena, id)?),
+                REF_NODE_TYPE => {
+                    let target = ref_target(arena, id)?;
+                    if self.is_template_content(arena, target) {
+                        return Err(unsupported(
+                            "ref to template content (content is not a child)",
+                        ));
+                    }
+                    named.push(target);
+                }
                 KEEP_CHILDREN_NODE_TYPE => named.extend(self.lists.children(arena, anchor)),
                 _ => {
                     stack.extend_from_slice(arena.get_children(id));

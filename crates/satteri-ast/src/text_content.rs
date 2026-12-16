@@ -19,8 +19,18 @@ pub fn text_content<K: ArenaKind>(
     node_id: u32,
     text_offset: impl Fn(u8) -> Option<usize>,
 ) -> String {
+    text_content_skipping(arena, node_id, text_offset, |_, _| false)
+}
+
+/// Like [`text_content`], but leaves out every descendant for which `skip` returns true.
+pub fn text_content_skipping<K: ArenaKind>(
+    arena: &Arena<K>,
+    node_id: u32,
+    text_offset: impl Fn(u8) -> Option<usize>,
+    skip: impl Fn(&Arena<K>, u32) -> bool,
+) -> String {
     let mut out = String::new();
-    collect(arena, node_id, &text_offset, &mut out);
+    collect(arena, node_id, &text_offset, &skip, &mut out);
     out
 }
 
@@ -28,6 +38,7 @@ fn collect<K: ArenaKind>(
     arena: &Arena<K>,
     node_id: u32,
     text_offset: &dyn Fn(u8) -> Option<usize>,
+    skip: &dyn Fn(&Arena<K>, u32) -> bool,
     out: &mut String,
 ) {
     let node = arena.get_node(node_id);
@@ -45,7 +56,9 @@ fn collect<K: ArenaKind>(
     }
 
     for &child_id in arena.get_children(node_id) {
-        collect(arena, child_id, text_offset, out);
+        if !skip(arena, child_id) {
+            collect(arena, child_id, text_offset, skip, out);
+        }
     }
 }
 

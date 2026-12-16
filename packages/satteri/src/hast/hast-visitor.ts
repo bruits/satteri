@@ -15,7 +15,7 @@ import {
   STRUCTURAL_CMD,
   type StructuralOp,
 } from "../command-buffer.js";
-import { CMD_SET_CHILDREN } from "../generated/wire-constants.js";
+import { CMD_SET_CHILDREN, CMD_SET_CONTENT } from "../generated/wire-constants.js";
 import type {
   MdxFlowExpressionHast,
   MdxjsEsmHast,
@@ -57,6 +57,7 @@ import { LazyChildResolver, markHandleMutated } from "../lazy-child-resolver.js"
 import {
   asArray,
   withPluginErrors,
+  insertIndex,
   takeCommands,
   FOREIGN_REF,
   foreignContentError,
@@ -130,13 +131,18 @@ export interface HastVisitorContext {
   ): void;
   prependChild(node: Readonly<HastNode>, childNode: HastContent | HastContent[]): void;
   appendChild(node: Readonly<HastNode>, childNode: HastContent | HastContent[]): void;
-  /** Insert one node or an array at `index`; clamps (`0` or less prepends, past the end appends). */
+  /**
+   * Insert one node or an array before the `index`-th child. `index` works as in
+   * `Array.prototype.splice`: a negative one counts from the end, and one out of
+   * range inserts at the nearer end.
+   */
   insertChildAt(
     node: Readonly<HastNode>,
     index: number,
     childNode: HastContent | HastContent[],
   ): void;
-  /** Remove the `index`-th child of `node`; a no-op when there is no such child. */
+  /** Remove the `index`-th child of `node`, counting from the end when negative as in
+   *  `Array.prototype.at`; a no-op when there is no such child. */
   removeChildAt(node: Readonly<HastNode>, index: number): void;
   /** Replace a supported field on the node, including scalars and structured fields. */
   setField<N extends HastNode, K extends SettableFieldKey<N>>(
@@ -318,12 +324,17 @@ export function encodeHastDocument<T>(nodes: readonly HastNode[], use: (ops: Uin
   }
 }
 
-function emitHastRootOp(w: OpWriter, n: Record<string, unknown>, refs: NodeRefs): boolean {
+function emitHastRootOp(
+  w: OpWriter,
+  n: Record<string, unknown>,
+  refs: NodeRefs,
+  document = false,
+): boolean {
   w.open(HAST_ROOT);
-  if (n.data != null) w.data(n.data);
+  if (!document && n.data != null) w.data(n.data);
   const children = n.children;
   if (Array.isArray(children)) {
-    for (const c of children) if (!emitHastOp(w, c, false, refs)) return false;
+    for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
   }
   w.close();
   return true;
@@ -352,8 +363,10 @@ function emitHastOp(
   w.open(type);
   // A standalone document is only serialized, and has no source for a position to point into.
   if (!document) w.position(n.position);
+  let content: unknown;
   if (type === HAST_ELEMENT) {
     w.str(OF_TAGNAME, typeof n.tagName === "string" ? n.tagName : "div");
+    if (n.tagName === "template") content = n.content;
     const props = n.properties;
     if (props !== null && typeof props === "object") {
       for (const key in props as Record<string, unknown>) {
@@ -377,6 +390,10 @@ function emitHastOp(
   const children = n.children;
   if (Array.isArray(children)) {
     for (const c of children) if (!emitHastOp(w, c, false, refs, document)) return false;
+  }
+  if (content != null) {
+    if ((content as { type?: unknown }).type !== "root") return false;
+    if (!emitHastRootOp(w, content as Record<string, unknown>, refs, document)) return false;
   }
   w.close();
   return true;
@@ -561,17 +578,18 @@ class HastVisitorContextImpl implements HastVisitorContext {
 
   insertChildAt(node: HastNode, index: number, childNode: HastContent | HastContent[]): void {
     const children = "children" in node ? node.children : [];
+    const at = insertIndex(index, children.length);
     const [anchor, op] =
-      index <= 0 || children.length === 0
-        ? ([node, "prependChild"] as const)
-        : index >= children.length
-          ? ([node, "appendChild"] as const)
-          : ([children[index]!, "insertBefore"] as const);
+      at === children.length
+        ? ([node, "appendChild"] as const)
+        : at === 0
+          ? ([node, "prependChild"] as const)
+          : ([children[at]!, "insertBefore"] as const);
     this.#splice(requireNid(anchor, "insertChildAt", this.#refs), childNode, op);
   }
 
   removeChildAt(node: HastNode, index: number): void {
-    const child = "children" in node ? node.children[index] : undefined;
+    const child = "children" in node ? node.children.at(index) : undefined;
     if (child) this.removeNode(child);
   }
 
@@ -611,6 +629,16 @@ class HastVisitorContextImpl implements HastVisitorContext {
       if (!emitHastChildrenCommand(this.#commandBuffer, id, value, this.#refs)) {
         throw unencodableContentError(value);
       }
+      return;
+    }
+    if (key === "content" && node.type === "element" && node.tagName === "template") {
+      if ((value as { type?: unknown } | null)?.type !== "root") {
+        throw new Error('setField: a template\'s "content" must be a root node.');
+      }
+      const ok = this.#commandBuffer.emitOpstreamCommand(CMD_SET_CONTENT, id, () =>
+        emitHastRootOp(this.#commandBuffer, value as Record<string, unknown>, this.#refs, false),
+      );
+      if (!ok) throw unencodableContentError(value);
       return;
     }
     if (key === "data") value = value != null ? JSON.stringify(value) : null;

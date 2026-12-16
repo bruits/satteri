@@ -6,9 +6,10 @@ import {
 } from "../child-stub.js";
 import type { LazyChildResolver } from "../lazy-child-resolver.js";
 import type { HastNode } from "../types.js";
-import type { HastReader } from "./hast-reader.js";
+import { HAST_ELEMENT, type HastReader } from "./hast-reader.js";
 import { NAME_TO_TYPE, TYPE_NAMES } from "./generated/node-types.js";
 import { HAST_CONTAINER_TYPES } from "./hast-materializer.js";
+import { TEMPLATE_CHILD_FLAG } from "../generated/wire-constants.js";
 import type { NodeRefs } from "../visitor-shared.js";
 
 type HastResolver = LazyChildResolver<HastReader, HastNode>;
@@ -30,15 +31,22 @@ const HAST_STUB_FIELDS: Readonly<Record<number, readonly string[]>> = {
   [N.mdxjsEsm!]: ["value"],
 };
 
-const TYPE_NAME_BY_TAG = flatByTag(TYPE_NAMES);
+const TEMPLATE_CHILD = HAST_ELEMENT | TEMPLATE_CHILD_FLAG;
+
+const TYPE_NAME_BY_TAG = flatByTag({ ...TYPE_NAMES, [TEMPLATE_CHILD]: "element" });
+
+function stubFields(nodeType: number): string[] {
+  const fields = [...(HAST_STUB_FIELDS[nodeType] ?? [])];
+  if (HAST_CONTAINER_TYPES.has(nodeType)) fields.push("children");
+  return fields;
+}
 
 const HAST_STUB_DESCRIPTORS: (readonly StubDescriptorEntry[] | undefined)[] = [];
 for (const tag of Object.keys(HAST_STUB_FIELDS)) {
   const nodeType = Number(tag);
-  const fields = [...HAST_STUB_FIELDS[nodeType]!];
-  if (HAST_CONTAINER_TYPES.has(nodeType)) fields.push("children");
-  HAST_STUB_DESCRIPTORS[nodeType] = stubDescriptors(fields);
+  HAST_STUB_DESCRIPTORS[nodeType] = stubDescriptors(stubFields(nodeType));
 }
+HAST_STUB_DESCRIPTORS[TEMPLATE_CHILD] = stubDescriptors([...stubFields(HAST_ELEMENT), "content"]);
 
 const FALLBACK_DESCRIPTORS = stubDescriptors([]);
 

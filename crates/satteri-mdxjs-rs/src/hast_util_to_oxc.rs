@@ -388,6 +388,10 @@ fn is_static_subtree(view: &Arena<Hast>, node_id: u32, config: &OptimizeStaticCo
                 .iter()
                 .all(|&cid| is_static_subtree(view, cid, config))
         }
+        Some(HastNodeType::Root) if satteri_ast::hast::is_template_content(view, node_id) => view
+            .get_children(node_id)
+            .iter()
+            .all(|&cid| is_static_subtree(view, cid, config)),
         // MDX nodes, root, or anything else → not static
         // (Plain MDX JSX elements like <kbd> should be simplified to HAST_ELEMENT
         // by simplify_plain_mdx_nodes() before reaching this point.)
@@ -530,9 +534,7 @@ fn all<'a>(
                     }
                 }
             } else {
-                if let Some(child) = one(context, child_id, explicit_jsxs)? {
-                    result.push(child);
-                }
+                push_child(context, child_id, explicit_jsxs, &mut result)?;
                 i += 1;
             }
         }
@@ -541,13 +543,26 @@ fn all<'a>(
         // Index-based loop needed: `context` borrows `view`, so can't iterate by ref.
         for i in 0..child_count {
             let child_id = context.view.get_children(parent_id)[i];
-            if let Some(child) = one(context, child_id, explicit_jsxs)? {
-                result.push(child);
-            }
+            push_child(context, child_id, explicit_jsxs, &mut result)?;
         }
     }
 
     Ok(result)
+}
+
+/// A `<template>`'s content root contributes its children, as JSX has no `content`.
+fn push_child<'a>(
+    context: &mut Context<'a>,
+    child_id: u32,
+    explicit_jsxs: &mut ExplicitJsxs,
+    result: &mut OxcVec<'a, JSXChild<'a>>,
+) -> Result<(), message::Message> {
+    if satteri_ast::hast::is_template_content(context.view, child_id) {
+        result.extend(all(context, child_id, explicit_jsxs)?);
+    } else if let Some(child) = one(context, child_id, explicit_jsxs)? {
+        result.push(child);
+    }
+    Ok(())
 }
 
 /// Comment node.
