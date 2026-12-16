@@ -28,4 +28,7 @@ const _: () = {
     assert!(Options::ENABLE_MATH_MULTI_DOLLAR.bits() == 1 << 23);
     assert!(Options::ENABLE_ATTRIBUTES.bits() == 1 << 24);
     assert!(Options::ENABLE_BREAKS.bits() == 1 << 25);
+    assert!(Options::ENABLE_CONTAINER_DIRECTIVE.bits() == 1 << 26);
+    assert!(Options::ENABLE_LEAF_DIRECTIVE.bits() == 1 << 27);
+    assert!(Options::ENABLE_TEXT_DIRECTIVE.bits() == 1 << 28);
 };

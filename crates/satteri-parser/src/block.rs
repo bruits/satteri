@@ -32,6 +32,7 @@ use crate::attributes::DeferredBlock;
 use crate::defs::{Definition, Definitions, take_definitions};
 use crate::{Options, Span};
 use alert::ALERT_BODY;
+use directive::BLOCK_DIRECTIVES;
 
 const TAB_STOP: u32 = 4;
 const EMPTY_ITEM: u8 = 1;
@@ -1109,7 +1110,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 LeafKind::Html(t) => {
                     leaf_matched = !(self.blank && (t == 6 || t == 7));
                     if leaf_matched
-                        && self.options.contains(Options::ENABLE_DIRECTIVE)
+                        && self.options.contains(Options::ENABLE_CONTAINER_DIRECTIVE)
                         && self.close_directive_fence(matched)
                     {
                         return None;
@@ -1142,7 +1143,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     ) -> Option<LineBlocks> {
         let mut depth = matched;
         let mut leaf_is_container = leaf_matched;
-        if self.options.contains(Options::ENABLE_DIRECTIVE)
+        if self.options.intersects(BLOCK_DIRECTIVES)
             && self.directive_ends_leaf(all_matched, leaf_matched)
         {
             self.close_leaf();
@@ -1298,7 +1299,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 continue;
             }
             if (indented || c == b':')
-                && self.options.contains(Options::ENABLE_DIRECTIVE)
+                && self.options.intersects(BLOCK_DIRECTIVES)
                 && self.directive_line(&mut depth, indented, leaf_is_container)
             {
                 return None;
@@ -1421,7 +1422,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         }
         self.set_blank_flags(depth, blank);
         if blank {
-            if self.options.contains(Options::ENABLE_DIRECTIVE) {
+            if self.options.contains(Options::ENABLE_CONTAINER_DIRECTIVE) {
                 self.directive_blank_line(depth);
             }
             return;

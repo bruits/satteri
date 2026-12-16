@@ -161,6 +161,11 @@ fn parse_stripped(
     if options.contains(Options::ENABLE_MATH) {
         options |= Options::ENABLE_MATH_SINGLE_DOLLAR | Options::ENABLE_MATH_MULTI_DOLLAR;
     }
+    if options.contains(Options::ENABLE_DIRECTIVE) {
+        options |= Options::ENABLE_CONTAINER_DIRECTIVE
+            | Options::ENABLE_LEAF_DIRECTIVE
+            | Options::ENABLE_TEXT_DIRECTIVE;
+    }
     let mut scratch = SCRATCH.with(|s| s.borrow_mut().take()).unwrap_or_default();
     scratch.definitions.clear(source.len());
     let blocks = block::parse_blocks(
