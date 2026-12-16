@@ -100,6 +100,11 @@ test("dropping a stranded transform warns, naming the plugin", () => {
     const message = warn.mock.calls[0]?.[0] as string;
     expect(message).toContain('plugin "remove-outer"');
     expect(message).toContain("dropped");
+    markdownToHtml(nestedDirectives, {
+      features,
+      mdastPlugins: [{ ...plugin, options: { position: false } }],
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
   } finally {
     warn.mockRestore();
   }

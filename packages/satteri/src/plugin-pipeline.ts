@@ -53,7 +53,7 @@ export function warnIfDroppedTransforms(
   plugin: { name?: string; options?: PluginOptions } | null | undefined,
   kind: "mdast" | "hast",
 ): void {
-  if (!dropped || !plugin || (plugin.options && !plugin.options.warnings)) return;
+  if (!dropped || !plugin || plugin.options?.warnings === false) return;
   const name = plugin.name ?? "<anonymous>";
   const noun = dropped === 1 ? "transform" : "transforms";
   console.warn(
