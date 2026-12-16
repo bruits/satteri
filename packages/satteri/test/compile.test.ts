@@ -10,7 +10,7 @@ import {
   defineMdastPlugin,
   defineHastPlugin,
 } from "../src/index.js";
-import type { MarkdownToJsOptions } from "../src/index.js";
+import type { DirectiveOptions, MarkdownToJsOptions } from "../src/index.js";
 import type { HastNode } from "../src/hast/hast-materializer.js";
 import type { Custom, MdastNode } from "../src/types.js";
 import type { Element } from "hast";
@@ -2687,6 +2687,33 @@ describe("smartPunctuation options", () => {
     });
     expect(js).toContain("\u201c");
     expect(js).toContain("\u201d");
+  });
+});
+
+describe("directive options", () => {
+  const source = ":::note\nAt 10:30.\n:::\n\n::leaf\n\nA :abbr[HTML].\n";
+  const all = ["containerDirective", "textDirective", "leafDirective", "textDirective"];
+
+  function directiveTypes(directive: boolean | DirectiveOptions): string[] {
+    const types: string[] = [];
+    const visit = (node: MdastNode): void => {
+      if (node.type.endsWith("Directive")) types.push(node.type);
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(markdownToMdast(source, { features: { directive } }));
+    return types;
+  }
+
+  test.each([
+    { directive: true, expected: all },
+    { directive: {}, expected: all },
+    { directive: { text: false }, expected: ["containerDirective", "leafDirective"] },
+    { directive: { leaf: false, text: false }, expected: ["containerDirective"] },
+    { directive: { container: false, text: false }, expected: ["leafDirective"] },
+    { directive: { container: false, leaf: false }, expected: ["textDirective", "textDirective"] },
+    { directive: false, expected: [] },
+  ])("directive: $directive", ({ directive, expected }) => {
+    expect(directiveTypes(directive)).toEqual(expected);
   });
 });
 

@@ -30,6 +30,7 @@ import {
 export { DEFAULT_PARSE_OPTIONS, featuresToNative } from "./compile-options.js";
 export type {
   CompileOptions,
+  DirectiveOptions,
   EvaluateOptions,
   Features,
   FootnoteBackrefCallback,

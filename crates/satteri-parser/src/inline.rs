@@ -471,7 +471,7 @@ impl Inlines {
         let n = bytes.len();
         let strikethrough = options.contains(Options::ENABLE_STRIKETHROUGH);
         let gfm = options.contains(Options::ENABLE_GFM);
-        let directives = options.contains(Options::ENABLE_DIRECTIVE);
+        let directives = options.contains(Options::ENABLE_TEXT_DIRECTIVE);
         let breaks = options.contains(Options::ENABLE_BREAKS);
         let wikilinks = options.contains(Options::ENABLE_WIKILINKS);
         let tildes = gfm || strikethrough;

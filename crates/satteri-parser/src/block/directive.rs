@@ -2,10 +2,21 @@ use super::{
     Block, KEEP_FIRST_INDENT, KEEPS_FINAL_EOL, Kind, LeafKind, Parser, SPREAD, is_space_or_tab,
     skip_line_ending,
 };
-use crate::Span;
 use crate::directive::{colon_run, interrupts, parse};
+use crate::{Options, Span};
+
+pub(super) const BLOCK_DIRECTIVES: Options =
+    Options::ENABLE_CONTAINER_DIRECTIVE.union(Options::ENABLE_LEAF_DIRECTIVE);
 
 impl<const MDX: bool> Parser<'_, '_, MDX> {
+    fn opens_directive(&self, colons: usize) -> bool {
+        match colons {
+            0 | 1 => false,
+            2 => self.options.contains(Options::ENABLE_LEAF_DIRECTIVE),
+            _ => self.options.contains(Options::ENABLE_CONTAINER_DIRECTIVE),
+        }
+    }
+
     pub(super) fn directive_ends_leaf(&mut self, all_matched: bool, leaf_matched: bool) -> bool {
         let Some(leaf) = self.leaf else { return false };
         self.find_first_nonspace();
@@ -22,6 +33,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         let fence_only = self.src[s + run..self.line_end]
             .iter()
             .all(|&c| is_space_or_tab(c));
+        let opens = self.opens_directive(run);
         let run = run as u32;
         let closes_from_lazy_line = paragraph
             && fence_only
@@ -31,7 +43,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 .iter()
                 .any(|c| c.kind == Kind::ContainerDirective && run >= c.content_indent);
         if self.indent < Self::INDENTED
-            && (interrupts(&self.src[s..self.line_end]) || closes_from_lazy_line)
+            && ((opens && interrupts(&self.src[s..self.line_end])) || closes_from_lazy_line)
         {
             return true;
         }
@@ -59,7 +71,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         let s = self.first_nonspace;
         let line = &self.src[..self.line_end];
         let colons = colon_run(line, s);
-        if colons < 2 || (colons > 2 && self.open.len() >= u8::MAX as usize) {
+        if !self.opens_directive(colons) || (colons > 2 && self.open.len() >= u8::MAX as usize) {
             return false;
         }
         let Some(parts) = parse(line, s + colons) else {
