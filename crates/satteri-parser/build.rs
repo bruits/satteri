@@ -219,7 +219,7 @@ fn base_options_for_spec(spec_name: &str) -> u32 {
 /// `Options::ENABLE_CJK_FRIENDLY_EMPHASIS`, which the `_cjk_friendly_emphasis`
 /// suffixes add to a spec's base options.
 #[cfg(feature = "gen-tests")]
-const CJK_FRIENDLY_EMPHASIS: u32 = 1 << 26;
+const CJK_FRIENDLY_EMPHASIS: u32 = 1 << 29;
 
 #[cfg(feature = "gen-tests")]
 pub struct Spec<'a> {

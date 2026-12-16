@@ -134,7 +134,7 @@ const tree = htmlToHast("<p>hi</p>");
 tree.type; // "root"
 ```
 
-Attributes are normalised into typed hast properties (`class` → `className: ["…"]`, `disabled` → `true`, `tabindex` → a number, `data-foo-bar` → `dataFooBar`). One deliberate divergence from standard hast: `<template>` content is emitted as the element's `children` rather than a separate `content` root, so external serializers that only read `content` will not re-serialize it.
+Attributes are normalised into typed hast properties (`class` → `className: ["…"]`, `disabled` → `true`, `tabindex` → a number, `data-foo-bar` → `dataFooBar`).
 
 `hastToHtml` goes the other way, serializing a HAST tree back to an HTML string. It takes a `root` (whose children are rendered), any other single node, or a list of nodes.
 

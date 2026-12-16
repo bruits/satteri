@@ -24,7 +24,8 @@
 //! [type-specific resolved data]
 //! ```
 //! Child types ride along with the ids so JS can build typed child stubs
-//! without serializing the whole arena.
+//! without serializing the whole arena. A child type has `TEMPLATE_CHILD_FLAG`
+//! set when it is a `<template>` element with content.
 //! Synthesized nodes (no source range) store all-zero position; JS surfaces those as `position: undefined`.
 //!
 //! HAST type-specific tails (after the shared prelude):
@@ -69,6 +70,7 @@ pub struct Subscription {
     pub tag_filter: Vec<String>,
 }
 
+use crate::generated::wire_constants::TEMPLATE_CHILD_FLAG;
 use crate::hast::HastNodeType;
 
 const HAST_ELEMENT_TYPE: u8 = HastNodeType::Element as u8;
@@ -152,6 +154,10 @@ fn walk_and_collect_inner<K: ArenaKind>(
     while let Some(node_id) = stack.pop() {
         let node = arena.get_node(node_id);
         let node_type = node.node_type;
+        // unist visitors do not enter a `<template>`'s content.
+        if crate::hast::is_template_content(arena, node_id) {
+            continue;
+        }
 
         let subs = &type_subs[node_type as usize];
         if !subs.is_empty() {
@@ -277,7 +283,9 @@ fn write_walk_prelude<K: ArenaKind>(
         out.extend_from_slice(&child_id.to_le_bytes());
     }
     for &child_id in children {
-        out.push(arena.get_node(child_id).node_type);
+        let flag =
+            crate::hast::template_content(arena, child_id).map_or(0, |_| TEMPLATE_CHILD_FLAG);
+        out.push(arena.get_node(child_id).node_type | flag);
     }
 }
 

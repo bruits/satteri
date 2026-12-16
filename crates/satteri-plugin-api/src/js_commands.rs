@@ -23,7 +23,7 @@
 use satteri_arena::{Arena, ArenaBuilder, ArenaKind, Hast, Mdast, NodePosition, StringRef};
 use satteri_ast::commands::CommandError;
 use satteri_ast::hast::codec::decode_element_tag;
-use satteri_ast::hast::{HastNodeType, is_void_element};
+use satteri_ast::hast::{HastNodeType, is_template, is_void_element, template_content};
 use satteri_ast::mdast::MdastNodeType;
 use satteri_ast::mdast::codec::*;
 use satteri_ast::patch::{Patch, PatchContent, REF_NODE_TYPE};
@@ -501,6 +501,12 @@ fn apply_hast_set_field(
             name: field_name.to_string(),
         });
     }
+    // Only a template has content; under any other tag it would render as a child.
+    if value_str != "template" && template_content(arena, node_id).is_some() {
+        let children = arena.get_children(node_id);
+        let kept = children[..children.len() - 1].to_vec();
+        arena.set_children(node_id, &kept);
+    }
     write_hast_head_string(arena, node_id, value_str)
 }
 
@@ -531,6 +537,108 @@ fn apply_hast_set_attribute(
             name: attr_name.to_string(),
         }),
     }
+}
+
+/// How a node type stores its tail: its `properties`, `attributes` or `align`.
+#[derive(Clone, Copy)]
+enum TailLayout {
+    /// A 16-byte header holding the name, entry count and flags, then the entries.
+    Headed,
+    Bare,
+}
+
+fn hast_tail_layout(node_type: u8) -> Option<TailLayout> {
+    matches!(
+        HastNodeType::from_u8(node_type),
+        Some(HastNodeType::Element | HastNodeType::MdxJsxElement | HastNodeType::MdxJsxTextElement)
+    )
+    .then_some(TailLayout::Headed)
+}
+
+fn mdast_tail_layout(node_type: u8) -> Option<TailLayout> {
+    match MdastNodeType::from_u8(node_type)? {
+        MdastNodeType::Table => Some(TailLayout::Bare),
+        MdastNodeType::MdxJsxFlowElement
+        | MdastNodeType::MdxJsxTextElement
+        | MdastNodeType::ContainerDirective
+        | MdastNodeType::LeafDirective
+        | MdastNodeType::TextDirective => Some(TailLayout::Headed),
+        _ => None,
+    }
+}
+
+/// Gives `node_id` the tail of the payload's one node, keeping its own name, flags, data and children.
+fn apply_set_tail<K: ArenaKind>(
+    arena: &mut Arena<K>,
+    node_id: u32,
+    payload: &[u32],
+    layout: Option<TailLayout>,
+) -> Result<(), CommandError> {
+    let (&[source], Some(layout)) = (payload, layout) else {
+        return Err(CommandError::UnsupportedPatchShape(
+            "setField payload must be one node of a type with properties, attributes or align",
+        ));
+    };
+    if arena.get_node(source).node_type != arena.get_node(node_id).node_type {
+        return Err(CommandError::UnsupportedPatchShape(
+            "setField payload must have the node's own type",
+        ));
+    }
+    let own = arena.get_type_data(node_id);
+    let tail = arena.get_type_data(source);
+    let data = match layout {
+        TailLayout::Headed => {
+            if own.len() < 16 || tail.len() < 16 {
+                return Err(CommandError::TypeDataTooShort);
+            }
+            let mut data = own[..16].to_vec();
+            data[8..12].copy_from_slice(&tail[8..12]);
+            data.extend_from_slice(&tail[16..]);
+            data
+        }
+        TailLayout::Bare => tail.to_vec(),
+    };
+    arena.set_type_data(node_id, &data);
+    Ok(())
+}
+
+/// The template's content root for a `CMD_SET_CONTENT` payload, appended empty when it has none.
+fn prepare_template_content(
+    arena: &mut Arena<Hast>,
+    node_id: u32,
+    payload: &[u32],
+) -> Result<u32, CommandError> {
+    let &[root] = payload else {
+        return Err(CommandError::UnsupportedPatchShape(
+            "template content payload must be one root",
+        ));
+    };
+    if arena.get_node(root).node_type != HastNodeType::Root as u8 {
+        return Err(CommandError::UnsupportedPatchShape(
+            "template content payload must be one root",
+        ));
+    }
+    if !is_template(arena, node_id) {
+        let node_type = HastNodeType::from_u8(arena.get_node(node_id).node_type)
+            .map_or("unknown", HastNodeType::name);
+        return Err(CommandError::UnknownField {
+            node_type: node_type.to_string(),
+            name: "content".to_string(),
+        });
+    }
+    let content = template_content(arena, node_id).unwrap_or_else(|| {
+        let content = arena.alloc_node(HastNodeType::Root as u8);
+        let mut children = arena.get_children(node_id).to_vec();
+        children.push(content);
+        arena.set_children(node_id, &children);
+        content
+    });
+    let data = arena
+        .get_node_data(root)
+        .map(<[u8]>::to_vec)
+        .unwrap_or_default();
+    arena.set_node_data(content, data);
+    Ok(content)
 }
 
 /// Directives store `attributes` as a flat string map, MDX JSX as a typed list.
@@ -783,6 +891,9 @@ trait OpCollector<'a>: Sized {
     fn u8_field(&mut self, _field: u8, _value: u8) {}
     fn u32_field(&mut self, _field: u8, _value: u32) {}
     fn align(&mut self, _bytes: &'a [u8]) {}
+    fn accepts_nested_root(&self) -> bool {
+        false
+    }
 }
 
 /// Content grafted into an existing tree, or a whole document built from
@@ -827,10 +938,12 @@ fn replay_opstream<'a, C: OpCollector<'a>>(
                 }
                 let node_type = reader.read_u8()?;
                 C::check_tag(node_type, scope)?;
-                // A root is only valid as the stream's top-level wrapper
-                // (the apply splices its children); nested it would smuggle
-                // a node the JS visitors refuse to encode.
-                if !stack.is_empty() && node_type == <C::Kind as ArenaKind>::ROOT_TAG {
+                // A nested root is only valid as a template's content; JS never encodes one elsewhere.
+                if node_type == <C::Kind as ArenaKind>::ROOT_TAG
+                    && stack
+                        .last()
+                        .is_some_and(|parent| !parent.accepts_nested_root())
+                {
                     return Err(CommandError::UnencodableNodeType("root"));
                 }
                 if stack.len() >= scope.max_depth() {
@@ -1282,6 +1395,10 @@ impl<'a> OpCollector<'a> for HastFieldCollector<'a> {
     type Kind = Hast;
     const NUMERIC_OPS: bool = false;
 
+    fn accepts_nested_root(&self) -> bool {
+        self.node_type == HastNodeType::Element as u8 && self.tag == Some("template")
+    }
+
     fn open(node_type: u8) -> Self {
         HastFieldCollector {
             node_type,
@@ -1369,6 +1486,16 @@ pub fn hast_arena_from_opstream(ops: &[u8]) -> Result<Arena<Hast>, CommandError>
         return Err(CommandError::MissingDocumentRoot);
     }
     Ok(builder.finish())
+}
+
+fn read_opstream_payload<'a>(reader: &mut BufReader<'a>) -> Result<&'a [u8], CommandError> {
+    match reader.read_u8()? {
+        PAYLOAD_OPSTREAM => {
+            let len = reader.read_u32()? as usize;
+            reader.read_bytes(len)
+        }
+        other => Err(CommandError::UnknownPayloadType(other)),
+    }
 }
 
 /// Returns (arena, keep_children) for a HAST sub-tree payload: an op-stream,
@@ -1632,6 +1759,15 @@ pub fn apply_mdast_commands_lenient_with_options(
                 apply_mdast_set_attribute(builder.arena_mut(), node_id, name, value_type, value)?;
             }
 
+            CMD_SET_TAIL => {
+                let node_id = reader.read_anchor(original_len)?;
+                let ops = read_opstream_payload(&mut reader)?;
+                let payload = replay_mdast_opstream(ops, &mut builder, original_len, node_id)?;
+                let arena = builder.arena_mut();
+                let layout = mdast_tail_layout(arena.get_node(node_id).node_type);
+                apply_set_tail(arena, node_id, &payload, layout)?;
+            }
+
             CMD_INSERT_BEFORE => {
                 let node_id = reader.read_anchor(original_len)?;
                 let parent_type = mdast_sibling_slot_parent_type(builder.arena_ref(), node_id);
@@ -1856,6 +1992,26 @@ pub fn apply_hast_commands_lenient(
                 let value_len = reader.read_u32()? as usize;
                 let value = reader.read_str(value_len)?;
                 apply_hast_set_attribute(builder.arena_mut(), node_id, name, value_type, value)?;
+            }
+
+            CMD_SET_TAIL => {
+                let node_id = reader.read_anchor(original_len)?;
+                let ops = read_opstream_payload(&mut reader)?;
+                let payload = replay_hast_opstream(ops, &mut builder, original_len, node_id)?;
+                let arena = builder.arena_mut();
+                let layout = hast_tail_layout(arena.get_node(node_id).node_type);
+                apply_set_tail(arena, node_id, &payload, layout)?;
+            }
+
+            CMD_SET_CONTENT => {
+                let node_id = reader.read_anchor(original_len)?;
+                let ops = read_opstream_payload(&mut reader)?;
+                let roots = replay_hast_opstream(ops, &mut builder, original_len, node_id)?;
+                let content = prepare_template_content(builder.arena_mut(), node_id, &roots)?;
+                patches.push(Patch::SetChildren {
+                    node_id: content,
+                    new_children: PatchContent::Grafted(roots),
+                });
             }
 
             CMD_INSERT_BEFORE => {
