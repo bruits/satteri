@@ -228,6 +228,7 @@ pub(crate) trait ConvertSink {
 
     fn produces_output(&self, child_id: u32) -> bool;
     fn has_no_h_data(&self, node_id: u32) -> bool;
+    fn h_name_overrides(&self, node_id: u32, tag: &str) -> bool;
 
     /// A directive renders only through `hName`, so a sink that ignores node data drops the subtree.
     fn open_directive(&mut self, node_id: u32) -> Option<Children>;
@@ -757,7 +758,11 @@ fn emit_checkbox<S: ConvertSink>(item_data: ListItemData, sink: &mut S) {
     sink.attr(CHECKED, AttrValue::Flag(item_data.checked == 1));
     sink.attr(DISABLED, AttrValue::Flag(true));
     sink.finish_void();
-    sink.text(" ", Pos::None);
+}
+
+fn renders_as_p<S: ConvertSink>(child_id: u32, view: &Document<'_, Mdast>, sink: &S) -> bool {
+    MdastNodeType::from_u8(view.get_node(child_id).node_type) == Some(MdastNodeType::Paragraph)
+        && !sink.h_name_overrides(child_id, "p")
 }
 
 fn emit_children_with_newlines_task<S: ConvertSink>(
@@ -782,17 +787,19 @@ fn emit_children_with_newlines_task<S: ConvertSink>(
     sink.newline();
     let mut first = true;
     for &child_id in children {
-        let is_para = MdastNodeType::from_u8(view.get_node(child_id).node_type)
-            == Some(MdastNodeType::Paragraph);
-        match (first, is_para, task) {
-            (true, true, Some(td)) => {
+        match (first, task) {
+            (true, Some(td)) if renders_as_p(child_id, view, sink) => {
                 open_plain(sink, "p", Pos::Node(child_id));
                 emit_checkbox(td, sink);
+                sink.text(" ", Pos::None);
                 emit_children(child_id, ctx, sink, depth + 1);
                 sink.close_element("p");
             }
-            (true, false, Some(td)) => {
+            (true, Some(td)) => {
+                open_plain(sink, "p", Pos::None);
                 emit_checkbox(td, sink);
+                sink.close_element("p");
+                sink.newline();
                 emit_node(child_id, ctx, sink, depth + 1);
             }
             _ => emit_node(child_id, ctx, sink, depth + 1),
@@ -819,20 +826,19 @@ fn emit_children_unwrap_paragraphs_task<S: ConvertSink>(
         if !sink.produces_output(child_id) {
             continue;
         }
-        let is_para = MdastNodeType::from_u8(view.get_node(child_id).node_type)
-            == Some(MdastNodeType::Paragraph);
-        if is_para {
-            if let (true, Some(td)) = (first, task) {
-                emit_checkbox(td, sink);
+        let unwrap = renders_as_p(child_id, view, sink);
+        if let (true, Some(td)) = (first, task) {
+            emit_checkbox(td, sink);
+            if unwrap {
+                sink.text(" ", Pos::None);
             }
+        }
+        if unwrap {
             emit_children(child_id, ctx, sink, depth + 1);
             prev_was_block = false;
         } else {
             if !prev_was_block {
                 sink.newline();
-            }
-            if let (true, Some(td)) = (first, task) {
-                emit_checkbox(td, sink);
             }
             emit_node(child_id, ctx, sink, depth + 1);
             sink.newline();

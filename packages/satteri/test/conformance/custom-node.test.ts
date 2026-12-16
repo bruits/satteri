@@ -4,7 +4,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkRehype from "remark-rehype";
 import rehypeStringify from "rehype-stringify";
-import type { Root as MdastRoot, Nodes as MdastNodes } from "mdast";
+import type { Root as MdastRoot, Nodes as MdastNodes, PhrasingContent } from "mdast";
 import { markdownToHtml, defineMdastPlugin } from "../../src/index.js";
 import type { MdastPluginInstance } from "../../src/mdast/mdast-visitor.js";
 import type { MdastNode } from "../../src/types.js";
@@ -126,4 +126,18 @@ describe("custom node rendering conformance vs remark-rehype", () => {
     const md = "> | a | b |\n> | - | - |\n> | 1 | 2 |\n";
     return assertMatches(md, "blockquote", (n) => parent({ hName: "section" }, n));
   });
+
+  test.each([
+    { name: "tight", md: "- a\n- b", hName: "span" },
+    { name: "tight", md: "- a\n- b", hName: "p" },
+    { name: "tight, before a block,", md: "- a\n  > b", hName: "span" },
+    { name: "tight task", md: "- [ ] a\n  > b", hName: "span" },
+    { name: "loose task", md: "- [ ] a\n\n- [x] b", hName: "span" },
+  ])("paragraph with hName $hName in a $name list item", ({ md, hName }) =>
+    assertMatches(md, "paragraph", (n) => ({
+      type: "paragraph",
+      children: childrenOf(n) as PhrasingContent[],
+      data: { hName },
+    })),
+  );
 });

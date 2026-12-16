@@ -1456,6 +1456,12 @@ impl ConvertSink for HastSink<'_> {
         HData::read(self.view, node_id).is_empty()
     }
 
+    fn h_name_overrides(&self, node_id: u32, tag: &str) -> bool {
+        HData::read(self.view, node_id)
+            .h_name()
+            .is_some_and(|name| name != tag)
+    }
+
     fn open_directive(&mut self, node_id: u32) -> Option<Children> {
         let h = HData::read(self.view, node_id);
         let name = h.h_name()?;
