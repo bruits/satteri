@@ -75,6 +75,7 @@ interface PluginFactoryContext {
   readonly sourceFormat: "markdown" | "mdx";
   readonly source: string;
   readonly data: Data;
+  readonly features: Features;
 }
 ```
 
@@ -84,7 +85,7 @@ const onlyChangelogs = (ctx) => (ctx.fileURL?.pathname.endsWith("/CHANGELOG.md")
 markdownToHtml(source, { mdastPlugins: [onlyChangelogs, myPlugin] });
 ```
 
-Only what is known before parsing is available: there is no tree and no frontmatter yet. `source` is the unparsed document, meant for cheap checks such as "does this contain a code fence at all", not for parsing Markdown by hand. `data` is the same bag the visitors later read and write through `ctx.data`, so a factory can seed it for the plugins that run after it.
+Only what is known before parsing is available: there is no tree and no frontmatter yet. `source` is the unparsed document, meant for cheap checks such as "does this contain a code fence at all", not for parsing Markdown by hand. `data` is the same bag the visitors later read and write through `ctx.data`, so a factory can seed it for the plugins that run after it. `features` is the `features` option as given (or `{}`, the defaults), so a plugin that compiles a fragment of its own can parse it with the same syntax as the document: `markdownToMdast(fragment, { features: ctx.features })`.
 
 Skipping here rather than returning early inside a visitor is what makes it worth doing: a plugin that is never added registers no visitors, and the pipeline picks its parsing and rendering strategy from the plugins that remain. A document that skips every plugin is compiled by the same fast path as one that was passed no plugins, and position tracking is skipped unless a plugin that actually runs asks for it. A factory returning a skip value drops the whole bundle it would otherwise have returned, so a preset can enable or disable itself as a unit. Factories still run once per compile even when they skip, so keep them cheap.
 
@@ -109,7 +110,7 @@ A single opted-in plugin enables positions for the whole pipeline, so a later pl
 An MDAST plugin maps node types to visitor functions. Each visitor receives the node (as `Readonly`) and a `ctx` object.
 
 ```ts
-type MdastVisitor<N> = (node: Readonly<N>, ctx: MdastVisitorContext) => MdastVisitorResult | Promise<MdastVisitorResult>;
+type MdastVisitorFn<N> = (node: Readonly<N>, ctx: MdastVisitorContext) => MdastVisitorResult | Promise<MdastVisitorResult>;
 
 type MdastVisitorResult =
   | MdastNode // replace with this node
@@ -121,6 +122,24 @@ type MdastVisitorResult =
 ```
 
 To inject HTML, return `{ raw: "<span>…</span>", mdxExpressions: false }` rather than an mdast `html` node (`{ type: "html", value }`) — the latter renders under `markdownToHtml` but throws under `mdxToJs`. Under `markdownToJs` neither form survives: HTML has no JSX representation there, so it is dropped along with any HTML the document itself contains. Enable [`features: { rawHtml: true }`](/docs/entry-points/#reparsing-raw-html-rawhtml) to have injected HTML parsed into real elements. See [Return value semantics](#return-value-semantics).
+
+`MdastVisitorFn` is exported from `satteri`, so a visitor shared by several node types can be typed once for all of them:
+
+```ts
+import type { Blockquote, ListItem, Paragraph } from "mdast";
+import { defineMdastPlugin, type MdastVisitorFn } from "satteri";
+
+const visitParent: MdastVisitorFn<Paragraph | Blockquote | ListItem> = (node, ctx) => {
+  /* ... */
+};
+
+const plugin = defineMdastPlugin({
+  name: "my-plugin",
+  paragraph: visitParent,
+  blockquote: visitParent,
+  listItem: visitParent,
+});
+```
 
 ### Supported visitor keys
 
@@ -268,8 +287,10 @@ const plugin = defineHastPlugin({
 Leaf and value nodes don't carry a name, so they take a plain function that fires for every node of that type.
 
 ```ts
-type HastVisitor<N> = (node: Readonly<N>, ctx: HastVisitorContext) => HastNode | void | Promise<HastNode | void>;
+type HastVisitorFn<N> = (node: Readonly<N>, ctx: HastVisitorContext) => HastNode | void | Promise<HastNode | void>;
 ```
+
+Like `MdastVisitorFn`, `HastVisitorFn` is exported from `satteri` for typing a visitor shared by several of these keys.
 
 | Key                 | Notes                           |
 | ------------------- | ------------------------------- |
@@ -422,6 +443,8 @@ declare module "satteri" {
 | `setAttribute(node, name, value)`       | Set one entry in the node's `attributes`                |
 | `setProperty(node, key, value)`         | Set one entry in a HAST element's `properties`          |
 
+`insertChildAt` and `removeChildAt` read `index` the way arrays do: a negative one counts from the end, as in `splice` and `at`. An `index` out of range makes `insertChildAt` insert at the nearer end and `removeChildAt` do nothing.
+
 `wrapNode` places the wrapped node as `parentNode`'s **first** child. If `parentNode` declares its own children, they are kept after it. Wrapping a heading in a `<div>` that holds an anchor link yields `<div><h2>…</h2><a>…</a></div>`. To put the node at an arbitrary position instead, return a replacement from the visitor.
 
 `parentNode` must be a node type that can hold children — a HAST element, an MDX JSX element, an MDAST container like `blockquote`, or a [custom node](#custom-nodes) declaring a `children` array. Leaf nodes (`html`, `text`, …) and leaf-shaped custom nodes have no slot for the wrapped node, so `wrapNode` rejects them. A void HAST element (`img`, `br`, …) is rejected for the same reason: it renders as a lone tag, so its children would never reach the output.
@@ -441,9 +464,11 @@ ctx.replaceNode(node, [{ type: "html", value: "<div>" }, node, { type: "html", v
 
 `replaceNode`, `insertBefore`, `insertAfter`, `prependChild`, `appendChild`, and `insertChildAt` each accept either a single node or an array of nodes. An array is inserted in order at the target position, so `replaceNode(node, [a, b])` leaves `a` and `b` where `node` was. Passing `replaceNode` an empty array removes the node.
 
+A HAST `<template>` element keeps its content in `content`, a `root` outside its `children`, and only that content is rendered. Visitors don't enter it and `textContent` leaves it out. Edit it through `node.content` with the child operations, replace it with `setField(node, "content", root)`, or drop it with `removeNode(node.content)`. The content isn't a child, so `replaceNode`, `insertBefore`, `insertAfter` and `wrapNode` throw on it, as does passing it where a node goes. Renaming the template to another tag drops its content.
+
 The three setters address three different places, and which one you want depends on where the value lives rather than on which tree you are in.
 
-`setField` writes a scalar field of the node itself. `key` must be a supported string, number, boolean, or nullable scalar field of the node type, and `value` must match that field's type, on both MDAST and HAST. This is how you rename a node: `setField(node, "tagName", "App.Link")` turns a HAST `<a>` into `<App.Link>`, and `setField(node, "name", "warning")` renames an MDX JSX element or a directive. An MDX JSX `name` also accepts `null` to create a fragment. `children` and `data` have dedicated `setField` overloads; `data` is an open bag serialized to JSON, and `null` clears it. Other container-shaped fields use their dedicated setter (`setAttribute` or `setProperty`) or a full `replaceNode`; for example, replace a GFM table node to change its `align` array.
+`setField` writes a scalar field of the node itself. `key` must be a supported string, number, boolean, or nullable scalar field of the node type, and `value` must match that field's type, on both MDAST and HAST. This is how you rename a node: `setField(node, "tagName", "App.Link")` turns a HAST `<a>` into `<App.Link>`, and `setField(node, "name", "warning")` renames an MDX JSX element or a directive. An MDX JSX `name` also accepts `null` to create a fragment. `children` and `data` have dedicated `setField` overloads; `data` is an open bag serialized to JSON, and `null` clears it. `setField` also replaces a HAST element's `properties`, the `attributes` of an MDX JSX element or a directive, and a GFM table's `align`, leaving the rest of the node and your other edits to it as they are.
 
 `setAttribute` writes one entry in a node's `attributes`: MDX JSX elements in either tree, and MDAST directives. Names are stored and emitted verbatim, so an intrinsic element takes React prop names (`className`, not `class`) and a component takes whatever prop it declares. Directive attributes hold only strings; a boolean or number is rejected rather than stringified. Spread attributes (`{...props}`) have no name, so they are not reachable this way — rebuild the node with `replaceNode` for those.
 
@@ -502,7 +527,7 @@ To share state across visits within a document, close over a variable in the sur
 Each Sätteri plugin walks the tree **once** — there is no re-walking until the tree stops changing. Within that single pass:
 
 - **Reused nodes keep their identity.** A node read from the tree and handed back to a context method is that node, not a snapshot of it, wherever it appears. When a visitor returns a replacement that reuses the original children (e.g. `{ ...node, children: [...node.children] }`), those children are spliced back unchanged, so a transform queued on a nested one in the same pass still applies. This is what lets a single `containerDirective` visitor turn both an outer `:::note` and a nested `:::tip` into asides in one go. The same holds for a node passed on its own, to `insertBefore`, `insertAfter`, `prependChild`, `appendChild`, `insertChildAt` or `replaceNode`, and for one a visitor returns: it arrives carrying every change the pass made to it. `wrapNode` is the exception: a node passed as the wrapper contributes its own fields as you read them, while its children still splice live. Pass `structuredClone(node)` when you want a detached copy frozen at the moment you read it.
-- **A plugin's own freshly-built nodes are not re-walked by that plugin.** A brand-new node a visitor returns isn't visited again by the same plugin. Produce its final shape directly, or hand it to a later plugin — every plugin runs over the fully materialized output of the ones before it. A `before` hook is the exception: it lands before the walk, so nodes it builds *are* visited.
-- **Dropping a subtree drops the transforms queued inside it.** If one visitor removes or replaces a node while another queued a transform on something inside that subtree, the orphaned transform is dropped and a warning is logged. Usually that's intended; the warning catches the cases where it isn't.
+- **A plugin's own freshly-built nodes are not re-walked by that plugin.** A brand-new node a visitor returns isn't visited again by the same plugin. Produce its final shape directly, or hand it to a later plugin — every plugin runs over the fully materialized output of the ones before it. A `before` hook is the exception: it lands before the walk, so nodes it builds _are_ visited.
+- **Dropping a subtree drops the transforms queued inside it.** If one visitor removes or replaces a node while another queued a transform on something inside that subtree, the orphaned transform is dropped and a warning is logged. Usually that's intended; the warning catches the cases where it isn't. Warnings can be silenced with `options: { warnings: false }` for the plugin in question.
 - **Nodes from another document throw.** Handing a context method a node kept from a previous compile — or an mdast node inside a hast plugin — fails the compile. Keep nodes around within a document freely; don't carry them across.
 - **A few contradictory combinations throw.** Replacing a node with new content that reuses that same node while another plugin edits something inside it in the same pass, two replacements that each reuse the other's node, and inserting a sibling next to the root. Two more come from reuse having no answer: passing content that contains the node you are inserting it next to, as `insertAfter(node, ctx.parent(node))` does, and two inserts that each name the other's node. These reference errors are reported when Sätteri applies the queued edits, after the visitor returns; catch them around the processing call, not around an individual context method. Reordering siblings runs into the second one, so hand the parent the order you want with `setProperty(parent, "children", [...])` rather than shuffling by pairwise inserts. Replacing, removing, or wrapping the root itself — say, via `ctx.parent()` on a top-level node — works fine.

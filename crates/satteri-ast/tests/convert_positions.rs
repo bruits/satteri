@@ -13,7 +13,7 @@ use satteri_ast::mdast::MdastNodeType;
 use satteri_ast::mdast::codec::{encode_definition_data, encode_reference_data};
 
 fn parse(md: &str) -> Arena<Mdast> {
-    satteri_pulldown_cmark::parse(md, satteri_pulldown_cmark::DEFAULT_OPTIONS).0
+    satteri_parser::parse(md, satteri_parser::DEFAULT_OPTIONS).0
 }
 
 fn find_mdast(arena: &Arena<Mdast>, target: MdastNodeType) -> u32 {
@@ -287,11 +287,6 @@ fn inline_math_position_preserved() {
     });
     assert_position_matches(&hast, h_id, &mdast, m_id, "inline math");
 }
-
-// LinkReference / ImageReference: pulldown-cmark resolves `[text][id]` into
-// inline Link/Image at parse time, so these MDAST node types never appear
-// in parser output — only when an mdast plugin constructs them. To test
-// the corresponding convert.rs arms we build a minimal arena by hand.
 
 /// Build a synthetic MDAST arena containing one paragraph with a single
 /// `LinkReference` or `ImageReference` child, plus a matching `Definition`

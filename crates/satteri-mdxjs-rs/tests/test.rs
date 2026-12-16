@@ -5,7 +5,7 @@ use satteri_mdxjs::{
     StylePropertyNameCase, compile,
 };
 
-const MDX_OPTS: satteri_pulldown_cmark::Options = satteri_pulldown_cmark::MDX_OPTIONS;
+const MDX_OPTS: satteri_parser::Options = satteri_parser::MDX_OPTIONS;
 
 #[test]
 fn simple() -> Result<(), satteri_arena::mdx_types::Message> {
@@ -223,7 +223,7 @@ fn element_attribute_name_case_react_default() -> Result<(), satteri_arena::mdx_
 
 #[test]
 fn element_attribute_name_case_html() -> Result<(), satteri_arena::mdx_types::Message> {
-    let opts = MDX_OPTS | satteri_pulldown_cmark::Options::ENABLE_FOOTNOTES;
+    let opts = MDX_OPTS | satteri_parser::Options::ENABLE_FOOTNOTES;
     let result = compile(
         "```js\nconsole.log(1);\n```\n\na[^1]\n\n[^1]: note\n",
         &Options {
@@ -260,7 +260,7 @@ fn element_attribute_name_case_html() -> Result<(), satteri_arena::mdx_types::Me
 
 #[test]
 fn style_property_name_case_dom_default() -> Result<(), satteri_arena::mdx_types::Message> {
-    let opts = MDX_OPTS | satteri_pulldown_cmark::Options::ENABLE_TABLES;
+    let opts = MDX_OPTS | satteri_parser::Options::ENABLE_TABLES;
     let result = compile(
         "| a | b |\n|:--|--:|\n| c | d |\n",
         &Options::default(),
@@ -279,7 +279,7 @@ fn style_property_name_case_dom_default() -> Result<(), satteri_arena::mdx_types
 
 #[test]
 fn style_property_name_case_css() -> Result<(), satteri_arena::mdx_types::Message> {
-    let opts = MDX_OPTS | satteri_pulldown_cmark::Options::ENABLE_TABLES;
+    let opts = MDX_OPTS | satteri_parser::Options::ENABLE_TABLES;
     let result = compile(
         "| a | b |\n|:--|--:|\n| c | d |\n",
         &Options {
@@ -1676,7 +1676,7 @@ fn apostrophe_in_jsx_text_after_close_tag() -> Result<(), satteri_arena::mdx_typ
 // Issue #162: custom heading id reaches the compiled JSX.
 #[test]
 fn heading_attribute_custom_id() -> Result<(), satteri_arena::mdx_types::Message> {
-    let opts = MDX_OPTS | satteri_pulldown_cmark::Options::ENABLE_HEADING_ATTRIBUTES;
+    let opts = MDX_OPTS | satteri_parser::Options::ENABLE_HEADING_ATTRIBUTES;
     let js = compile("# Heading {#custom-id}\n", &Options::default(), opts)?;
     assert!(
         js.contains("_jsx(_components.h1, {\n        id: \"custom-id\","),
@@ -1688,7 +1688,7 @@ fn heading_attribute_custom_id() -> Result<(), satteri_arena::mdx_types::Message
 // Issue #162: setext too, though parsed as a paragraph before the underline.
 #[test]
 fn heading_attribute_custom_id_setext() -> Result<(), satteri_arena::mdx_types::Message> {
-    let opts = MDX_OPTS | satteri_pulldown_cmark::Options::ENABLE_HEADING_ATTRIBUTES;
+    let opts = MDX_OPTS | satteri_parser::Options::ENABLE_HEADING_ATTRIBUTES;
     let js = compile("Heading {#custom-id}\n===\n", &Options::default(), opts)?;
     assert!(
         js.contains("_jsx(_components.h1, {\n        id: \"custom-id\","),
@@ -1702,7 +1702,7 @@ fn plain_markdown_drops_raw_html() -> Result<(), satteri_arena::mdx_types::Messa
     let plain = compile(
         "a <b>bold</b> word\n",
         &Options::default(),
-        satteri_pulldown_cmark::DEFAULT_OPTIONS,
+        satteri_parser::DEFAULT_OPTIONS,
     )?;
     assert!(
         !plain.contains("<b>") && !plain.contains("\"b\""),
@@ -1727,7 +1727,7 @@ fn plain_markdown_keeps_mdx_syntax_literal() -> Result<(), satteri_arena::mdx_ty
     let out = compile(
         "Hello {name}\n\nimport x from \"y\"\n",
         &Options::default(),
-        satteri_pulldown_cmark::DEFAULT_OPTIONS,
+        satteri_parser::DEFAULT_OPTIONS,
     )?;
     assert!(
         out.contains("\"Hello {name}\"") && out.contains("import x from"),

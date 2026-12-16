@@ -22,7 +22,7 @@ use oxc_ast::ast::{
 use oxc_span::{SPAN, Span};
 use oxc_syntax::node::NodeId;
 use satteri_arena::mdx_types::{self as message, Location, Message};
-use satteri_pulldown_cmark::utils::decode_html_entities;
+use satteri_parser::decode_html_entities;
 use std::cell::Cell;
 
 /// Configuration.

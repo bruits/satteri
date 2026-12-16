@@ -9,7 +9,7 @@ const MD: &str = "Text with footnote[^1].\n\n[^1]: First footnote.\n";
 const MD_DOUBLE: &str = "See[^a] and[^a] again.\n\n[^a]: Shared note.\n";
 
 fn html(md: &str, opts: &ConvertOptions) -> String {
-    let (arena, _) = satteri_pulldown_cmark::parse(md, satteri_pulldown_cmark::DEFAULT_OPTIONS);
+    let (arena, _) = satteri_parser::parse(md, satteri_parser::DEFAULT_OPTIONS);
     mdast_to_html_with_options(&arena, opts)
 }
 

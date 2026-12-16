@@ -399,26 +399,26 @@ describe("MDX expression holding the `]` that ends a reference label", () => {
     });
   });
 
-  describe("divergence: an expression the label cuts still reports its error", () => {
-    test.fails("an expression that does not parse on its own", () => {
+  describe("an expression the label cuts is not parsed", () => {
+    test("an expression that does not parse on its own", () => {
       assertMdastConformance("[a][{x]}]\n\n[{x]: /u\n");
     });
 
-    test.fails("a nested expression the label cuts", () => {
+    test("a nested expression the label cuts", () => {
       assertMdastConformance('[a][{f({"]"})}]\n\n[{f({"]: /u\n');
     });
   });
 
-  describe("divergence: markup in the tail stays literal", () => {
-    test.fails("emphasis", () => {
+  describe("markup in the tail is parsed", () => {
+    test("emphasis", () => {
       assertMdastConformance('[a][{"]*x*"}]\n\n[{"]: /u\n');
     });
 
-    test.fails("inline code", () => {
+    test("inline code", () => {
       assertMdastConformance('[a][{"]`c`"}]\n\n[{"]: /u\n');
     });
 
-    test.fails("character reference", () => {
+    test("character reference", () => {
       assertMdastConformance('[a][{"]&amp;"}]\n\n[{"]: /u\n');
     });
   });
@@ -501,5 +501,11 @@ describe.each([
 
   test("a single-quoted string keeps going", () => {
     assertMdastConformance(`a{'x\\${eol}y'}${eol}`);
+  });
+});
+
+describe("MDX U+0000", () => {
+  test("U+0000 is read as U+FFFD in text, expressions and JSX", () => {
+    assertMdastConformance('a\u{0} {"\u{0}"} <b c="\u{0}">\u{0}</b>\n');
   });
 });

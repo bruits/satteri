@@ -7,7 +7,7 @@ import remarkRehype from "remark-rehype";
 import rehypeStringify from "rehype-stringify";
 import type { Root as MdastRoot, Nodes as MdastNodes } from "mdast";
 import type { ElementContent, Properties } from "hast";
-import { markdownToHtml, defineMdastPlugin } from "../../src/index.js";
+import { markdownToHtml, markdownToHast, defineMdastPlugin } from "../../src/index.js";
 import type { MdastPluginInstance } from "../../src/mdast/mdast-visitor.js";
 import type { MdastNode } from "../../src/types.js";
 
@@ -474,4 +474,125 @@ describe("data hints on freshly emitted mdast nodes (fresh-node path)", () => {
       satteri: paragraphReplacePlugin(build),
     });
   });
+});
+
+describe("data hints on a code block apply to its <code>, as in mdast-util-to-hast", () => {
+  const CASES: Array<[string, DataPatch]> = [
+    ["hProperties join the language class", { hProperties: { id: "c" } }],
+    [
+      "an hProperties className replaces the language class",
+      { hProperties: { className: ["hl"], id: "c" } },
+    ],
+    ["hName renames the <code>, not the <pre>", { hName: "samp" }],
+    ["hChildren replace the code text", { hChildren: [{ type: "text", value: "replaced" }] }],
+  ];
+
+  for (const [name, patch] of CASES) {
+    test(name, () =>
+      assertHtmlMatches("```js\nx\n```", {
+        remark: mutateOnRemark((n) => n.type === "code", patch),
+        satteri: mutateOnSatteri("code", (n) => n.type === "code", patch),
+      }),
+    );
+  }
+
+  test("hChildren keep the meta on the <code>", async () => {
+    const md = "```js title=x\nx\n```";
+    const patch = { hChildren: [{ type: "text", value: "replaced" }] };
+    const processor = unified()
+      .use(remarkParse)
+      .use(() => mutateOnRemark((n) => n.type === "code", patch))
+      .use(remarkRehype);
+    const reference = await processor.run(processor.parse(md));
+    const tree = await markdownToHast(md, {
+      mdastPlugins: [
+        defineMdastPlugin({
+          name: "hdata-test",
+          ...mutateOnSatteri("code", (n) => n.type === "code", patch)(),
+          before() {},
+        }),
+      ],
+    });
+    expect(codeMeta(tree)).toBe("title=x");
+    expect(codeMeta(tree)).toBe(codeMeta(reference));
+  });
+});
+
+function codeMeta(tree: object): unknown {
+  const pre = (tree as { children: Array<{ children: Array<{ data?: { meta?: unknown } }> }> })
+    .children[0];
+  return pre?.children[0]?.data?.meta;
+}
+
+describe("data hints on table rows and cells, as in mdast-util-to-hast", () => {
+  const TABLE = "| A | B |\n| - | - |\n| c | d |";
+  const CASES: Array<[string, "tableRow" | "tableCell", (n: MdastNodes) => boolean, DataPatch]> = [
+    [
+      "hProperties on a body cell",
+      "tableCell",
+      (n) => n.type === "tableCell" && JSON.stringify(n).includes('"c"'),
+      { hProperties: { className: ["x"] } },
+    ],
+    [
+      "hProperties on a header cell",
+      "tableCell",
+      (n) => n.type === "tableCell" && JSON.stringify(n).includes('"A"'),
+      { hProperties: { id: "h" } },
+    ],
+    [
+      "hChildren replace a cell's content",
+      "tableCell",
+      (n) => n.type === "tableCell" && JSON.stringify(n).includes('"d"'),
+      { hChildren: [{ type: "text", value: "replaced" }] },
+    ],
+    [
+      "hProperties on a row",
+      "tableRow",
+      (n) => n.type === "tableRow",
+      { hProperties: { className: ["r"] } },
+    ],
+  ];
+
+  for (const [name, type, predicate, patch] of CASES) {
+    test(name, () =>
+      assertHtmlMatches(TABLE, {
+        remark: mutateOnRemark(predicate, patch),
+        satteri: mutateOnSatteri(type, (n) => predicate(n as MdastNodes), patch),
+      }),
+    );
+  }
+});
+
+function isFootnoteNote(n: MdastNodes): boolean {
+  if (n.type !== "paragraph") return false;
+  const first = n.children[0];
+  return first?.type === "text" && first.value === "Note";
+}
+
+describe("data hints on a footnote's last paragraph, as in mdast-util-to-hast", () => {
+  const FOOTNOTE = "Text[^1]\n\n[^1]: Note";
+  const CASES: Array<[string, DataPatch]> = [
+    [
+      "hProperties apply to the <p> holding the backreference",
+      { hProperties: { className: ["note"] } },
+    ],
+    [
+      "hChildren come before the backreference",
+      { hChildren: [{ type: "text", value: "replaced" }] },
+    ],
+  ];
+
+  for (const [name, patch] of CASES) {
+    test(name, () =>
+      assertHtmlMatches(FOOTNOTE, {
+        remark: mutateOnRemark(isFootnoteNote, patch),
+        // mdast-util-to-hast pushes the backreference into the hChildren array it is given.
+        satteri: mutateOnSatteri(
+          "paragraph",
+          (n) => isFootnoteNote(n as MdastNodes),
+          structuredClone(patch),
+        ),
+      }),
+    );
+  }
 });

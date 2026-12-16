@@ -1,4 +1,5 @@
 import { describe, test, expect } from "vitest";
+import { markdownToHtml } from "../../src/index.js";
 import { assertMdastConformance, conforms, linkUrls } from "./helpers.js";
 
 const A_TRIGGERS = [
@@ -133,6 +134,18 @@ describe("the preceding-character classifier", () => {
 });
 
 describe("trailing punctuation and entities", () => {
+  test("a URL holding a long run of trail characters parses in linear time", () => {
+    const url = `https://example.com/${"&x;".repeat(100000)}a`.replaceAll("&", "&amp;");
+    expect(markdownToHtml(`${url.replaceAll("&amp;", "&")}\n`).html).toBe(
+      `<p><a href="${url}">${url}</a></p>\n`,
+    );
+  });
+
+  test("underscores in a long word that may end in an address parse in linear time", () => {
+    const word = "a_".repeat(100000);
+    expect(markdownToHtml(`${word}@\n`).html).toBe(`<p>${word}@</p>\n`);
+  });
+
   test.each([
     ["www.example.com\n", ["http://www.example.com"]],
     ["www.example.com.\n", ["http://www.example.com"]],

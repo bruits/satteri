@@ -1,5 +1,5 @@
 import { describe, test } from "vitest";
-import { assertFootnoteHastConformance } from "./helpers.js";
+import { assertFootnoteHastConformance, assertMdastConformance } from "./helpers.js";
 
 const SINGLE = "Text with footnote[^1].\n\n[^1]: First footnote.\n";
 const MULTI = "See[^a] and[^a] again.\n\n[^a]: Shared note.\n";
@@ -208,6 +208,26 @@ describe("GFM footnote semantics conformance (vs remark-rehype)", () => {
     );
   });
 
+  test("a definition at the end leaves the backref in the paragraph before it", () => {
+    assertFootnoteHastConformance("Text[^a].\n\n[^a]: Body.\n\n    [x]: /u\n");
+  });
+
+  test("an image over a defined label is a reference unless a link or resolved reference follows", () => {
+    assertFootnoteHastConformance(
+      "x![^1] ![^1][nope] ![^1][ref] ![^1](/u)\n\n[ref]: /r\n[^1]: a\n",
+    );
+  });
+
+  test("a label may hold escaped brackets and character references", () => {
+    assertFootnoteHastConformance("[^a\\[b]: x\n\ny[^a\\[b]\n");
+    assertFootnoteHastConformance("[^a\\]b]: x\n\ny[^a\\]b]\n");
+    assertMdastConformance("[^a\\[b]: x\n\ny[^a\\[b] z[^a&amp;b]\n\n[^a&amp;b]: w\n");
+  });
+
+  test("a label holding a space is a link label", () => {
+    assertFootnoteHastConformance("x[^a b] ![^a b] [y][^a b]\n\n[^a b]: /u\n");
+  });
+
   test("a paragraph after a list still takes the backref", () => {
     assertFootnoteHastConformance("Text[^a].\n\n[^a]: One.\n\n    - x\n\n    Two.\n");
   });
@@ -223,7 +243,7 @@ describe("GFM footnote semantics conformance (vs remark-rehype)", () => {
     assertFootnoteHastConformance("Text[^a].\n\n[^a]: Body.\n\n    - one\n    - two\n");
   });
 
-  test.fails("a definition holding a nested definition positions its paragraph like remark", () => {
+  test("a definition holding a nested definition positions its paragraph like remark", () => {
     assertFootnoteHastConformance("Text[^a].\n\n[^a]: Body.\n\n    [^b]: Inner.\n\nAlso[^b].\n");
   });
 

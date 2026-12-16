@@ -4,6 +4,7 @@ import {
   assertCommonMarkMdastConformance,
   assertExtMdastConformance,
   assertMdastConformance,
+  satteriHtml,
   satteriMdast,
 } from "./helpers.js";
 import type { Link, Paragraph, Root } from "mdast";
@@ -215,6 +216,13 @@ describe("MDAST conformance: unescaped `(` inside a parenthesized title", () => 
     const md = "[a](x (".repeat(20000);
     const paragraph = (satteriMdast(md) as Root).children[0] as Paragraph;
     expect(paragraph.children).toEqual([{ type: "text", value: md, position: expect.anything() }]);
+  });
+
+  test("one long definition referenced many times expands a bounded amount", () => {
+    const md = `[r]: /${"a".repeat(20000)}\n\n${"[x][r] ".repeat(2000)}\n`;
+    const paragraph = (satteriMdast(md) as Root).children[1] as Paragraph;
+    expect(paragraph.children.filter((child) => child.type === "linkReference")).toHaveLength(5);
+    expect(satteriHtml(md).length).toBeLessThan(2 * 100000 + md.length);
   });
 
   test("reference definitions take the same titles", () => {

@@ -17,6 +17,7 @@ pub enum HastNodeType {
 }
 
 impl HastNodeType {
+    #[inline(always)]
     pub fn from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(HastNodeType::Root),

@@ -9,7 +9,7 @@ The JavaScript Markdown ecosystem has rich plugins but slow parsers. The Rust Ma
 
 ## Features
 
-- A native parser built on `pulldown-cmark`, with configurable support for GFM, frontmatter, math, and remark-directive containers
+- A native single-pass parser, with configurable support for GFM, frontmatter, math, and remark-directive containers
 - MDX as a separate parser entry point, with the same plugin model
 - A typed plugin API exposed to JavaScript through napi-rs
 - Native binaries for macOS, Linux, and Windows; a WASI fallback for browsers and edge runtimes

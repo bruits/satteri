@@ -19,6 +19,16 @@ export interface SmartPunctuationOptions {
   ellipses?: boolean;
 }
 
+/** Granular directive toggles. Omitted fields default to true. */
+export interface DirectiveOptions {
+  /** Container directives (`:::name`). Default: true. */
+  container?: boolean;
+  /** Leaf directives (`::name`). Default: true. */
+  leaf?: boolean;
+  /** Text directives (`:name`). Default: true. */
+  text?: boolean;
+}
+
 /**
  * Per-backref callback. Invoked once per anchor in the footnotes section
  * with 1-based `referenceNumber` and `rerunIndex` (1 on the first backref
@@ -109,10 +119,29 @@ export interface Features {
    * ```
    */
   math?: boolean | MathOptions;
-  /** Heading attributes (`# text { #id .class }`). Default: false. */
+  /**
+   * Heading attributes (`# text { #id .class }`). Default: false.
+   *
+   * @deprecated Use {@link Features.attributes}, which reads heading attributes
+   * as well as attributes on other elements.
+   */
   headingAttributes?: boolean;
-  /** Colon-delimited container directive blocks (`:::`). Default: false. */
-  directive?: boolean;
+  /**
+   * Curly-brace attributes (`{#id .class key=value}`) on fenced code blocks
+   * (` ```js {.class} `), inline elements (`*em*{.class}`), and paragraphs,
+   * list items, lists, blockquotes, tables, table cells and thematic breaks,
+   * as well as on headings. Default: false.
+   */
+  attributes?: boolean;
+  /**
+   * Container (`:::name`), leaf (`::name`) and text (`:name`) directives. Default: false.
+   *
+   * Pass `true` to enable all three, or an options object for granular control:
+   * ```ts
+   * directive: { text: false } // container + leaf only
+   * ```
+   */
+  directive?: boolean | DirectiveOptions;
   /** Superscript (`^super^`). Default: false. */
   superscript?: boolean;
   /** Subscript (`~sub~`). Default: false. */
@@ -121,6 +150,8 @@ export interface Features {
   wikilinks?: boolean;
   /** Definition lists (a term line then a `: definition`). Default: false. */
   definitionList?: boolean;
+  /** Turn every line ending inside a paragraph or heading into a hard break (`<br>`). Default: false. */
+  breaks?: boolean;
   /**
    * Smart punctuation à la SmartyPants. Default: false.
    *

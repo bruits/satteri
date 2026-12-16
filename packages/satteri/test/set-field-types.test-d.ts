@@ -20,6 +20,9 @@ mdast.setField(directive, "attributes", { id: "intro" });
 mdast.setField(table, "align", ["right", null]);
 hast.setField(element, "properties", {});
 hast.setField(jsx, "attributes", []);
+hast.setField(element, "content", { type: "root", children: [] });
+// @ts-expect-error a template's content is a root, not an element
+hast.setField(element, "content", element);
 // @ts-expect-error the discriminant cannot be changed in place
 hast.setField(element, "type", "text");
 // @ts-expect-error source positions are node metadata, not settable fields

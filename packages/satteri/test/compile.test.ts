@@ -10,7 +10,7 @@ import {
   defineMdastPlugin,
   defineHastPlugin,
 } from "../src/index.js";
-import type { MarkdownToJsOptions } from "../src/index.js";
+import type { DirectiveOptions, MarkdownToJsOptions } from "../src/index.js";
 import type { HastNode } from "../src/hast/hast-materializer.js";
 import type { Custom, MdastNode } from "../src/types.js";
 import type { Element } from "hast";
@@ -183,7 +183,7 @@ describe("features.headingAttributes", () => {
       features: { headingAttributes: true },
     });
     if (result instanceof Promise) throw new Error("expected sync");
-    expect(result.html).toContain('<h2 id="y" class="c1 c2">Heading</h2>');
+    expect(result.html).toContain('<h2 class="c1 c2" id="y">Heading</h2>');
   });
 
   test("quoted values keep their spaces", () => {
@@ -315,6 +315,19 @@ describe("features.gfm.footnotes", () => {
     expect(result.html).toContain(">more<");
   });
 
+  test("backContent callback can compile another document mid-render", () => {
+    const outer = `${"Outer prose before the notes. ".repeat(20)}\n\nOne[^a] and two[^b].\n\n[^a]: First note.\n\n[^b]: Ünïcödé second note.\n`;
+    const inner = `${"内側の文書です。".repeat(80)}\n`;
+    const plain = markdownToHtml(outer).html;
+    const result = markdownToHtml(outer, {
+      features: {
+        gfm: { footnotes: { backContent: () => markdownToHtml(inner).html.slice(3, 7) } },
+      },
+    });
+    if (result instanceof Promise) throw new Error("expected sync");
+    expect(result.html).toBe(plain.replaceAll("\u{21A9}", "内側の文"));
+  });
+
   test("can mix template label and callback backLabel", () => {
     const result = markdownToHtml(SRC, {
       features: {
@@ -388,6 +401,17 @@ describe("markdownToHtml", () => {
   test("empty string produces empty output", () => {
     const { html } = markdownToHtml("");
     expect(html).toBe("");
+  });
+
+  test("non-ASCII text survives short and long sources", () => {
+    const text = "Ünïcödé → 日本語 😀 \uD800 end";
+    const long = `${"Plain filler sentence. ".repeat(40)}\n\n${text}\n`;
+    const expected = "Ünïcödé → 日本語 😀 \u{FFFD} end";
+    for (const source of [text, long]) {
+      expect(markdownToHtml(source).html).toContain(`<p>${expected}</p>`);
+      expect(mdxToJs(source).code).toContain(`"${expected}"`);
+      expect(markdownToJs(source).code).toContain(`"${expected}"`);
+    }
   });
 
   test("inline formatting", () => {
@@ -1214,6 +1238,30 @@ describe("mdxToJs", () => {
     });
     expect(js).toContain("dangerouslySetInnerHTML");
     expect(js).toContain("__html");
+  });
+
+  describe("a raw <template>", () => {
+    const rawTemplate = defineMdastPlugin({
+      name: "template",
+      paragraph() {
+        return { raw: "<template><p>Hi</p></template>", mdxExpressions: false };
+      },
+    });
+
+    test("compiles its content to the template's JSX children", () => {
+      const { code: js } = mdxToJs("x\n", { mdastPlugins: [rawTemplate] });
+      expect(js).toContain(
+        '_jsx(_components.template, { children: _jsx(_components.p, { children: "Hi" }) })',
+      );
+    });
+
+    test("collapses with its content under optimizeStatic", () => {
+      const { code: js } = mdxToJs("x\n", {
+        mdastPlugins: [rawTemplate],
+        optimizeStatic: { component: "Fragment", prop: "set:html" },
+      });
+      expect(js).toContain('"set:html": "<template><p>Hi</p></template>"');
+    });
   });
 
   test("optimizeStatic preserves dynamic MDX components", () => {
@@ -2639,6 +2687,33 @@ describe("smartPunctuation options", () => {
     });
     expect(js).toContain("\u201c");
     expect(js).toContain("\u201d");
+  });
+});
+
+describe("directive options", () => {
+  const source = ":::note\nAt 10:30.\n:::\n\n::leaf\n\nA :abbr[HTML].\n";
+  const all = ["containerDirective", "textDirective", "leafDirective", "textDirective"];
+
+  function directiveTypes(directive: boolean | DirectiveOptions): string[] {
+    const types: string[] = [];
+    const visit = (node: MdastNode): void => {
+      if (node.type.endsWith("Directive")) types.push(node.type);
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(markdownToMdast(source, { features: { directive } }));
+    return types;
+  }
+
+  test.each([
+    { directive: true, expected: all },
+    { directive: {}, expected: all },
+    { directive: { text: false }, expected: ["containerDirective", "leafDirective"] },
+    { directive: { leaf: false, text: false }, expected: ["containerDirective"] },
+    { directive: { container: false, text: false }, expected: ["leafDirective"] },
+    { directive: { container: false, leaf: false }, expected: ["textDirective", "textDirective"] },
+    { directive: false, expected: [] },
+  ])("directive: $directive", ({ directive, expected }) => {
+    expect(directiveTypes(directive)).toEqual(expected);
   });
 });
 

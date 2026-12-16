@@ -4,19 +4,17 @@
 use satteri_ast::mdast_to_html;
 
 fn html(md: &str) -> String {
-    let (arena, _errors) =
-        satteri_pulldown_cmark::parse(md, satteri_pulldown_cmark::DEFAULT_OPTIONS);
+    let (arena, _errors) = satteri_parser::parse(md, satteri_parser::DEFAULT_OPTIONS);
     mdast_to_html(&arena)
 }
 
-fn html_with(md: &str, opts: satteri_pulldown_cmark::Options) -> String {
-    let (arena, _errors) = satteri_pulldown_cmark::parse(md, opts);
+fn html_with(md: &str, opts: satteri_parser::Options) -> String {
+    let (arena, _errors) = satteri_parser::parse(md, opts);
     mdast_to_html(&arena)
 }
 
 fn smart(md: &str) -> String {
-    let opts = satteri_pulldown_cmark::DEFAULT_OPTIONS
-        | satteri_pulldown_cmark::Options::ENABLE_SMART_PUNCTUATION;
+    let opts = satteri_parser::DEFAULT_OPTIONS | satteri_parser::Options::ENABLE_SMART_PUNCTUATION;
     html_with(md, opts)
 }
 
@@ -198,7 +196,7 @@ fn plain_list_has_no_task_class() {
 
 #[test]
 fn code_block_appends_trailing_newline_when_missing() {
-    // Closing fence on the same line leaves pulldown-cmark with an
+    // Closing fence on the same line leaves the parser with an
     // unterminated block whose value lacks a trailing newline. The
     // mdast→hast pass normalises it so the <code> text still ends with \n.
     assert_eq!(

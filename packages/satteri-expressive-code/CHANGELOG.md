@@ -1,5 +1,53 @@
 # satteri-expressive-code
 
+## 0.1.32 — 2026-11-06
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.7
+
+## 0.1.31 — 2026-10-28
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.6
+
+## 0.1.30 — 2026-10-27
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.5
+
+## 0.1.29 — 2026-10-27
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.4
+
+## 0.1.28 — 2026-10-27
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.3
+
+## 0.1.27 — 2026-10-26
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.2
+
+## 0.1.26 — 2026-10-26
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.1
+
+## 0.1.25 — 2026-10-26
+
+### Patch changes
+
+- Updated dependencies: satteri (npm)@0.11.0
+
 ## 0.1.24 — 2026-08-19
 
 ### Patch changes

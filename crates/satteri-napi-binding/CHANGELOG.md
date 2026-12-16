@@ -1,5 +1,40 @@
 # satteri-napi
 
+## 0.5.8 — 2026-11-06
+
+### Patch changes
+
+- [ba787dd](https://github.com/bruits/satteri/commit/ba787dd0558e81f9af55eb11b97c3d943318abd5) Added a `byteOffsets` option to `serializeHandle`, for buffers read back in Rust with `Arena::from_raw_buffer`. — Thanks @Princesseuh!
+- Updated dependencies: satteri-arena (Cargo)@0.4.3, satteri-ast (Cargo)@0.6.3, satteri-mdxjs (Cargo)@0.3.17, satteri-plugin-api (Cargo)@0.6.3, satteri-pulldown-cmark (Cargo)@0.6.7
+
+## 0.5.7 — 2026-10-27
+
+### Patch changes
+
+- Updated dependencies: satteri-arena (Cargo)@0.4.2, satteri-ast (Cargo)@0.6.2, satteri-mdxjs (Cargo)@0.3.16, satteri-plugin-api (Cargo)@0.6.2, satteri-pulldown-cmark (Cargo)@0.6.6
+
+## 0.5.6 — 2026-10-26
+
+### Patch changes
+
+- Updated dependencies: satteri-arena (Cargo)@0.4.1, satteri-ast (Cargo)@0.6.1, satteri-mdxjs (Cargo)@0.3.15, satteri-plugin-api (Cargo)@0.6.1, satteri-pulldown-cmark (Cargo)@0.6.5
+
+## 0.5.5 — 2026-10-26
+
+### Patch changes
+
+- [897072d](https://github.com/bruits/satteri/commit/897072d74310b89ea6fb6fb807126596d1bfd270) Fixed raw MDAST content adding paragraph wrappers in phrasing-content mutations. — Thanks @Princesseuh!
+- [5a49ee3](https://github.com/bruits/satteri/commit/5a49ee38bc0002c29d55df3d378285e90ab93ac4) Improved MDAST and HAST plugin performance for visitors, full-tree traversal, and small documents. — Thanks @Princesseuh!
+- [d4be776](https://github.com/bruits/satteri/commit/d4be77613774f600b08037a769f0d29a671d3a24) Fixed SVG script and style text being corrupted and elements with HTML void-element names losing children or absorbing siblings during HTML serialization and rawHtml reparsing. HTML content inside SVG integration points keeps its normal serialization rules, including with optimizeStatic. — Thanks @gtritchie!
+- [5a49ee3](https://github.com/bruits/satteri/commit/5a49ee38bc0002c29d55df3d378285e90ab93ac4) Improved Markdown parsing, HAST conversion, and HTML rendering performance for prose, tables, links, autolinks, code spans, and strong emphasis. Reduced unnecessary allocations when compiling MDX with configured ignored elements, and fixed panics and incorrect strong-emphasis output when an autolink immediately follows an inline link.
+  
+  Changed Rust tree APIs to use `Document` for both borrowed and owned source text, with `NodePosition` arguments for construction and position setters. JavaScript APIs and wire layouts are unchanged. — Thanks @Princesseuh!
+- [036507d](https://github.com/bruits/satteri/commit/036507d18f2ca40987049ac122f9d56b6a373818) Fixed raw HTML MathML default namespace attributes being serialized as `:xmlns` instead of `xmlns`. — Thanks @odysseus0 for your first contribution 🎉!
+- [d4be776](https://github.com/bruits/satteri/commit/d4be77613774f600b08037a769f0d29a671d3a24) Fixed `rawHtml` losing the SVG attribute schema for raw HTML inside a JSX `<svg>` element, so `fill-rule` now maps to `fillRule` instead of passing through as an unknown property. — Thanks @gtritchie!
+- [597ed59](https://github.com/bruits/satteri/commit/597ed5922e565ecc0cd22f6e49b5fccb37cc6600) Fixed the default `elementAttributeNameCase: "react"` compiling the SVG `datatype` attribute to `data-type`. It now emits `datatype`, while custom `data-*` attributes on SVG and HTML elements are still kebab-cased. — Thanks @gtritchie!
+- [0c2c869](https://github.com/bruits/satteri/commit/0c2c8695c8ad654ffa1dfde1a171cd38e444d734) Fixed raw MathML children inside MDX <math> elements being parsed as HTML. — Thanks @Princesseuh!
+- Updated dependencies: satteri-arena (Cargo)@0.4.0, satteri-ast (Cargo)@0.6.0, satteri-mdxjs (Cargo)@0.3.14, satteri-plugin-api (Cargo)@0.6.0, satteri-pulldown-cmark (Cargo)@0.6.4
+
 ## 0.5.4 — 2026-08-19
 
 ### Patch changes

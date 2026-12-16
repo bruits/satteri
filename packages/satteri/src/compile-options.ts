@@ -1,11 +1,15 @@
 import type { markdownToHtmlFast } from "#binding";
 import type { Features, MdxOnlyOptions } from "./compile-types.js";
 import {
+  ENABLE_ATTRIBUTES,
+  ENABLE_BREAKS,
+  ENABLE_CONTAINER_DIRECTIVE,
   ENABLE_DEFINITION_LIST,
   ENABLE_DIRECTIVE,
   ENABLE_FOOTNOTES,
   ENABLE_GFM,
   ENABLE_HEADING_ATTRIBUTES,
+  ENABLE_LEAF_DIRECTIVE,
   ENABLE_MATH,
   ENABLE_MATH_MULTI_DOLLAR,
   ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS,
@@ -18,6 +22,7 @@ import {
   ENABLE_SUPERSCRIPT,
   ENABLE_TABLES,
   ENABLE_TASKLISTS,
+  ENABLE_TEXT_DIRECTIVE,
   ENABLE_WIKILINKS,
   ENABLE_YAML_STYLE_METADATA_BLOCKS,
 } from "./generated/parse-options.js";
@@ -57,11 +62,22 @@ function featuresToParseOptions(features: Features): number {
   }
 
   if (features.headingAttributes) options |= ENABLE_HEADING_ATTRIBUTES;
-  if (features.directive) options |= ENABLE_DIRECTIVE;
+  if (features.attributes) options |= ENABLE_ATTRIBUTES;
+
+  const { directive } = features;
+  if (typeof directive === "object") {
+    if (directive.container ?? true) options |= ENABLE_CONTAINER_DIRECTIVE;
+    if (directive.leaf ?? true) options |= ENABLE_LEAF_DIRECTIVE;
+    if (directive.text ?? true) options |= ENABLE_TEXT_DIRECTIVE;
+  } else if (directive) {
+    options |= ENABLE_DIRECTIVE;
+  }
+
   if (features.superscript) options |= ENABLE_SUPERSCRIPT;
   if (features.subscript) options |= ENABLE_SUBSCRIPT;
   if (features.wikilinks) options |= ENABLE_WIKILINKS;
   if (features.definitionList) options |= ENABLE_DEFINITION_LIST;
+  if (features.breaks) options |= ENABLE_BREAKS;
 
   const smartPunctuation = features.smartPunctuation;
   if (typeof smartPunctuation === "object") {

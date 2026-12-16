@@ -6,7 +6,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 # Hello
 "#;
 
-    let result = satteri_mdxjs::compile(mdx, &Default::default(), satteri_pulldown_cmark::MDX_OPTIONS)?;
+    let result = satteri_mdxjs::compile(mdx, &Default::default(), satteri_parser::MDX_OPTIONS)?;
     println!("{}", result);
     Ok(())
 }

@@ -1,4 +1,9 @@
-import { HastReader, HAST_MDX_JSX_ELEMENT, HAST_MDX_JSX_TEXT_ELEMENT } from "./hast-reader.js";
+import {
+  HastReader,
+  HAST_ELEMENT,
+  HAST_MDX_JSX_ELEMENT,
+  HAST_MDX_JSX_TEXT_ELEMENT,
+} from "./hast-reader.js";
 import type { Root } from "hast";
 import type { ArenaWire, HastNode, MdxJsxFlowElementHast } from "../types.js";
 import { CONTAINER_TYPES, TYPE_NAMES } from "./generated/node-types.js";
@@ -17,6 +22,8 @@ const hastMaterializer = createMaterializer<HastReader, HastNode>({
   label: "materializeHastNode",
   typeNames: TYPE_NAMES,
   hasChildren: (nodeType) => IS_CONTAINER[nodeType] === 1,
+  contentId: (reader, nodeId, nodeType) =>
+    nodeType === HAST_ELEMENT ? reader.getContentId(nodeId) : -1,
   populate(node, reader, nodeId, nodeType) {
     if (!readHastWireNode(reader.getWire(), nodeId, nodeType, node)) {
       addHastTypeProperties(node, reader, nodeId, nodeType);
@@ -96,7 +103,14 @@ export function materializeHastTree(reader: HastReader): Root {
         parentIds.push(childId);
       }
     }
-    (parent as { children?: HastNode[] }).children = kids;
+    const content = count === 0 ? undefined : kids[count - 1];
+    if (content?.type === "root" && (parent as { tagName?: string }).tagName === "template") {
+      kids.pop();
+      (parent as { children?: HastNode[] }).children = kids;
+      (parent as { content?: HastNode }).content = content;
+    } else {
+      (parent as { children?: HastNode[] }).children = kids;
+    }
   }
   return root as Root;
 }

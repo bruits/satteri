@@ -253,6 +253,11 @@ impl ConvertSink for HtmlSink<'_> {
     }
 
     #[inline(always)]
+    fn renames_element(&self, _node_id: u32, _tag: &str) -> bool {
+        false
+    }
+
+    #[inline(always)]
     fn open_directive(&mut self, _node_id: u32) -> Option<Children> {
         None
     }

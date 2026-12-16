@@ -1231,6 +1231,11 @@ pub const OP_CODES: WireTable = WireTable {
             0x0b,
             "[len: u32 LE][ColumnAlign bytes] — table column alignment",
         ),
+        wc(
+            "OP_POSITION",
+            0x0c,
+            "[start line, start column, end line, end column: u32 LE each] — source position, columns in UTF-16 units",
+        ),
     ],
 };
 
@@ -1270,11 +1275,21 @@ pub const COMMANDS: WireTable = WireTable {
     hex: true,
     consts: &[
         wc("CMD_REMOVE", 0x01, ""),
+        wc(
+            "CMD_SET_CONTENT",
+            0x02,
+            "payload is a root whose children and data become the target template's content",
+        ),
         wc("CMD_INSERT_BEFORE", 0x05, ""),
         wc("CMD_INSERT_AFTER", 0x06, ""),
         wc("CMD_PREPEND_CHILD", 0x07, ""),
         wc("CMD_APPEND_CHILD", 0x08, ""),
         wc("CMD_WRAP", 0x09, ""),
+        wc(
+            "CMD_SET_TAIL",
+            0x0a,
+            "payload is one node whose properties, attributes or align replace the target's",
+        ),
         wc("CMD_REPLACE", 0x0b, ""),
         wc(
             "CMD_SET_PROPERTY",
@@ -1370,12 +1385,26 @@ pub const MDX_ATTR_KINDS: WireTable = WireTable {
     ],
 };
 
+/// Bits the subscription walk sets on a child's type byte, so JS can shape a child stub without reading the child.
+pub const WALK_CHILD_FLAGS: WireTable = WireTable {
+    doc: &[
+        "Bits the subscription walk sets on a child's type byte, so JS can shape a child stub without reading the child.",
+    ],
+    cfg: None,
+    hex: true,
+    consts: &[wc(
+        "TEMPLATE_CHILD_FLAG",
+        0x80,
+        "a `<template>` element with content",
+    )],
+};
+
 /// Tables emitted into `satteri-plugin-api/src/generated/wire_constants.rs`.
 pub const PLUGIN_WIRE_TABLES: &[&WireTable] =
     &[&OP_CODES, &OP_FIELDS, &COMMANDS, &PAYLOADS, &RAW_FLAGS];
 /// Tables emitted into `satteri-ast/src/generated/wire_constants.rs`
 /// (re-exported by `shared.rs`).
-pub const AST_WIRE_TABLES: &[&WireTable] = &[&PROP_KINDS, &MDX_ATTR_KINDS];
+pub const AST_WIRE_TABLES: &[&WireTable] = &[&PROP_KINDS, &MDX_ATTR_KINDS, &WALK_CHILD_FLAGS];
 /// Tables emitted into `packages/satteri/src/generated/wire-constants.ts`.
 pub const TS_WIRE_TABLES: &[&WireTable] = &[
     &OP_CODES,
@@ -1385,9 +1414,10 @@ pub const TS_WIRE_TABLES: &[&WireTable] = &[
     &RAW_FLAGS,
     &PROP_KINDS,
     &MDX_ATTR_KINDS,
+    &WALK_CHILD_FLAGS,
 ];
 
-/// Bit positions of the `satteri_pulldown_cmark::Options` flags the JS package
+/// Bit positions of the `satteri_parser::Options` flags the JS package
 /// packs into the `parseOptions` integer the NAPI entry points take. Holds only
 /// the flags the public `Features` type reaches; `ENABLE_MDX` is added Rust-side.
 pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[
@@ -1410,6 +1440,11 @@ pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[
     ("ENABLE_SMART_DASHES", 19),
     ("ENABLE_SMART_ELLIPSES", 20),
     ("ENABLE_MATH_MULTI_DOLLAR", 23),
+    ("ENABLE_ATTRIBUTES", 24),
+    ("ENABLE_BREAKS", 25),
+    ("ENABLE_CONTAINER_DIRECTIVE", 26),
+    ("ENABLE_LEAF_DIRECTIVE", 27),
+    ("ENABLE_TEXT_DIRECTIVE", 28),
 ];
 
 /// `ArenaNode` `#[repr(C)]` size; pinned to the real struct by the generated
@@ -1437,9 +1472,12 @@ pub const ARENA_NODE_FIELDS: &[(&str, usize)] = &[
 /// Raw-buffer header fields in write order; each occupies 4 bytes (u32 LE,
 /// `magic` being the 4 magic bytes). `Arena::to_raw_buffer` writes at these
 /// offsets and the JS readers' `HEADER` table reads them back.
+/// `magic`, `kind` and `format_version` must keep their offsets in every format version, so any reader can refuse a buffer from another one.
 pub const ARENA_HEADER_FIELDS: &[&str] = &[
     "magic",
     "kind",
+    "format_version",
+    "offset_unit",
     "node_struct_size",
     "node_count",
     "nodes_offset",
@@ -1449,6 +1487,7 @@ pub const ARENA_HEADER_FIELDS: &[&str] = &[
     "type_data_offset",
     "string_pool_len",
     "string_pool_offset",
+    "source_len",
     "node_data_count",
     "node_data_offset",
 ];
@@ -1457,3 +1496,6 @@ pub const ARENA_HEADER_FIELDS: &[&str] = &[
 pub const ARENA_MAGIC: u32 = u32::from_le_bytes(*b"MDAR");
 /// `Arena<K>` kind tags carried in the header's `kind` field.
 pub const ARENA_KINDS: &[(&str, u8)] = &[("Mdast", 1), ("Hast", 2)];
+/// Bump on any wire change an older reader would misread: node numbering, a `type_data` layout, the header, offset units.
+pub const ARENA_FORMAT_VERSION: u32 = 1;
+pub const ARENA_OFFSET_UNITS: &[(&str, u32)] = &[("Utf16", 0), ("Byte", 1)];

@@ -7,88 +7,87 @@ use satteri_ast::hast::{
 use satteri_ast::mdast::{LinkData, ListItemData, MdastNodeType};
 use satteri_ast::{mdast_to_html, mdast_to_html_with_options, try_mdast_to_html_fused};
 #[cfg(feature = "mdx")]
-use satteri_pulldown_cmark::MDX_OPTIONS;
-use satteri_pulldown_cmark::{DEFAULT_OPTIONS, Options, parse};
+use satteri_parser::MDX_OPTIONS;
+use satteri_parser::{DEFAULT_OPTIONS, Options, parse};
 
-const SPEC_JSON: &str =
-    include_str!("../../satteri-pulldown-cmark/third_party/CommonMark/spec.json");
+const SPEC_JSON: &str = include_str!("../../satteri-parser/third_party/CommonMark/spec.json");
 
 const SUITE_FILES: &[(&str, &str)] = &[
     (
         "spec",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/spec.rs"),
+        include_str!("../../satteri-parser/tests/suite/spec.rs"),
     ),
     (
         "table",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/table.rs"),
+        include_str!("../../satteri-parser/tests/suite/table.rs"),
     ),
     (
         "gfm_table",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/gfm_table.rs"),
+        include_str!("../../satteri-parser/tests/suite/gfm_table.rs"),
     ),
     (
         "gfm_tasklist",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/gfm_tasklist.rs"),
+        include_str!("../../satteri-parser/tests/suite/gfm_tasklist.rs"),
     ),
     (
         "gfm_autolink",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/gfm_autolink.rs"),
+        include_str!("../../satteri-parser/tests/suite/gfm_autolink.rs"),
     ),
     (
         "gfm_strikethrough",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/gfm_strikethrough.rs"),
+        include_str!("../../satteri-parser/tests/suite/gfm_strikethrough.rs"),
     ),
     (
         "strikethrough",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/strikethrough.rs"),
+        include_str!("../../satteri-parser/tests/suite/strikethrough.rs"),
     ),
     (
         "footnotes",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/footnotes.rs"),
+        include_str!("../../satteri-parser/tests/suite/footnotes.rs"),
     ),
     (
         "math",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/math.rs"),
+        include_str!("../../satteri-parser/tests/suite/math.rs"),
     ),
     (
         "math_multi_dollar",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/math_multi_dollar.rs"),
+        include_str!("../../satteri-parser/tests/suite/math_multi_dollar.rs"),
     ),
     (
         "metadata_blocks",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/metadata_blocks.rs"),
+        include_str!("../../satteri-parser/tests/suite/metadata_blocks.rs"),
     ),
     (
         "definition_list",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/definition_list.rs"),
+        include_str!("../../satteri-parser/tests/suite/definition_list.rs"),
     ),
     (
         "container_extensions",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/container_extensions.rs"),
+        include_str!("../../satteri-parser/tests/suite/container_extensions.rs"),
     ),
     (
         "heading_attrs",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/heading_attrs.rs"),
+        include_str!("../../satteri-parser/tests/suite/heading_attrs.rs"),
     ),
     (
         "smart_punct",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/smart_punct.rs"),
+        include_str!("../../satteri-parser/tests/suite/smart_punct.rs"),
     ),
     (
         "smartypants",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/smartypants.rs"),
+        include_str!("../../satteri-parser/tests/suite/smartypants.rs"),
     ),
     (
         "super_sub",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/super_sub.rs"),
+        include_str!("../../satteri-parser/tests/suite/super_sub.rs"),
     ),
     (
         "wikilinks",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/wikilinks.rs"),
+        include_str!("../../satteri-parser/tests/suite/wikilinks.rs"),
     ),
     (
         "regression",
-        include_str!("../../satteri-pulldown-cmark/tests/suite/regression.rs"),
+        include_str!("../../satteri-parser/tests/suite/regression.rs"),
     ),
 ];
 

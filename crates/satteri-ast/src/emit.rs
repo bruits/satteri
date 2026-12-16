@@ -228,6 +228,8 @@ pub(crate) trait ConvertSink {
 
     fn produces_output(&self, child_id: u32) -> bool;
     fn has_no_h_data(&self, node_id: u32) -> bool;
+    /// Whether the node's `hName` turns it into an element other than `tag`.
+    fn renames_element(&self, node_id: u32, tag: &str) -> bool;
 
     /// A directive renders only through `hName`, so a sink that ignores node data drops the subtree.
     fn open_directive(&mut self, node_id: u32) -> Option<Children>;
@@ -409,12 +411,10 @@ fn emit_node_at<S: ConvertSink>(node_id: u32, ctx: &EmitCtx<'_, '_>, sink: &mut 
 
         Some(MdastNodeType::Code) => {
             let code_data = decode_code_data(view.get_type_data(node_id));
-            sink.open_source_element("pre", node_id);
-            if sink.finish_source_attrs() == Children::Replaced {
-                sink.close_element("pre");
-                return;
-            }
-            sink.open_element("code", Pos::Node(node_id));
+            // As in mdast-util-to-hast, the node's data goes on the `<code>`, not the `<pre>`.
+            sink.open_element("pre", Pos::Node(node_id));
+            sink.finish_attrs();
+            sink.open_source_element("code", node_id);
             if code_data.lang.len > 0 {
                 let lang = view.get_str(code_data.lang);
                 // A character reference can decode to whitespace, so only the first word names the language.
@@ -424,8 +424,13 @@ fn emit_node_at<S: ConvertSink>(node_id: u32, ctx: &EmitCtx<'_, '_>, sink: &mut 
                     AttrValue::Prefixed(PROP_SPACE_SEP, "language-", first),
                 );
             }
-            sink.finish_attrs();
+            let children = sink.finish_source_attrs();
             sink.code_info(code_data.lang, code_data.meta);
+            if children == Children::Replaced {
+                sink.close_element("code");
+                sink.close_element("pre");
+                return;
+            }
             sink.code_block_text(view.get_str(code_data.value), Pos::None);
             sink.close_element("code");
             sink.close_element("pre");
@@ -754,7 +759,12 @@ fn emit_checkbox<S: ConvertSink>(item_data: ListItemData, sink: &mut S) {
     sink.attr(CHECKED, AttrValue::Flag(item_data.checked == 1));
     sink.attr(DISABLED, AttrValue::Flag(true));
     sink.finish_void();
-    sink.text(" ", Pos::None);
+}
+
+// As in mdast-util-to-hast, a paragraph renamed by `hName` is not unwrapped and holds no checkbox.
+fn renders_as_p<S: ConvertSink>(child_id: u32, view: &Document<'_, Mdast>, sink: &S) -> bool {
+    MdastNodeType::from_u8(view.get_node(child_id).node_type) == Some(MdastNodeType::Paragraph)
+        && !sink.renames_element(child_id, "p")
 }
 
 fn emit_children_with_newlines_task<S: ConvertSink>(
@@ -779,17 +789,19 @@ fn emit_children_with_newlines_task<S: ConvertSink>(
     sink.newline();
     let mut first = true;
     for &child_id in children {
-        let is_para = MdastNodeType::from_u8(view.get_node(child_id).node_type)
-            == Some(MdastNodeType::Paragraph);
-        match (first, is_para, task) {
-            (true, true, Some(td)) => {
+        match (first, task) {
+            (true, Some(td)) if renders_as_p(child_id, view, sink) => {
                 open_plain(sink, "p", Pos::Node(child_id));
                 emit_checkbox(td, sink);
+                sink.text(" ", Pos::None);
                 emit_children(child_id, ctx, sink, depth + 1);
                 sink.close_element("p");
             }
-            (true, false, Some(td)) => {
+            (true, Some(td)) => {
+                open_plain(sink, "p", Pos::None);
                 emit_checkbox(td, sink);
+                sink.close_element("p");
+                sink.newline();
                 emit_node(child_id, ctx, sink, depth + 1);
             }
             _ => emit_node(child_id, ctx, sink, depth + 1),
@@ -816,20 +828,19 @@ fn emit_children_unwrap_paragraphs_task<S: ConvertSink>(
         if !sink.produces_output(child_id) {
             continue;
         }
-        let is_para = MdastNodeType::from_u8(view.get_node(child_id).node_type)
-            == Some(MdastNodeType::Paragraph);
-        if is_para {
-            if let (true, Some(td)) = (first, task) {
-                emit_checkbox(td, sink);
+        let unwrap = renders_as_p(child_id, view, sink);
+        if let (true, Some(td)) = (first, task) {
+            emit_checkbox(td, sink);
+            if unwrap {
+                sink.text(" ", Pos::None);
             }
+        }
+        if unwrap {
             emit_children(child_id, ctx, sink, depth + 1);
             prev_was_block = false;
         } else {
             if !prev_was_block {
                 sink.newline();
-            }
-            if let (true, Some(td)) = (first, task) {
-                emit_checkbox(td, sink);
             }
             emit_node(child_id, ctx, sink, depth + 1);
             sink.newline();
@@ -880,7 +891,11 @@ fn emit_table_row<S: ConvertSink>(
     depth: u32,
 ) {
     let view = ctx.view;
-    open_plain(sink, "tr", Pos::Node(row_id));
+    sink.open_source_element("tr", row_id);
+    if sink.finish_source_attrs() == Children::Replaced {
+        sink.close_element("tr");
+        return;
+    }
     sink.newline();
     let all_cells = view.get_children(row_id);
     // mdast-util-to-hast truncates source cells past the header column count and pads underflow.
@@ -893,31 +908,38 @@ fn emit_table_row<S: ConvertSink>(
     let cell_ids = &all_cells[..max_cells];
     let cell_tag = if is_header { "th" } else { "td" };
     for (col_idx, &cell_id) in cell_ids.iter().enumerate() {
-        open_cell(
+        let children = open_cell(
             sink,
             cell_tag,
             alignments.get(col_idx).copied(),
-            Pos::Node(cell_id),
+            Some(cell_id),
         );
-        emit_children(cell_id, ctx, sink, depth);
+        if children == Children::Recurse {
+            emit_children(cell_id, ctx, sink, depth);
+        }
         sink.close_element(cell_tag);
         sink.newline();
     }
     for col_idx in cell_ids.len()..column_count {
-        open_cell(sink, cell_tag, alignments.get(col_idx).copied(), Pos::None);
+        open_cell(sink, cell_tag, alignments.get(col_idx).copied(), None);
         sink.close_element(cell_tag);
         sink.newline();
     }
     sink.close_element("tr");
 }
 
+/// Opens a cell; a source cell's data applies to it, as in mdast-util-to-hast,
+/// while a padding cell has none.
 fn open_cell<S: ConvertSink>(
     sink: &mut S,
     cell_tag: &'static str,
     align: Option<ColumnAlign>,
-    pos: Pos,
-) {
-    sink.open_element(cell_tag, pos);
+    cell_id: Option<u32>,
+) -> Children {
+    match cell_id {
+        Some(cell_id) => sink.open_source_element(cell_tag, cell_id),
+        None => sink.open_element(cell_tag, Pos::None),
+    }
     let style = match align.unwrap_or(ColumnAlign::None) {
         ColumnAlign::None => None,
         ColumnAlign::Left => Some("text-align: left"),
@@ -927,7 +949,12 @@ fn open_cell<S: ConvertSink>(
     if let Some(style) = style {
         sink.attr(STYLE, AttrValue::text(style));
     }
-    sink.finish_attrs();
+    if cell_id.is_some() {
+        sink.finish_source_attrs()
+    } else {
+        sink.finish_attrs();
+        Children::Recurse
+    }
 }
 
 fn emit_footnote_reference<S: ConvertSink>(node_id: u32, ctx: &EmitCtx<'_, '_>, sink: &mut S) {
@@ -1015,7 +1042,18 @@ fn emit_footnotes_section<S: ConvertSink>(ctx: &EmitCtx<'_, '_>, sink: &mut S, d
         sink.finish_attrs();
         sink.newline();
 
-        let children = view.get_children(def_id);
+        // Nested definitions render nothing, so they neither separate blocks nor hold the backref.
+        let children: Vec<u32> = view
+            .get_children(def_id)
+            .iter()
+            .copied()
+            .filter(|&cid| {
+                !matches!(
+                    MdastNodeType::from_u8(view.get_node(cid).node_type),
+                    Some(MdastNodeType::Definition | MdastNodeType::FootnoteDefinition)
+                )
+            })
+            .collect();
         let ends_in_paragraph = children
             .last()
             .is_some_and(|&cid| view.get_node(cid).node_type == MdastNodeType::Paragraph as u8);
@@ -1075,8 +1113,10 @@ fn emit_paragraph_with_backrefs<S: ConvertSink>(
     depth: u32,
 ) {
     let view = ctx.view;
-    open_plain(sink, "p", Pos::Node(para_id));
-    if let Some((&last_id, prefix)) = view.get_children(para_id).split_last() {
+    sink.open_source_element("p", para_id);
+    if sink.finish_source_attrs() == Children::Replaced {
+        sink.text(" ", Pos::None);
+    } else if let Some((&last_id, prefix)) = view.get_children(para_id).split_last() {
         for &cid in prefix {
             emit_node(cid, ctx, sink, depth + 1);
         }

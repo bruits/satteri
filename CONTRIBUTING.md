@@ -77,13 +77,13 @@ Arena allocator and binary buffer primitives shared across crates.
 
 MDAST and HAST node types, codecs, tree operations, and mdast-to-hast conversion. Also defines the binary buffer formats used to transfer trees between Rust and JavaScript.
 
-#### `satteri-pulldown-cmark`
+#### `satteri-parser`
 
-A fork of [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark), adapted for Sätteri. Bridges pulldown-cmark events into the `satteri-ast` arena. Handles all supported extensions (tables, footnotes, strikethrough, task lists, math, heading attributes, YAML frontmatter, MDX). When modifying, be mindful that while it diverges from upstream, it's still supposed to be CommonMark compliant. Check the spec test suites under `specs/`.
+The Markdown and MDX parser. It reads the source in a single pass and writes the `satteri-ast` MDAST arena directly, with every supported extension (GFM, footnotes, math, frontmatter, directives, attributes, MDX, and more). It must stay CommonMark compliant and match remark's output. The spec suites under `specs/` and `third_party/` are generated into `tests/suite/` with `cargo test -p satteri-parser --features gen-tests`.
 
 #### `satteri-mdxjs-rs`
 
-MDX-to-JavaScript compiler. A fork of [mdxjs-rs](https://github.com/wooorm/mdxjs-rs), adapted to use pulldown-cmark (instead of markdown-rs) and [OXC](https://oxc.rs/) (instead of SWC) for JavaScript AST manipulation and code generation. There's very little code remaining in it from the original mdxjs-rs, but it still serves as a useful reference for how to compile MDX to JavaScript.
+MDX-to-JavaScript compiler. A fork of [mdxjs-rs](https://github.com/wooorm/mdxjs-rs), adapted to use `satteri-parser` (instead of markdown-rs) and [OXC](https://oxc.rs/) (instead of SWC) for JavaScript AST manipulation and code generation. There's very little code remaining in it from the original mdxjs-rs, but it still serves as a useful reference for how to compile MDX to JavaScript.
 
 #### `satteri-plugin-api`
 
