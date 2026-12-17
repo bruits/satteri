@@ -1,5 +1,6 @@
 mod attributes;
 pub(crate) mod autolink;
+mod cjk;
 mod directive;
 mod entities;
 mod math;
@@ -276,6 +277,7 @@ pub(crate) struct Inlines {
     guard: HtmlGuard,
     acc: TextAcc,
     inline_attributes: bool,
+    cjk_friendly: bool,
     pub(crate) keep_final_break: bool,
     /// Where the block that ends the text and that its last inline element may read first opens.
     pub(crate) deferred: Option<u32>,
@@ -843,7 +845,11 @@ impl Inlines {
         }
         let prev = scan::side_before(text, pos, strikethrough);
         let next = scan::side_at(text, end, strikethrough);
-        let flags = classify_delimiter_run(prev, next, c, count, strikethrough);
+        let flags = if self.cjk_friendly && matches!(c, b'*' | b'_') {
+            cjk::flanking(text, pos, end, c, (prev, next))
+        } else {
+            classify_delimiter_run(prev, next, c, count, strikethrough)
+        };
         if flags == 0 {
             return end;
         }

@@ -1445,6 +1445,7 @@ pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[
     ("ENABLE_CONTAINER_DIRECTIVE", 26),
     ("ENABLE_LEAF_DIRECTIVE", 27),
     ("ENABLE_TEXT_DIRECTIVE", 28),
+    ("ENABLE_CJK_FRIENDLY_EMPHASIS", 29),
 ];
 
 /// `ArenaNode` `#[repr(C)]` size; pinned to the real struct by the generated

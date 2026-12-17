@@ -31,4 +31,5 @@ const _: () = {
     assert!(Options::ENABLE_CONTAINER_DIRECTIVE.bits() == 1 << 26);
     assert!(Options::ENABLE_LEAF_DIRECTIVE.bits() == 1 << 27);
     assert!(Options::ENABLE_TEXT_DIRECTIVE.bits() == 1 << 28);
+    assert!(Options::ENABLE_CJK_FRIENDLY_EMPHASIS.bits() == 1 << 29);
 };
