@@ -172,4 +172,9 @@ describe("attributes: conformance vs markdown-it-attrs", () => {
     expect(satteriHtml(md)).toBe('<p class="divider">---</p>');
     expect(referenceHtml(md)).toBe('<hr class="divider">');
   });
+
+  test("block: a line of its own in every item of a long list parses in linear time", () => {
+    const html = satteriHtml("- a\n  {.x}\n".repeat(100000));
+    expect(html.match(/<li class="x">a<\/li>/g)).toHaveLength(100000);
+  });
 });

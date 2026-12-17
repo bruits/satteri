@@ -155,6 +155,8 @@ struct Frame {
     kind: Kind,
     first: u32,
     prev: u32,
+    /// For a list, whether it is tight, once a block inside has asked.
+    tight: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -182,6 +184,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             kind: Kind::Close,
             first: none,
             prev: none,
+            tight: None,
         }];
         let mut removed = Vec::new();
         for idx in 0..self.out.items.len() {
@@ -199,7 +202,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             }
             match b.kind {
                 Kind::Paragraph if b.flags & DESCRIPTION_TERM != 0 => self.single_line(idx),
-                Kind::Paragraph if self.paragraph_attributes(idx, &stack) => {
+                Kind::Paragraph if self.paragraph_attributes(idx, &mut stack) => {
                     removed.push(idx as u32);
                     continue;
                 }
@@ -214,6 +217,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                     kind: b.kind,
                     first: none,
                     prev: none,
+                    tight: None,
                 });
             } else {
                 parent.prev = idx as u32;
@@ -313,7 +317,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     }
 
     /// Returns whether the paragraph went away, its attributes having gone to the block before it.
-    fn paragraph_attributes(&mut self, record: usize, stack: &[Frame]) -> bool {
+    fn paragraph_attributes(&mut self, record: usize, stack: &mut [Frame]) -> bool {
         let Some(block) = self.trailing_block(record) else {
             return false;
         };
@@ -330,6 +334,9 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                         && self.follows_blank_line(self.out.items[record].start as usize)
                     {
                         self.out.items[parent.record as usize].flags |= SPREAD;
+                        if let [.., list, _] = stack {
+                            list.tight = Some(false);
+                        }
                     }
                     self.record_attributes(parent.prev as usize, block.inner);
                     return true;
@@ -418,7 +425,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     }
 
     /// A block on a line of its own goes on the block it is written after, at the level its `>` markers and indentation put it.
-    fn own_line_target(&self, record: usize, stack: &[Frame], open: usize) -> usize {
+    fn own_line_target(&self, record: usize, stack: &mut [Frame], open: usize) -> usize {
         let line_start =
             |at: usize| memchr::memrchr2(b'\n', b'\r', &self.src[..at]).map_or(0, |i| i + 1);
         let prefix = &self.src[line_start(open)..open];
@@ -443,15 +450,19 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 _ => {}
             }
         }
-        match ancestors {
-            [.., list, item]
-                if item.kind == Kind::ListItem
-                    && list.kind == Kind::List
-                    && self.list_is_tight(list.record as usize) =>
-            {
-                item.record as usize
-            }
-            [.., item]
+        if let [.., list, item] = &mut *stack
+            && item.kind == Kind::ListItem
+            && list.kind == Kind::List
+        {
+            // Every item asks about the same list, so the answer is kept: scanning it for each one is quadratic.
+            let list_record = list.record as usize;
+            let tight = *list
+                .tight
+                .get_or_insert_with(|| self.list_is_tight(list_record));
+            return if tight { item.record as usize } else { record };
+        }
+        match stack.last() {
+            Some(item)
                 if item.kind == Kind::DescriptionDetails
                     && self.out.items[item.record as usize].flags & SPREAD == 0 =>
             {
