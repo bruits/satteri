@@ -2041,7 +2041,11 @@ test("setting an empty child list on a node that cannot hold any changes nothing
     element: {
       filter: [],
       visit(node, ctx) {
-        ctx.setField(node, "children", node.children.filter(() => true));
+        ctx.setField(
+          node,
+          "children",
+          node.children.filter(() => true),
+        );
       },
     },
   });
@@ -2077,9 +2081,7 @@ test("insertChildAt with a child at its own index leaves it there, as the DOM do
   expect(markdownToHtml("a *b* c\n", { mdastPlugins: [mdast] }).html).toBe(
     "<p>a <em>b</em>Z c</p>\n",
   );
-  expect(markdownToHtml("a *b* c\n", { hastPlugins: [hast] }).html).toBe(
-    "<p>a <em>b</em> c</p>\n",
-  );
+  expect(markdownToHtml("a *b* c\n", { hastPlugins: [hast] }).html).toBe("<p>a <em>b</em> c</p>\n");
 });
 
 test("a field edit that a replacement of another type has no field for is dropped with a warning", () => {
@@ -2118,7 +2120,9 @@ test("a field edit that a replacement of another type has no field for is droppe
   const warn = spyOnWarn();
   expect(markdownToHtml("a\n", { mdastPlugins: [mdast] }).html).toBe("<p><em>e</em></p>\n");
   expect(warn).toHaveBeenCalledTimes(1);
-  expect(warn.mock.calls[0]?.[0]).toContain('plugin "emphasize-then-upper" queued 1 mdast transform');
+  expect(warn.mock.calls[0]?.[0]).toContain(
+    'plugin "emphasize-then-upper" queued 1 mdast transform',
+  );
   warn.mockClear();
   expect(markdownToHtml("a\n", { hastPlugins: [hast] }).html).toBe("<p><b>e</b></p>\n");
   expect(warn).toHaveBeenCalledTimes(1);
@@ -2126,7 +2130,7 @@ test("a field edit that a replacement of another type has no field for is droppe
   const sameType = defineMdastPlugin({
     name: "unknown-field",
     text(node, ctx) {
-      ctx.setField(node as never, "url", "x");
+      ctx.setField(node, "url" as never, "x" as never);
     },
   });
   expect(() => markdownToHtml("a\n", { mdastPlugins: [sameType] })).toThrow(
