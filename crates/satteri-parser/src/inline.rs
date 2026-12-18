@@ -166,7 +166,8 @@ struct Bracket {
     mark: u32,
     pos: u32,
     image: bool,
-    active: bool,
+    /// `Inlines::scope_links_closed` when pushed; a link closing since then disables a link opener.
+    scope_links_closed: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -245,6 +246,8 @@ pub(crate) struct Inlines {
     /// Each `[[` opener with the `links_closed` count at the time; a link closing after it disables it.
     wikis: Vec<(Bracket, u32)>,
     links_closed: u32,
+    /// Links closed in the current bracket scope; a directive label is a scope of its own.
+    scope_links_closed: u32,
     delims: DelimStack,
     tildes: Vec<InlineEl>,
     links: Vec<LinkInfo>,
@@ -566,7 +569,7 @@ impl Inlines {
                         mark: ix,
                         pos: pos as u32,
                         image: false,
-                        active: true,
+                        scope_links_closed: self.scope_links_closed,
                     });
                     if wikilinks {
                         self.wiki_open(bytes, pos + 1);
@@ -582,7 +585,7 @@ impl Inlines {
                             mark: ix,
                             pos: pos as u32,
                             image: true,
-                            active: true,
+                            scope_links_closed: self.scope_links_closed,
                         });
                         if wikilinks {
                             self.wiki_open(bytes, pos + 2);
@@ -991,7 +994,7 @@ impl Inlines {
         let Some(bracket) = self.brackets.pop() else {
             return pos + 1;
         };
-        if !bracket.active {
+        if !bracket.image && bracket.scope_links_closed != self.scope_links_closed {
             return pos + 1;
         }
         let bytes = text.as_bytes();
@@ -1100,13 +1103,13 @@ impl Inlines {
         self.floor = end as u32;
         self.first_marker_wrapped |= self.first_marker != NONE && bracket.pos <= self.first_marker;
         if !bracket.image {
-            for b in &mut self.brackets {
-                if !b.image {
-                    b.active = false;
-                }
-            }
-            self.links_closed = self.links_closed.wrapping_add(1);
+            self.disable_link_openers();
         }
+    }
+
+    fn disable_link_openers(&mut self) {
+        self.links_closed = self.links_closed.wrapping_add(1);
+        self.scope_links_closed = self.scope_links_closed.wrapping_add(1);
     }
 
     fn scan_inline_link(&mut self, text: &str, open: usize) -> Option<(usize, Val, Val)> {

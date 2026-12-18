@@ -40,12 +40,7 @@ impl Inlines {
         }
         // An embed is an image, so like any image it leaves the brackets around it able to form a link.
         if !open.image {
-            for b in &mut self.brackets {
-                if !b.image {
-                    b.active = false;
-                }
-            }
-            self.links_closed = self.links_closed.wrapping_add(1);
+            self.disable_link_openers();
         }
         let ix = self.links.len() as u32;
         self.links.push(LinkInfo {

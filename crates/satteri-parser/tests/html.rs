@@ -461,6 +461,39 @@ fn an_inert_tilde_run_does_not_open_emphasis_under_subscript() {
 }
 
 #[test]
+fn links_after_many_unclosed_brackets_stay_linear() {
+    let n = 50_000;
+    assert_eq!(
+        format!(
+            "<p>{}{}</p>\n",
+            "[".repeat(n),
+            "<a href=\"b\">a</a>".repeat(n)
+        ),
+        parse_to_html(&format!("{}{}", "[".repeat(n), "[a](b)".repeat(n)))
+    );
+    assert_eq!(
+        format!("<p>{}</p>\n", "![<a href=\"\"></a>".repeat(n)),
+        parse_to_html(&"![[]()".repeat(n))
+    );
+}
+
+#[test]
+fn wikilinks_after_many_unclosed_brackets_stay_linear() {
+    let n = 50_000;
+    assert_eq!(
+        format!(
+            "<p>{}{}</p>\n",
+            "[".repeat(n),
+            "<a href=\"a\">b</a>".repeat(n)
+        ),
+        parse_to_html_ext(
+            &format!("{}{}", "[".repeat(n), "[[a|b]]".repeat(n)),
+            Options::ENABLE_WIKILINKS
+        )
+    );
+}
+
+#[test]
 fn many_unclosed_parenthesized_titles_stay_linear() {
     let unclosed = "[a](x (".repeat(4000);
     assert_eq!(
