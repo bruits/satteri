@@ -98,6 +98,20 @@ export function insertIndex(index: number, length: number): number {
   return at < 0 ? Math.max(length + at, 0) : Math.min(at, length);
 }
 
+/** As in the DOM, a child that `content` moves cannot anchor its own insert, so the next one does. */
+export function skipMovedChildren<T>(
+  children: readonly T[],
+  at: number,
+  content: unknown,
+  idOf: (node: T) => number | undefined,
+): number {
+  const moved = new Set<number | undefined>();
+  for (const item of Array.isArray(content) ? content : [content]) moved.add(idOf(item as T));
+  moved.delete(undefined);
+  while (at < children.length && moved.has(idOf(children[at] as T))) at++;
+  return at;
+}
+
 export function unencodableContentError(content: unknown): Error {
   const type = (content as { type?: unknown } | null)?.type;
   return new Error(
@@ -164,7 +178,8 @@ export class RemovalTracker<TNode> {
     else this.rebuilt(targetId, result);
   }
 
-  warn(plugin: object, kind: "mdast" | "hast"): void {
+  warn(plugin: { name?: unknown; options?: PluginOptions }, kind: "mdast" | "hast"): void {
+    if (plugin.options?.warnings === false) return;
     const removed = this.#removed;
     const inserted = this.#inserted;
     if (removed !== undefined && inserted !== undefined) {
@@ -172,7 +187,7 @@ export class RemovalTracker<TNode> {
         this.#collect(removed, inserted[i] as number, inserted[i + 1]);
       }
     }
-    const name = (plugin as { name?: unknown }).name;
+    const name = plugin.name;
     const label = `satteri: plugin "${typeof name === "string" ? name : "<anonymous>"}"`;
     const listed = this.#listed?.size ?? 0;
     if (listed > 0) {

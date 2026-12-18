@@ -58,6 +58,7 @@ import {
   asArray,
   withPluginErrors,
   insertIndex,
+  skipMovedChildren,
   takeCommands,
   FOREIGN_REF,
   foreignContentError,
@@ -578,7 +579,9 @@ class HastVisitorContextImpl implements HastVisitorContext {
 
   insertChildAt(node: HastNode, index: number, childNode: HastContent | HastContent[]): void {
     const children = "children" in node ? node.children : [];
-    const at = insertIndex(index, children.length);
+    const at = skipMovedChildren(children, insertIndex(index, children.length), childNode, (n) =>
+      getNodeId(n as HastNode, this.#refs),
+    );
     const [anchor, op] =
       at === children.length
         ? ([node, "appendChild"] as const)

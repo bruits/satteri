@@ -85,6 +85,7 @@ import type {
 import {
   asArray,
   insertIndex,
+  skipMovedChildren,
   takeCommands,
   FOREIGN_REF,
   foreignContentError,
@@ -380,7 +381,9 @@ class MdastVisitorContextImpl implements MdastVisitorContext {
     childNode: MdastContent | MdastContent[],
   ): void {
     const children = ("children" in node ? node.children : undefined) ?? [];
-    const at = insertIndex(index, children.length);
+    const at = skipMovedChildren(children, insertIndex(index, children.length), childNode, (n) =>
+      getNodeId(n as MdastNode, this.#refs),
+    );
     const [anchor, op] =
       at === children.length
         ? ([node, "appendChild"] as const)
