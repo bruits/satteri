@@ -249,6 +249,8 @@ pub(crate) struct Inlines {
     scope_links_closed: u32,
     delims: DelimStack,
     tildes: Vec<InlineEl>,
+    /// Open `tildes` per `tilde_key`, so a closer with none of its run skips the stack search.
+    tilde_openers: Vec<u32>,
     links: Vec<LinkInfo>,
     synth: String,
     alt: String,
@@ -1423,18 +1425,25 @@ impl Inlines {
     ) {
         let mut stack = std::mem::take(&mut self.tildes);
         stack.clear();
+        let mut openers = std::mem::take(&mut self.tilde_openers);
+        openers.clear();
         let mut cur = start;
         let mut prev = NONE;
         while cur != NONE {
             let m = self.marks[cur as usize];
             if m.kind == K::Delim && m.c == b'~' {
+                let c = if SCRIPTS { run_char(&m) } else { b'~' };
+                let key = tilde_key(m.count, c);
                 if m.flags & CLOSE != 0
-                    && let Some(mi) = stack.iter().rposition(|el| {
-                        el.run_length == m.count && (!SCRIPTS || el.c == run_char(&m))
-                    })
+                    && openers.get(key).is_some_and(|&n| n > 0)
+                    && let Some(mi) = stack
+                        .iter()
+                        .rposition(|el| el.run_length == m.count && el.c == c)
                 {
                     let opener = stack[mi].start;
+                    openers[key] -= 1;
                     for above in &stack[mi + 1..] {
+                        openers[tilde_key(above.run_length, above.c)] -= 1;
                         self.marks[above.start as usize].kind = K::Text;
                     }
                     stack.truncate(mi);
@@ -1466,9 +1475,13 @@ impl Inlines {
                         start: cur,
                         count: m.count,
                         run_length: m.count,
-                        c: if SCRIPTS { run_char(&m) } else { b'~' },
+                        c,
                         both: false,
                     });
+                    if key >= openers.len() {
+                        openers.resize(key + 1, 0);
+                    }
+                    openers[key] += 1;
                 } else {
                     self.marks[cur as usize].kind = K::Text;
                 }
@@ -1480,6 +1493,7 @@ impl Inlines {
             self.marks[el.start as usize].kind = K::Text;
         }
         self.tildes = stack;
+        self.tilde_openers = openers;
     }
 
     #[expect(clippy::too_many_lines, reason = "the hot loop over marks")]
@@ -2342,6 +2356,10 @@ fn scan_link_title(text: &str, start: usize) -> Option<(usize, Cow<'_, str>)> {
         i += 1;
     }
     None
+}
+
+fn tilde_key(run_length: u32, c: u8) -> usize {
+    (run_length as usize) << 1 | usize::from(c == b'^')
 }
 
 fn eol_len(bytes: &[u8], at: usize) -> usize {

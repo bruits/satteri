@@ -500,6 +500,22 @@ fn underscore_closers_over_asterisk_openers_stay_linear() {
 }
 
 #[test]
+fn tilde_and_caret_closers_of_another_run_length_stay_linear() {
+    let n = 30_000;
+    for (c, options) in [
+        ('~', Options::ENABLE_STRIKETHROUGH),
+        ('~', Options::ENABLE_SUBSCRIPT),
+        ('^', Options::ENABLE_SUPERSCRIPT),
+    ] {
+        let input = format!("{c}a ").repeat(n) + &format!("a{c}{c} ").repeat(n);
+        assert_eq!(
+            format!("<p>{}</p>\n", input.trim_end()),
+            parse_to_html_ext(&input, options)
+        );
+    }
+}
+
+#[test]
 fn many_unclosed_parenthesized_titles_stay_linear() {
     let unclosed = "[a](x (".repeat(4000);
     assert_eq!(
