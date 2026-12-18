@@ -113,6 +113,12 @@ export declare function createMdxMdastHandle(source: string, parseOptions: numbe
 export declare function dropHandle(handle: AnyHandle): void
 
 /**
+ * Read the tag name of one HAST element, without serializing the arena.
+ * Returns null when the node is not an element.
+ */
+export declare function elementTagNameHandle(handle: HastHandle, nodeId: number): string | null
+
+/**
  * Get the source string from a handle. Kind-agnostic: source is the
  * original markdown/MDX input and is identical across MDAST and HAST.
  */

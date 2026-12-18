@@ -18,6 +18,7 @@ export {
   createMdxHastHandleWithFrontmatter,
   createMdxMdastHandle,
   dropHandle,
+  elementTagNameHandle,
   getHandleSource,
   getMdastFrontmatter,
   getNodeData,

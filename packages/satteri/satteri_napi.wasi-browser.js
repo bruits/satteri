@@ -75,6 +75,7 @@ export const createMdxHastHandle = __napiModule.exports.createMdxHastHandle
 export const createMdxHastHandleWithFrontmatter = __napiModule.exports.createMdxHastHandleWithFrontmatter
 export const createMdxMdastHandle = __napiModule.exports.createMdxMdastHandle
 export const dropHandle = __napiModule.exports.dropHandle
+export const elementTagNameHandle = __napiModule.exports.elementTagNameHandle
 export const getHandleSource = __napiModule.exports.getHandleSource
 export const getMdastFrontmatter = __napiModule.exports.getMdastFrontmatter
 export const getNodeData = __napiModule.exports.getNodeData
