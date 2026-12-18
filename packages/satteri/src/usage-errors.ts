@@ -121,11 +121,11 @@ export function requireSiblingAnchor(method: string, isRoot: boolean): void {
   );
 }
 
-/** An element's tag name ends up in the HTML, so it cannot hold what would break the tag. */
+/** A tag name the HTML tokenizer reads back whole, so the element cannot turn into text or a comment. */
 export function requireTagName(tagName: unknown): void {
-  if (typeof tagName === "string" && /^[^\s<>/="'`]+$/.test(tagName)) return;
+  if (typeof tagName === "string" && /^[A-Za-z][^\t\n\f\r />]*$/.test(tagName)) return;
   throw usageError(
-    `an element's "tagName" is a name without spaces or <>/="' characters, not ${describeValue(tagName)}`,
+    `an element's "tagName" starts with a letter and has no spaces, "/" or ">", not ${describeValue(tagName)}`,
     TypeError,
   );
 }

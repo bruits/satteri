@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { defineHastPlugin, defineMdastPlugin, markdownToHtml, mdxToJs } from "../src/index.js";
+import {
+  defineHastPlugin,
+  defineMdastPlugin,
+  hastToHtml,
+  htmlToHast,
+  markdownToHtml,
+  mdxToJs,
+} from "../src/index.js";
 
 const mdx = '<X a="1" />\n';
 const directive = ":::note{a=1}\nx\n:::\n";
@@ -206,10 +213,28 @@ describe("fields with a fixed range", () => {
       },
     });
     expect(() => markdownToHtml("a\n", { hastPlugins: [set] })).toThrow(
-      `an element's "tagName" is a name without spaces`,
+      `an element's "tagName" starts with a letter and has no spaces`,
     );
     expect(() => markdownToHtml("a\n", { hastPlugins: [built] })).toThrow(
-      `an element's "tagName" is a name without spaces`,
+      `an element's "tagName" starts with a letter and has no spaces`,
+    );
+  });
+
+  test("a tag name the HTML parser reads is accepted, and one that would read back as a comment is not", () => {
+    const parsed = hastToHtml(htmlToHast("<div><!--><a'--></div>", { fragment: true }));
+    expect(parsed).toBe("<div><!----><a'--></a'--></div>");
+    expect(hastToHtml(htmlToHast(parsed, { fragment: true }))).toBe(parsed);
+    const comment = defineHastPlugin({
+      name: "comment-tag",
+      element: {
+        filter: ["p"],
+        visit(node, ctx) {
+          ctx.setField(node, "tagName", "!--");
+        },
+      },
+    });
+    expect(() => markdownToHtml("a\n", { hastPlugins: [comment] })).toThrow(
+      `an element's "tagName" starts with a letter and has no spaces, "/" or ">", not "!--"`,
     );
   });
 });
