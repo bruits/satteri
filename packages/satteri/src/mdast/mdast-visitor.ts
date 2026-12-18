@@ -332,9 +332,8 @@ class MdastVisitorContextImpl implements MdastVisitorContext {
       if (getNodeId(n as MdastNode, this.#refs) === anchorId) throw selfInsertError(op);
     }
     this.removals.inserted(anchorId, content);
-    if (nodes.length === 1) {
-      emitMdastTree(this.#commandBuffer, op, anchorId, nodes[0]!, false, this.#refs, true);
-    } else if (nodes.length > 1) {
+    const first = nodes[0];
+    if (nodes.length > 1) {
       emitMdastSequence(
         this.#commandBuffer,
         STRUCTURAL_CMD[op],
@@ -343,6 +342,8 @@ class MdastVisitorContextImpl implements MdastVisitorContext {
         false,
         this.#refs,
       );
+    } else if (first !== undefined) {
+      emitMdastTree(this.#commandBuffer, op, anchorId, first, false, this.#refs, true);
     }
   }
 

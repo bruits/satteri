@@ -535,10 +535,11 @@ class HastVisitorContextImpl implements HastVisitorContext {
       if (getNodeId(n, this.#refs) === anchorId) throw selfInsertError(op);
     }
     this.removals.inserted(anchorId, content);
-    if (nodes.length === 1)
-      emitHastTree(this.#commandBuffer, op, anchorId, nodes[0]!, this.#refs, true);
-    else if (nodes.length > 1)
+    const first = nodes[0];
+    if (nodes.length > 1)
       emitHastSequence(this.#commandBuffer, STRUCTURAL_CMD[op], anchorId, nodes, this.#refs);
+    else if (first !== undefined)
+      emitHastTree(this.#commandBuffer, op, anchorId, first, this.#refs, true);
   }
 
   insertBefore(node: HastNode, newNode: HastContent | HastContent[]): void {
