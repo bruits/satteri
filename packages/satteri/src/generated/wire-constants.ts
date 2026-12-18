@@ -38,7 +38,6 @@ export const CMD_INSERT_AFTER = 0x06;
 export const CMD_PREPEND_CHILD = 0x07;
 export const CMD_APPEND_CHILD = 0x08;
 export const CMD_WRAP = 0x09;
-export const CMD_SET_TAIL = 0x0a;
 export const CMD_REPLACE = 0x0b;
 export const CMD_SET_PROPERTY = 0x0c;
 export const CMD_SET_CHILDREN = 0x0d;
@@ -47,6 +46,7 @@ export const CMD_SET_ATTRIBUTE = 0x0f;
 
 export const PAYLOAD_RAW = 0x10;
 export const PAYLOAD_OPSTREAM = 0x14;
+export const PAYLOAD_SEQUENCE = 0x15;
 
 export const RAW_LITERAL_BRACES = 0x01;
 

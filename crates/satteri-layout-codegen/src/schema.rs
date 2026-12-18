@@ -1285,11 +1285,6 @@ pub const COMMANDS: WireTable = WireTable {
         wc("CMD_PREPEND_CHILD", 0x07, ""),
         wc("CMD_APPEND_CHILD", 0x08, ""),
         wc("CMD_WRAP", 0x09, ""),
-        wc(
-            "CMD_SET_TAIL",
-            0x0a,
-            "payload is one node whose properties, attributes or align replace the target's",
-        ),
         wc("CMD_REPLACE", 0x0b, ""),
         wc(
             "CMD_SET_PROPERTY",
@@ -1329,6 +1324,11 @@ pub const PAYLOADS: WireTable = WireTable {
             "PAYLOAD_OPSTREAM",
             0x14,
             "[len: u32 LE][op bytes] — replayed straight into the arena",
+        ),
+        wc(
+            "PAYLOAD_SEQUENCE",
+            0x15,
+            "[count: u32 LE] then count × [PAYLOAD_RAW or PAYLOAD_OPSTREAM payload], one replacement spliced in order",
         ),
     ],
 };
