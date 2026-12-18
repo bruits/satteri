@@ -936,8 +936,8 @@ function dispatchMatches(
  * Walk a handle's arena in Rust, dispatch matched nodes to JS visitor functions,
  * and apply mutations back to the handle. No arena buffers cross NAPI.
  *
- * Returns how many nodes had edits dropped because they had left the tree by the
- * time the edits applied (the caller warns when non-zero), or a Promise of that
+ * Returns how many nodes had edits dropped because they had been removed or replaced
+ * by the time the edits applied (the caller warns when non-zero), or a Promise of that
  * count if any visitor is async.
  */
 export function visitHastHandle(

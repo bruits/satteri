@@ -48,7 +48,7 @@ export function releaseHandle(handle: AnyHandle, invalidateStubs: boolean): void
   dropHandle(handle);
 }
 
-/** `dropped` labels the nodes whose edits applied after they had left the tree. */
+/** `dropped` labels the nodes whose edits applied after they had been removed or replaced. */
 export function warnIfDroppedEdits(
   dropped: readonly string[] | null | undefined,
   plugin: { name?: string; options?: PluginOptions } | null | undefined,

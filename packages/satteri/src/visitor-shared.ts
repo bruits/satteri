@@ -189,8 +189,9 @@ function visitorResultError(visited: { type: string }, what: string, raw: boolea
 
 /** Joins node labels from Rust for a warning: "the paragraph at 3:1 and 2 more nodes". */
 export function listNodes(labels: readonly string[]): string {
-  if (labels.length === 1) return labels[0]!;
-  if (labels.length <= 3) return `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!}`;
+  const last = labels.at(-1) ?? "";
+  if (labels.length <= 1) return last;
+  if (labels.length <= 3) return `${labels.slice(0, -1).join(", ")} and ${last}`;
   return `${labels.slice(0, 2).join(", ")} and ${labels.length - 2} more nodes`;
 }
 

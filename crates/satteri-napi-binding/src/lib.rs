@@ -764,8 +764,8 @@ pub fn walk_mdast_handle<'env>(
 }
 
 /// Apply a command buffer to an MDAST handle in-place. Returns the labels of the
-/// nodes whose edits were dropped because the node had left the tree by the time
-/// they applied; the JS pipeline warns when there are any.
+/// nodes whose edits were dropped because the node had been removed or replaced by
+/// the time they applied; the JS pipeline warns when there are any.
 #[napi]
 pub fn apply_commands_to_mdast_handle(
     handle: &MdastHandle,
