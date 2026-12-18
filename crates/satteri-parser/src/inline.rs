@@ -218,9 +218,8 @@ impl DelimStack {
         self.max_bound = self.max_bound.max(bound);
         let m = (count % 3) as usize;
         if c == b'_' {
-            if both {
-                self.lower_bounds[Self::UNDERSCORE_BASE + m] = bound;
-            } else {
+            self.lower_bounds[Self::UNDERSCORE_BASE + m] = bound;
+            if !both {
                 self.lower_bounds[Self::UNDERSCORE_NOT_BOTH] = bound;
             }
         } else {

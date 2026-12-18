@@ -494,6 +494,12 @@ fn wikilinks_after_many_unclosed_brackets_stay_linear() {
 }
 
 #[test]
+fn underscore_closers_over_asterisk_openers_stay_linear() {
+    let run = "*a_ ".repeat(40_000);
+    assert_eq!(format!("<p>{}</p>\n", run.trim_end()), parse_to_html(&run));
+}
+
+#[test]
 fn many_unclosed_parenthesized_titles_stay_linear() {
     let unclosed = "[a](x (".repeat(4000);
     assert_eq!(
