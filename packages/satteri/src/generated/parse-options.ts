@@ -24,3 +24,4 @@ export const ENABLE_BREAKS = 1 << 25;
 export const ENABLE_CONTAINER_DIRECTIVE = 1 << 26;
 export const ENABLE_LEAF_DIRECTIVE = 1 << 27;
 export const ENABLE_TEXT_DIRECTIVE = 1 << 28;
+export const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 29;
