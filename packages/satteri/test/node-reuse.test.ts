@@ -1058,6 +1058,21 @@ test("a removed child listed again stays removed and the plugin is warned", () =
     "<blockquote>\n<p>q</p>\n</blockquote>\n",
   );
   expect(warn).toHaveBeenCalledTimes(1);
+  warn.mockClear();
+  const quiet = defineMdastPlugin({
+    name: "remove-then-insert-quietly",
+    options: { warnings: false },
+    paragraph: removeMdastParagraphA,
+    heading(node, ctx) {
+      const quote = ctx.parent(node).children[0];
+      const [a] = quote?.type === "blockquote" ? quote.children : [];
+      if (a) ctx.insertAfter(node, a);
+    },
+  });
+  expect(markdownToHtml("> a\n\n# h\n", { mdastPlugins: [quiet] }).html).toBe(
+    "<blockquote>\n</blockquote>\n<h1>h</h1>\n",
+  );
+  expect(warn).not.toHaveBeenCalled();
 });
 
 test("hast: a removed child listed again stays removed and the plugin is warned", () => {
@@ -2016,5 +2031,105 @@ test("adding children to a node that cannot hold any fails the compile", () => {
   });
   expect(() => markdownToHtml("---\n", { hastPlugins: [hast] })).toThrow(
     "the <hr> at 1:1 cannot hold children",
+  );
+});
+
+test("setting an empty child list on a node that cannot hold any changes nothing", () => {
+  const markdown = "a  \nb\n\n![x](y.png)\n\n---\n";
+  const hast = defineHastPlugin({
+    name: "filter-children",
+    element: {
+      filter: [],
+      visit(node, ctx) {
+        ctx.setField(node, "children", node.children.filter(() => true));
+      },
+    },
+  });
+  const mdast = defineMdastPlugin({
+    name: "empty-break-children",
+    thematicBreak(node, ctx) {
+      ctx.setField(node as never, "children", []);
+    },
+  });
+  const expected = markdownToHtml(markdown).html;
+  expect(markdownToHtml(markdown, { hastPlugins: [hast] }).html).toBe(expected);
+  expect(markdownToHtml(markdown, { mdastPlugins: [mdast] }).html).toBe(expected);
+});
+
+test("insertChildAt with a child at its own index leaves it there, as the DOM does", () => {
+  const mdast = defineMdastPlugin({
+    name: "child-to-own-index",
+    paragraph(node, ctx) {
+      const em = node.children[1];
+      if (em) ctx.insertChildAt(node, 1, [em, { type: "text", value: "Z" }]);
+    },
+  });
+  const hast = defineHastPlugin({
+    name: "hast-child-to-own-index",
+    element: {
+      filter: ["p"],
+      visit(node, ctx) {
+        const em = node.children[1];
+        if (em) ctx.insertChildAt(node, 1, em);
+      },
+    },
+  });
+  expect(markdownToHtml("a *b* c\n", { mdastPlugins: [mdast] }).html).toBe(
+    "<p>a <em>b</em>Z c</p>\n",
+  );
+  expect(markdownToHtml("a *b* c\n", { hastPlugins: [hast] }).html).toBe(
+    "<p>a <em>b</em> c</p>\n",
+  );
+});
+
+test("a field edit that a replacement of another type has no field for is dropped with a warning", () => {
+  const mdast = defineMdastPlugin({
+    name: "emphasize-then-upper",
+    paragraph(node, ctx) {
+      const [first] = node.children;
+      if (first?.type === "text") {
+        ctx.replaceNode(first, { type: "emphasis", children: [{ type: "text", value: "e" }] });
+      }
+    },
+    text(node, ctx) {
+      ctx.setField(node, "value", node.value.toUpperCase());
+    },
+  });
+  const hast = defineHastPlugin({
+    name: "bold-then-upper",
+    element: {
+      filter: ["p"],
+      visit(node, ctx) {
+        const [first] = node.children;
+        if (first?.type === "text") {
+          ctx.replaceNode(first, {
+            type: "element",
+            tagName: "b",
+            properties: {},
+            children: [{ type: "text", value: "e" }],
+          });
+        }
+      },
+    },
+    text(node, ctx) {
+      ctx.setField(node, "value", node.value.toUpperCase());
+    },
+  });
+  const warn = spyOnWarn();
+  expect(markdownToHtml("a\n", { mdastPlugins: [mdast] }).html).toBe("<p><em>e</em></p>\n");
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0]?.[0]).toContain('plugin "emphasize-then-upper" queued 1 mdast transform');
+  warn.mockClear();
+  expect(markdownToHtml("a\n", { hastPlugins: [hast] }).html).toBe("<p><b>e</b></p>\n");
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0]?.[0]).toContain('plugin "bold-then-upper" queued 1 hast transform');
+  const sameType = defineMdastPlugin({
+    name: "unknown-field",
+    text(node, ctx) {
+      ctx.setField(node as never, "url", "x");
+    },
+  });
+  expect(() => markdownToHtml("a\n", { mdastPlugins: [sameType] })).toThrow(
+    "cannot set property 'url' on a 'text' node",
   );
 });

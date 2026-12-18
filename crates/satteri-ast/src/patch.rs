@@ -24,6 +24,19 @@ pub enum PatchContent<K: ArenaKind> {
     Grafted(Vec<u32>),
 }
 
+impl<K: ArenaKind> PatchContent<K> {
+    /// Whether the content holds no node, as an empty `children` list does; grafted ids live in `arena`.
+    pub fn is_empty(&self, arena: &Arena<K>) -> bool {
+        let empty_root = |tree: &Arena<K>, id: u32| {
+            tree.get_node(id).node_type == K::ROOT_TAG && tree.get_children(id).is_empty()
+        };
+        match self {
+            PatchContent::Tree(tree) => tree.is_empty() || empty_root(tree, 0),
+            PatchContent::Grafted(ids) => ids.iter().all(|&id| empty_root(arena, id)),
+        }
+    }
+}
+
 impl<K: ArenaKind> From<Arena<K>> for PatchContent<K> {
     fn from(tree: Arena<K>) -> Self {
         PatchContent::Tree(tree)
@@ -272,6 +285,8 @@ const NONE: u32 = u32::MAX;
 pub struct PatchApplier {
     /// A removed node stays removed: content naming it later leaves it out.
     removed: FxHashSet<u32>,
+    /// Nodes a replacement of another type took over, so their old fields may be gone.
+    retyped: FxHashSet<u32>,
     lists: ChildLists,
     dropped: Vec<u32>,
 }
@@ -324,18 +339,23 @@ impl PatchApplier {
         Ok(true)
     }
 
-    /// Run an edit that leaves the tree's shape alone, such as a field write, if `node_id` is still in the tree.
+    /// Run a field write or other shape-preserving edit, dropping it if `node_id` left the tree or was retyped without that field.
     pub fn edit_node<K: ArenaKind>(
         &mut self,
         arena: &mut Arena<K>,
         node_id: u32,
         edit: impl FnOnce(&mut Arena<K>) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {
-        if in_tree(arena, node_id) {
-            edit(arena)
-        } else {
+        if !in_tree(arena, node_id) {
             self.dropped.push(node_id);
-            Ok(())
+            return Ok(());
+        }
+        match edit(arena) {
+            Err(CommandError::UnknownField { .. }) if self.retyped.contains(&node_id) => {
+                self.dropped.push(node_id);
+                Ok(())
+            }
+            result => result,
         }
     }
 
@@ -610,6 +630,9 @@ impl PatchApplier {
 
     /// `anchor` becomes `src` where it stands, keeping its id.
     fn take_over<K: ArenaKind>(&mut self, arena: &mut Arena<K>, anchor: u32, src: u32) {
+        if arena.get_node(anchor).node_type != arena.get_node(src).node_type {
+            self.retyped.insert(anchor);
+        }
         copy_fields(arena, anchor, src);
         let children = arena.get_children(src).to_vec();
         self.set(arena, anchor, &children);

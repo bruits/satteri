@@ -2053,7 +2053,6 @@ pub fn apply_mdast_commands_lenient_with_options(
 
             CMD_SET_CHILDREN => {
                 let node_id = reader.read_anchor(original_len)?;
-                reject_children_on_leaf(builder.arena_ref(), node_id, mdast_is_leaf)?;
                 let parent_type = builder.arena_ref().get_node(node_id).node_type;
                 let mut new_children = read_mdast_payload(
                     &mut reader,
@@ -2064,6 +2063,9 @@ pub fn apply_mdast_commands_lenient_with_options(
                     options,
                 )?;
                 normalize_mdast_raw_payload_for_parent(&mut new_children, parent_type);
+                if !new_children.is_empty(builder.arena_ref()) {
+                    reject_children_on_leaf(builder.arena_ref(), node_id, mdast_is_leaf)?;
+                }
                 applier.apply(
                     builder.arena_mut(),
                     &Patch::SetChildren {
@@ -2235,9 +2237,11 @@ pub fn apply_hast_commands_lenient(
 
             CMD_SET_CHILDREN => {
                 let node_id = reader.read_anchor(original_len)?;
-                reject_children_on_leaf(builder.arena_ref(), node_id, hast_is_leaf)?;
                 let new_children =
                     read_hast_payload(&mut reader, &mut builder, original_len, node_id, false)?;
+                if !new_children.is_empty(builder.arena_ref()) {
+                    reject_children_on_leaf(builder.arena_ref(), node_id, hast_is_leaf)?;
+                }
                 applier.apply(
                     builder.arena_mut(),
                     &Patch::SetChildren {
