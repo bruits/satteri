@@ -6,6 +6,21 @@ interface StubHost {
 
 const REAL_NODES = new WeakMap<object, Record<string, unknown>>();
 
+/** The node a stub has already built, if any. */
+export function builtNode(host: object): Record<string, unknown> | undefined {
+  return REAL_NODES.get(host);
+}
+
+// Stub fields must remain as immutable as the frozen nodes they expose.
+export function settleStubField(host: object, key: string, value: unknown): void {
+  Object.defineProperty(host, key, {
+    value,
+    writable: false,
+    enumerable: true,
+    configurable: false,
+  });
+}
+
 // Share getters across stubs to avoid allocating a closure for every field of every node.
 const FIELD_GETTERS = new Map<string, (this: StubHost) => unknown>();
 
@@ -19,13 +34,7 @@ function fieldGetter(key: string): (this: StubHost) => unknown {
         REAL_NODES.set(this, real);
       }
       const value = real[key];
-      // Stub fields must remain as immutable as the frozen nodes they expose.
-      Object.defineProperty(this, key, {
-        value,
-        writable: false,
-        enumerable: true,
-        configurable: false,
-      });
+      settleStubField(this, key, value);
       return value;
     };
     FIELD_GETTERS.set(key, getter);
@@ -36,10 +45,15 @@ function fieldGetter(key: string): (this: StubHost) => unknown {
 export type StubDescriptorEntry = readonly [string, PropertyDescriptor];
 
 // Individual defineProperty calls avoid the descriptor-map validation cost of defineProperties.
-export function stubDescriptors(fields: readonly string[]): readonly StubDescriptorEntry[] {
+// `getters` replaces the shared getter of a field that can be read without building the node.
+export function stubDescriptors(
+  fields: readonly string[],
+  getters: Readonly<Record<string, () => unknown>> = {},
+): readonly StubDescriptorEntry[] {
   const entries: StubDescriptorEntry[] = [];
   for (const key of [...fields, "position", "data"]) {
-    entries.push([key, { get: fieldGetter(key), enumerable: true, configurable: true }]);
+    const get = getters[key] ?? fieldGetter(key);
+    entries.push([key, { get, enumerable: true, configurable: true }]);
   }
   return entries;
 }

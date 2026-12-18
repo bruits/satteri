@@ -1,18 +1,17 @@
 import {
+  builtNode,
   flatByTag,
   installStubDescriptors,
+  settleStubField,
   stubDescriptors,
   type StubDescriptorEntry,
 } from "../child-stub.js";
-import type { LazyChildResolver } from "../lazy-child-resolver.js";
-import type { HastNode } from "../types.js";
-import { HAST_ELEMENT, type HastReader } from "./hast-reader.js";
+import { HAST_ELEMENT } from "./hast-reader.js";
+import type { HastLazyChildResolver } from "./hast-walk.js";
 import { NAME_TO_TYPE, TYPE_NAMES } from "./generated/node-types.js";
 import { HAST_CONTAINER_TYPES } from "./hast-materializer.js";
 import { TEMPLATE_CHILD_FLAG } from "../generated/wire-constants.js";
 import type { NodeRefs } from "../visitor-shared.js";
-
-type HastResolver = LazyChildResolver<HastReader, HastNode>;
 
 const N = NAME_TO_TYPE;
 
@@ -41,21 +40,34 @@ function stubFields(nodeType: number): string[] {
   return fields;
 }
 
+// An element's kind is its tagName, so reading it skips the snapshot and node build the other fields need.
+function tagNameGetter(this: HastChildStub): unknown {
+  const real = builtNode(this);
+  const value = real === undefined ? this._readTagName() : real.tagName;
+  settleStubField(this, "tagName", value);
+  return value;
+}
+
+const ARENA_READ_GETTERS = { tagName: tagNameGetter };
+
 const HAST_STUB_DESCRIPTORS: (readonly StubDescriptorEntry[] | undefined)[] = [];
 for (const tag of Object.keys(HAST_STUB_FIELDS)) {
   const nodeType = Number(tag);
-  HAST_STUB_DESCRIPTORS[nodeType] = stubDescriptors(stubFields(nodeType));
+  HAST_STUB_DESCRIPTORS[nodeType] = stubDescriptors(stubFields(nodeType), ARENA_READ_GETTERS);
 }
-HAST_STUB_DESCRIPTORS[TEMPLATE_CHILD] = stubDescriptors([...stubFields(HAST_ELEMENT), "content"]);
+HAST_STUB_DESCRIPTORS[TEMPLATE_CHILD] = stubDescriptors(
+  [...stubFields(HAST_ELEMENT), "content"],
+  ARENA_READ_GETTERS,
+);
 
 const FALLBACK_DESCRIPTORS = stubDescriptors([]);
 
 export class HastChildStub {
-  readonly #resolver: HastResolver;
+  readonly #resolver: HastLazyChildResolver;
   readonly #id: number;
   type: string;
 
-  constructor(resolver: HastResolver, id: number, nodeType: number) {
+  constructor(resolver: HastLazyChildResolver, id: number, nodeType: number) {
     this.#resolver = resolver;
     this.#id = id;
     this.type = TYPE_NAME_BY_TAG[nodeType] ?? `unknown(${nodeType})`;
@@ -75,5 +87,10 @@ export class HastChildStub {
   /** @internal */
   _materialize(): object {
     return this.#resolver.materializeOne(this.#id);
+  }
+
+  /** @internal */
+  _readTagName(): string | null {
+    return this.#resolver.tagNameOf(this.#id);
   }
 }
