@@ -33,6 +33,16 @@ const filteredHastPlugin = defineHastPlugin({
   },
 });
 
+const childTagsHastPlugin = defineHastPlugin({
+  name: "child-tags",
+  element: {
+    filter: ["p"],
+    visit(node) {
+      for (const child of node.children) if (child.type === "element") void child.tagName;
+    },
+  },
+});
+
 const mutatingHastPlugin = defineHastPlugin({
   name: "mutating",
   element: {
@@ -138,6 +148,10 @@ describe("markdownToHtml", () => {
 
   bench("filtered HAST plugin ([a] only)", () => {
     markdownToHtml(MARKDOWN, { hastPlugins: [filteredHastPlugin] });
+  });
+
+  bench("HAST plugin reading child tagNames ([p] only)", () => {
+    markdownToHtml(MARKDOWN, { hastPlugins: [childTagsHastPlugin] });
   });
 
   bench("mutating HAST plugin (set id on headings)", () => {

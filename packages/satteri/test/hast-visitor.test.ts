@@ -10,7 +10,7 @@ import {
   getHandleSource,
 } from "../src/index.js";
 import { defineHastPlugin } from "../src/plugin.js";
-import { dropHandle, markdownToHtml } from "../src/index.js";
+import { dropHandle, markdownToHast, markdownToHtml } from "../src/index.js";
 import { collect } from "./fixtures.js";
 import type { HastNode } from "../src/hast/hast-materializer.js";
 import type {
@@ -18,7 +18,7 @@ import type {
   HastParentContent,
   HastVisitorContext,
 } from "../src/hast/hast-visitor.js";
-import type { Element, ElementContent, Text } from "hast";
+import type { Element, ElementContent, Root, RootContent, Text } from "hast";
 import type { Position } from "unist";
 
 function setup(source = "# Hello\n\nWorld") {
@@ -1960,4 +1960,171 @@ test("parent throws on plugin-built nodes, which have no id here", () => {
   });
   visitHastHandle(handle, plugin, resolveSubscriptions(plugin), source, undefined);
   expect(error?.message).toMatch(/is not in the tree being edited/);
+});
+
+function childTags(node: { readonly children: readonly (RootContent | ElementContent)[] }) {
+  return node.children.flatMap((child) => (child.type === "element" ? [child.tagName] : []));
+}
+
+describe("visitHastHandle - a child element's tagName", () => {
+  // Multibyte text ahead of the tags sets byte and UTF-16 string offsets apart.
+  const mixed = "Café 😀 *em* **strong** [link](/x) <kbd>k</kbd> <my-widget>w</my-widget>";
+  const features = { rawHtml: true };
+
+  test("matches the tagName of the built node", () => {
+    let read: string[] = [];
+    const plugin = defineHastPlugin({
+      name: "read-child-tags",
+      element: {
+        filter: ["p"],
+        visit(node) {
+          read = childTags(node);
+        },
+      },
+    });
+    markdownToHtml(mixed, { features, hastPlugins: [plugin] });
+    const built = childTags((markdownToHast(mixed, { features }) as Root).children[0] as Element);
+    expect(built).toEqual(["em", "strong", "a", "kbd", "my-widget"]);
+    expect(read).toEqual(built);
+  });
+
+  test("reads a tag name that is not ASCII, from the tree or from a pass snapshot", () => {
+    let fromTree: string[] = [];
+    let fromSnapshot: string[] = [];
+    const rename = defineHastPlugin({
+      name: "rename-em",
+      element: {
+        filter: ["em"],
+        visit(node, ctx) {
+          ctx.setField(node, "tagName", "x-élément");
+        },
+      },
+    });
+    const readFromTree = defineHastPlugin({
+      name: "read-from-tree",
+      element: {
+        filter: ["p"],
+        visit(node) {
+          fromTree = childTags(node);
+        },
+      },
+    });
+    const readFromSnapshot = defineHastPlugin({
+      name: "read-from-snapshot",
+      element: {
+        filter: ["p"],
+        visit(node, ctx) {
+          const children = node.children;
+          // Takes the pass snapshot after the stubs exist, so their tagName reads go through it.
+          ctx.parent(node);
+          fromSnapshot = childTags({ children });
+        },
+      },
+    });
+    markdownToHtml(mixed, { features, hastPlugins: [rename, readFromTree, readFromSnapshot] });
+    expect(fromTree).toEqual(["x-élément", "strong", "a", "kbd", "my-widget"]);
+    expect(fromSnapshot).toEqual(fromTree);
+  });
+
+  test("reads the root's children in before and after", () => {
+    const tags: Record<string, string[]> = {};
+    const plugin = defineHastPlugin({
+      name: "root-child-tags",
+      before(root) {
+        tags.before = childTags(root);
+      },
+      after(root) {
+        tags.after = childTags(root);
+      },
+    });
+    markdownToHtml("# Hello\n\nWorld\n\n---", { hastPlugins: [plugin] });
+    expect(tags).toEqual({ before: ["h1", "p", "hr"], after: ["h1", "p", "hr"] });
+  });
+
+  test("reads a <template> child, whose content stays readable", () => {
+    let read: [string, string | undefined] | undefined;
+    const plugin = defineHastPlugin({
+      name: "template-child",
+      element: {
+        filter: ["div"],
+        visit(node) {
+          const child = node.children[0];
+          if (child?.type === "element") read = [child.tagName, child.content?.type];
+        },
+      },
+    });
+    markdownToHtml("<div><template><p>Hi</p></template></div>", {
+      features,
+      hastPlugins: [plugin],
+    });
+    expect(read).toEqual(["template", "root"]);
+  });
+
+  test("agrees with the node's other fields, whichever is read first", () => {
+    const { handle, source } = setup("[one](/x) [two](/y)");
+    const seen: unknown[] = [];
+    let first: Element | undefined;
+    const plugin = defineHastPlugin({
+      name: "tag-then-fields",
+      element: {
+        filter: ["p"],
+        visit(node) {
+          const [a, , b] = node.children as Element[];
+          first = a;
+          seen.push(a!.tagName, a!.properties.href, (a!.children[0] as Text).value);
+          seen.push(b!.properties.href, b!.tagName, (b!.children[0] as Text).value);
+        },
+      },
+    });
+    visitHastHandle(handle, plugin, resolveSubscriptions(plugin), source, undefined);
+    expect(seen).toEqual(["a", "/x", "one", "/y", "a", "two"]);
+    // Like every other stub field, it settles as an immutable own value.
+    expect(Object.getOwnPropertyDescriptor(first, "tagName")).toEqual({
+      value: "a",
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+  });
+
+  // Reading only tagName takes no snapshot, so it no longer keeps a retained child's other fields readable.
+  test("reading only a child's tagName does not pin the pass snapshot", () => {
+    const { handle, source } = setup("# Hello *world*");
+    let retained: ElementContent[] = [];
+    const plugin = defineHastPlugin({
+      name: "retain-after-tag-read",
+      element: {
+        filter: ["h1"],
+        visit(node, ctx) {
+          retained = node.children;
+          expect(retained[1]?.type === "element" && retained[1].tagName).toBe("em");
+          ctx.setProperty(node, "id", "x");
+        },
+      },
+    });
+    visitHastHandle(handle, plugin, resolveSubscriptions(plugin), source, undefined);
+    const stub = retained[1]!;
+    expect(stub.type === "element" && stub.tagName).toBe("em");
+    expect(() => stub.type === "element" && stub.children).toThrow(
+      /retained past its visitor pass/,
+    );
+  });
+
+  test("a child's tagName first read after the tree changed throws, never reading the new tree", () => {
+    const { handle, source } = setup("# Hello *world*");
+    let retained: ElementContent[] = [];
+    const plugin = defineHastPlugin({
+      name: "retain-unread",
+      element: {
+        filter: ["h1"],
+        visit(node, ctx) {
+          retained = node.children;
+          ctx.replaceNode(node, { type: "element", tagName: "h2", properties: {}, children: [] });
+        },
+      },
+    });
+    visitHastHandle(handle, plugin, resolveSubscriptions(plugin), source, undefined);
+    const stub = retained[1]!;
+    expect(() => stub.type === "element" && stub.tagName).toThrow(/retained past its visitor pass/);
+  });
 });

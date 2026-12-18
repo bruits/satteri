@@ -1,6 +1,10 @@
-import { parseEsm as napiParseEsm, parseExpression as napiParseExpression } from "#binding";
+import {
+  elementTagNameHandle,
+  parseEsm as napiParseEsm,
+  parseExpression as napiParseExpression,
+} from "#binding";
 import type { Program } from "estree-jsx";
-import type { AnyHandle } from "../handles.js";
+import type { AnyHandle, HastHandle } from "../handles.js";
 import {
   LazyChildResolver,
   registerEpochCacheSlot,
@@ -382,9 +386,16 @@ export function readMatchedNode(
 
 const HAST_EPOCH_CACHE = registerEpochCacheSlot(new WeakMap<AnyHandle, EpochCache<HastReader>>());
 
-export class HastLazyChildResolver extends LazyChildResolver<HastReader, HastNode> {
+export class HastLazyChildResolver extends LazyChildResolver<HastReader, HastNode, HastHandle> {
   protected override cacheSlot() {
     return HAST_EPOCH_CACHE;
+  }
+
+  tagNameOf(nodeId: number): string | null {
+    // An existing snapshot holds the same tree and needs no native call.
+    const reader = this.existingReader();
+    if (reader !== undefined) return reader.getTagName(nodeId);
+    return elementTagNameHandle(this.liveHandle(), nodeId);
   }
 
   protected override createReader(wire: Uint8Array): HastReader {

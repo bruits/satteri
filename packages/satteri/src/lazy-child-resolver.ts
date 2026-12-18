@@ -49,14 +49,14 @@ export interface EpochCache<TReader> {
 }
 
 // Subclasses keep the per-node materialization path free of closures.
-export abstract class LazyChildResolver<TReader, TNode> {
-  #handle: AnyHandle;
+export abstract class LazyChildResolver<TReader, TNode, THandle extends AnyHandle = AnyHandle> {
+  #handle: THandle;
   #epoch: number;
   readonly refs: NodeRefs;
   /** Strong pin: retained nodes keep their pass snapshot alive after later epochs evict the slot. */
   #cache: EpochCache<TReader> | undefined;
 
-  constructor(handle: AnyHandle) {
+  constructor(handle: THandle) {
     this.#handle = handle;
     this.#epoch = HANDLE_EPOCHS.get(handle) ?? 0;
     this.refs = nodeRefsOfHandle(handle);
@@ -68,30 +68,22 @@ export abstract class LazyChildResolver<TReader, TNode> {
   protected abstract readChildIds(reader: TReader, nodeId: number): number[];
   protected abstract cacheSlot(): WeakMap<AnyHandle, EpochCache<TReader>>;
 
+  #currentCache(): EpochCache<TReader> | undefined {
+    if (this.#cache !== undefined) return this.#cache;
+    const cache = this.cacheSlot().get(this.#handle);
+    return cache !== undefined && cache.epoch === this.#epoch ? cache : undefined;
+  }
+
   #ensureCache(): EpochCache<TReader> {
-    let cache = this.#cache;
-    if (cache !== undefined) return cache;
-    const slot = this.cacheSlot();
-    cache = slot.get(this.#handle);
-    if (cache !== undefined && cache.epoch === this.#epoch) {
-      this.#cache = cache;
-      return cache;
+    let cache = this.#currentCache();
+    if (cache === undefined) {
+      cache = {
+        epoch: this.#epoch,
+        reader: this.createReader(serializeHandle(this.liveHandle())),
+      };
+      this.cacheSlot().set(this.#handle, cache);
     }
-    // Snapshot only within the captured epoch; later arenas may assign these IDs to different nodes.
-    if ((HANDLE_EPOCHS.get(this.#handle) ?? 0) !== this.#epoch) {
-      throw new Error(
-        "Cannot read node content: this node was retained past its visitor pass " +
-          "and the tree has changed since. Reading a child node's field (or calling " +
-          "ctx.parent()) during the pass pins the pass snapshot; eager fields like " +
-          "tagName or properties do not. Or copy the data you need before the pass ends.",
-      );
-    }
-    cache = {
-      epoch: this.#epoch,
-      reader: this.createReader(serializeHandle(this.#handle)),
-    };
     this.#cache = cache;
-    slot.set(this.#handle, cache);
     return cache;
   }
 
@@ -99,10 +91,28 @@ export abstract class LazyChildResolver<TReader, TNode> {
     return this.#ensureCache().reader;
   }
 
+  /** A snapshot of the tree this pass sees, if one exists; never takes or pins one. */
+  protected existingReader(): TReader | undefined {
+    return this.#currentCache()?.reader;
+  }
+
+  /** The arena itself, for reads that skip the snapshot. */
+  protected liveHandle(): THandle {
+    // Read only within the captured epoch; later arenas may assign these IDs to different nodes.
+    if ((HANDLE_EPOCHS.get(this.#handle) ?? 0) !== this.#epoch) {
+      throw new Error(
+        "Cannot read node content: this node was retained past its visitor pass " +
+          "and the tree has changed since. Reading a child node's fields other than " +
+          "type and tagName (or calling ctx.parent()) during the pass pins the pass " +
+          "snapshot; a visited node's own fields, like tagName or properties, do not. " +
+          "Or copy the data you need before the pass ends.",
+      );
+    }
+    return this.#handle;
+  }
+
   hasHotSnapshot(): boolean {
-    if (this.#cache !== undefined) return true;
-    const cache = this.cacheSlot().get(this.#handle);
-    return cache !== undefined && cache.epoch === this.#epoch;
+    return this.#currentCache() !== undefined;
   }
 
   materializeOne(nodeId: number): TNode {

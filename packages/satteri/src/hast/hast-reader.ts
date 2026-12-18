@@ -175,6 +175,15 @@ export class HastReader {
     return this.#typeDataB + (u32[w + W_DATA_OFFSET] ?? 0);
   }
 
+  /** An element's tag name, or null when the node is not an element. */
+  getTagName(nodeId: number): string | null {
+    if (this.getNodeType(nodeId) !== HAST_ELEMENT) return null;
+    const at = this.#typeDataAt(nodeId, 16);
+    if (at === -1) return "";
+    const w = at >> 2;
+    return this.getString(this.#u32[w] ?? 0, this.#u32[w + 1] ?? 0);
+  }
+
   /** A zero-length element name represents an MDX fragment. */
   getMdxJsxElementData(nodeId: number): {
     name: string | null;

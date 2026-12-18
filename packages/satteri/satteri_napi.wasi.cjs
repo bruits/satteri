@@ -126,6 +126,7 @@ module.exports.createMdxHastHandle = __napiModule.exports.createMdxHastHandle
 module.exports.createMdxHastHandleWithFrontmatter = __napiModule.exports.createMdxHastHandleWithFrontmatter
 module.exports.createMdxMdastHandle = __napiModule.exports.createMdxMdastHandle
 module.exports.dropHandle = __napiModule.exports.dropHandle
+module.exports.elementTagNameHandle = __napiModule.exports.elementTagNameHandle
 module.exports.getHandleSource = __napiModule.exports.getHandleSource
 module.exports.getMdastFrontmatter = __napiModule.exports.getMdastFrontmatter
 module.exports.getNodeData = __napiModule.exports.getNodeData

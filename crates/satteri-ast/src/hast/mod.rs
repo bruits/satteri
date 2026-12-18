@@ -42,6 +42,22 @@ pub fn is_template<K: ArenaKind>(doc: &Document<'_, K>, node_id: u32) -> bool {
     data.len() >= 16 && doc.get_str(codec::decode_element_tag(data)) == "template"
 }
 
+/// The tag name of a HAST element, or `None` when the node is not an element.
+#[must_use]
+pub fn element_tag_name<'d>(doc: &'d Document<'_, Hast>, node_id: u32) -> Option<&'d str> {
+    let node = doc.nodes.get(node_id as usize)?;
+    if node.node_type != HastNodeType::Element as u8 {
+        return None;
+    }
+    let data = doc.get_type_data(node_id);
+    // An element without the 16-byte header materializes with an empty tag name in JS.
+    Some(if data.len() >= 16 {
+        doc.get_str(codec::decode_element_tag(data))
+    } else {
+        ""
+    })
+}
+
 /// The root holding a `<template>`'s content, stored as the element's last child.
 #[must_use]
 pub fn template_content<K: ArenaKind>(doc: &Document<'_, K>, element: u32) -> Option<u32> {
@@ -82,4 +98,33 @@ pub fn text_content(arena: &satteri_arena::Arena<satteri_arena::Hast>, node_id: 
         },
         is_template_content,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use satteri_arena::ArenaBuilder;
+
+    use super::*;
+
+    #[test]
+    fn element_tag_name_reads_elements_only() {
+        let mut b = ArenaBuilder::<Hast>::new(String::new());
+        b.open_node(HastNodeType::Root as u8);
+        b.open_node(HastNodeType::Element as u8);
+        let tag = b.alloc_string("my-élément");
+        b.set_data_current(&codec::encode_element_data(tag, &[]));
+        b.open_node(HastNodeType::Text as u8);
+        let value = b.alloc_string("hello");
+        b.set_data_current(&codec::encode_text_data(value));
+        b.close_node();
+        b.close_node();
+        b.close_node();
+        let arena = b.finish();
+
+        assert_eq!(element_tag_name(&arena, 1), Some("my-élément"));
+        assert_eq!(element_tag_name(&arena, 0), None);
+        assert_eq!(element_tag_name(&arena, 2), None);
+        // An id past the arena (a stale or foreign id) must not panic across the binding.
+        assert_eq!(element_tag_name(&arena, 3), None);
+    }
 }

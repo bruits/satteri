@@ -1360,6 +1360,16 @@ pub fn text_content_handle(handle: &HastHandle, node_id: u32) -> Result<String> 
     Ok(satteri_ast::hast::text_content(&arena, node_id))
 }
 
+/// Read the tag name of one HAST element, without serializing the arena.
+/// Returns null when the node is not an element.
+#[napi]
+pub fn element_tag_name_handle(handle: &HastHandle, node_id: u32) -> Result<Option<String>> {
+    let arena = handle
+        .lock()
+        .map_err(|e| napi::Error::from_reason(format!("lock: {e}")))?;
+    Ok(satteri_ast::hast::element_tag_name(&arena, node_id).map(str::to_owned))
+}
+
 /// Options for `mdast_text_content_handle`, matching `mdast-util-to-string`.
 #[napi(object)]
 pub struct JsTextContentOptions {
