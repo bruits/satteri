@@ -1,4 +1,5 @@
 ---
+cargo/satteri-ast: patch
 npm/satteri: patch
 ---
 
