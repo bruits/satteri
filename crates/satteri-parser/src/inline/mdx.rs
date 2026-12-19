@@ -78,7 +78,7 @@ impl Inlines {
             &mut self.mdx.allocator,
             &mut self.mdx.errors,
         );
-        self.mdx.tag(ctx.source, b, &tag, at, false);
+        self.mdx.tag(b, &tag, at, false);
     }
 
     #[inline(never)]
@@ -144,9 +144,9 @@ impl Inlines {
     }
 
     #[inline(always)]
-    pub(super) fn mdx_drain(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'_, Mdast>) {
+    pub(super) fn mdx_drain(&mut self, _: &Ctx<'_>, b: &mut DocumentBuilder<'_, Mdast>) {
         if self.mdx.has_open() {
-            self.mdx.drain(ctx.source, b);
+            self.mdx.drain(b);
         }
     }
 }

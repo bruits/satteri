@@ -1785,3 +1785,24 @@ fn many_unclosed_inline_expressions_stay_linear() {
         .collect();
     assert_eq!(errors, expected);
 }
+
+#[test]
+fn many_mismatched_closing_tags_stay_linear() {
+    let input = "<a></b>".repeat(10_000);
+    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
+    assert_eq!(satteri_ast::mdast_to_html(&arena), "\n".repeat(9_999));
+    let expected: Vec<_> = (0..10_000)
+        .map(|i| {
+            let message = format!(
+                "Unexpected closing tag `</b>`, expected corresponding closing tag for `<a>` (1:{})",
+                7 * i + 1
+            );
+            (7 * i + 3, message)
+        })
+        .collect();
+    let errors: Vec<_> = errors
+        .into_iter()
+        .map(|error| (error.offset, error.message))
+        .collect();
+    assert_eq!(errors, expected);
+}

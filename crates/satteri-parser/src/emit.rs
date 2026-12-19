@@ -194,7 +194,7 @@ pub(crate) fn emit<'a>(
             Kind::Close => {
                 #[cfg(feature = "mdx")]
                 if inlines.mdx.has_open() {
-                    inlines.mdx.drain(source, &mut b);
+                    inlines.mdx.drain(&mut b);
                 }
                 b.close_node();
             }
