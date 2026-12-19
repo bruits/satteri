@@ -28,8 +28,7 @@ pub struct LineIndex<'a> {
     /// `line_offsets`. Empty when `all_ascii` is true (the byte offset is the
     /// UTF-16 offset everywhere, so no lookup needs it).
     line_meta: Vec<LineMeta>,
-    /// [`utf16_blocks`] of the source, built on the first column lookup far from the previous one.
-    blocks: OnceLock<Vec<(u32, u32)>>,
+    blocks: OnceLock<Utf16Blocks>,
     /// True when the entire source is ASCII — every lookup short-circuits
     /// without consulting `line_meta`.
     all_ascii: bool,
@@ -95,24 +94,6 @@ impl<'a> LineIndex<'a> {
             // No per-line meta means byte offsets equal UTF-16 offsets.
             None => self.line_offsets.get(idx).copied().unwrap_or(0) + (col - 1),
         }
-    }
-
-    /// UTF-16 offset of any byte offset, counted on from the last block before it that holds a multi-byte character.
-    fn utf16_offset_of(&self, offset: u32) -> u32 {
-        let blocks = self.blocks.get_or_init(|| utf16_blocks(self.source));
-        let i = blocks.partition_point(|&(start, _)| start <= offset);
-        let Some(&(start, shrink_after)) = i.checked_sub(1).map(|i| &blocks[i]) else {
-            return offset;
-        };
-        if offset - start >= 64 {
-            return offset.wrapping_sub(shrink_after);
-        }
-        let shrink_before = i.checked_sub(2).map_or(0, |i| blocks[i].1);
-        start
-            .wrapping_sub(shrink_before)
-            .wrapping_add(utf16_len_bytes(
-                &self.source[start as usize..offset as usize],
-            ))
     }
 }
 
@@ -245,39 +226,61 @@ const FAR: u32 = 128;
 #[inline(never)]
 fn far_utf16_col(index: &LineIndex<'_>, line: usize, offset: u32) -> u32 {
     index
-        .utf16_offset_of(offset)
+        .blocks
+        .get_or_init(|| Utf16Blocks::new(index.source))
+        .utf16_offset(index.source, offset)
         .wrapping_sub(index.line_meta[line].utf16_offset)
 }
 
 /// Start of each 64-byte block holding a continuation or 4-byte lead byte, with [`LineScan::shrink`] after it.
-fn utf16_blocks(bytes: &[u8]) -> Vec<(u32, u32)> {
-    let mut blocks = Vec::new();
-    let mut shrink = 0u32;
-    let mut add = |base: usize, block: &[u8; 64]| {
-        if block.is_ascii() {
-            return;
+pub(crate) struct Utf16Blocks(Vec<(u32, u32)>);
+
+impl Utf16Blocks {
+    pub(crate) fn new(bytes: &[u8]) -> Self {
+        let mut blocks = Vec::new();
+        let mut shrink = 0u32;
+        let mut add = |base: usize, block: &[u8; 64]| {
+            if block.is_ascii() {
+                return;
+            }
+            let (continuation, astral_lead) = utf16_masks(block);
+            if continuation | astral_lead != 0 {
+                shrink = shrink
+                    .wrapping_add(continuation.count_ones())
+                    .wrapping_sub(astral_lead.count_ones());
+                blocks.push((base as u32, shrink));
+            }
+        };
+        let mut chunks = bytes.chunks_exact(64);
+        let mut base = 0;
+        for block in &mut chunks {
+            add(base, block.try_into().unwrap());
+            base += 64;
         }
-        let (continuation, astral_lead) = utf16_masks(block);
-        if continuation | astral_lead != 0 {
-            shrink = shrink
-                .wrapping_add(continuation.count_ones())
-                .wrapping_sub(astral_lead.count_ones());
-            blocks.push((base as u32, shrink));
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
+            let mut padded = [0u8; 64];
+            padded[..rest.len()].copy_from_slice(rest);
+            add(base, &padded);
         }
-    };
-    let mut chunks = bytes.chunks_exact(64);
-    let mut base = 0;
-    for block in &mut chunks {
-        add(base, block.try_into().unwrap());
-        base += 64;
+        Self(blocks)
     }
-    let rest = chunks.remainder();
-    if !rest.is_empty() {
-        let mut padded = [0u8; 64];
-        padded[..rest.len()].copy_from_slice(rest);
-        add(base, &padded);
+
+    /// UTF-16 length of `source[..offset]`, also for an offset inside a character.
+    pub(crate) fn utf16_offset(&self, source: &[u8], offset: u32) -> u32 {
+        let blocks = &self.0;
+        let i = blocks.partition_point(|&(start, _)| start <= offset);
+        let Some(&(start, shrink_after)) = i.checked_sub(1).map(|i| &blocks[i]) else {
+            return offset;
+        };
+        if offset - start >= 64 {
+            return offset.wrapping_sub(shrink_after);
+        }
+        let shrink_before = i.checked_sub(2).map_or(0, |i| blocks[i].1);
+        start
+            .wrapping_sub(shrink_before)
+            .wrapping_add(utf16_len_bytes(&source[start as usize..offset as usize]))
     }
-    blocks
 }
 
 /// Byte index of the last byte of every line ending in `bytes`. CommonMark

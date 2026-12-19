@@ -1,4 +1,4 @@
-use crate::line_index::scan_lines;
+use crate::line_index::{Utf16Blocks, scan_lines};
 use crate::{ArenaKind, ArenaNode, Document, NodePosition, StringRef, TypeDataWriter};
 
 /// Builder for an owned arena. Borrowed documents use the same builder and node layout.
@@ -15,8 +15,7 @@ pub struct DocumentBuilder<'a, K: ArenaKind> {
     line_is_ascii: Vec<bool>,
     /// Where the last non-ASCII lookup landed; plugins hand positions back in document order.
     column_cursor: ColumnCursor,
-    /// A character start about every 64 bytes with its UTF-16 offset, built on the first far lookup.
-    checkpoints: Vec<(u32, u32)>,
+    utf16_blocks: Option<Utf16Blocks>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -60,7 +59,7 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
             line_starts: Vec::new(),
             line_is_ascii: Vec::new(),
             column_cursor: ColumnCursor::default(),
-            checkpoints: Vec::new(),
+            utf16_blocks: None,
         }
     }
 
@@ -204,7 +203,7 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
         };
         // Counting from the line start or a distant cursor each time is quadratic on a long line.
         if target - units > FAR {
-            return self.offset_from_checkpoint(line, column, start, end);
+            return self.far_source_offset(line, target, start, end);
         }
         for (index, ch) in source[from as usize..end as usize].char_indices() {
             if units == target {
@@ -221,46 +220,37 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
         (units == target).then_some(end)
     }
 
-    /// Moves the cursor to the last checkpoint before the column, near enough for the lookup to count on from it.
     #[cold]
     #[inline(never)]
-    fn offset_from_checkpoint(
-        &mut self,
-        line: u32,
-        column: u32,
-        start: u32,
-        end: u32,
-    ) -> Option<u32> {
-        let source = self.arena.source();
-        if self.checkpoints.is_empty() {
-            let (mut units, mut next) = (0, 0);
-            for (i, ch) in source.char_indices() {
-                if i >= next {
-                    self.checkpoints.push((i as u32, units));
-                    next = i + 64;
-                }
-                units += ch.len_utf16() as u32;
+    fn far_source_offset(&mut self, line: u32, target: u32, start: u32, end: u32) -> Option<u32> {
+        let text = self.arena.source();
+        let source = text.as_bytes();
+        let blocks = self
+            .utf16_blocks
+            .get_or_insert_with(|| Utf16Blocks::new(source));
+        let goal = blocks.utf16_offset(source, start).checked_add(target)?;
+        let (mut low, mut high) = (start, end);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if blocks.utf16_offset(source, mid) < goal {
+                low = mid + 1;
+            } else {
+                high = mid;
             }
         }
-        let (offset, units) =
-            self.checkpoints[self.checkpoints.partition_point(|&(o, _)| o <= start) - 1];
-        let line_units = units
-            + source[offset as usize..start as usize]
-                .encode_utf16()
-                .count() as u32;
-        let goal = line_units + column - 1;
-        let (offset, units) =
-            self.checkpoints[self.checkpoints.partition_point(|&(_, u)| u <= goal) - 1];
-        // A column on the line has a checkpoint after the line start and within FAR units before it.
-        if offset <= start || offset > end || goal - units > FAR {
+        let mut offset = low;
+        while !text.is_char_boundary(offset as usize) {
+            offset += 1;
+        }
+        if blocks.utf16_offset(source, offset) != goal {
             return None;
         }
         self.column_cursor = ColumnCursor {
             line,
-            units: units - line_units,
+            units: target,
             offset,
         };
-        self.source_offset_at(line, column)
+        Some(offset)
     }
 
     fn index_lines(&mut self) {
