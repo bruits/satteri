@@ -468,3 +468,12 @@ fn many_unclosed_parenthesized_titles_stay_linear() {
         parse_to_html(&format!("{unclosed}\n\n[b](y (t))\n"))
     );
 }
+
+#[test]
+fn many_consecutive_reference_definitions_stay_linear() {
+    let definitions = "[a]: u\n".repeat(100_000);
+    assert_eq!(
+        "<p><a href=\"u\">a</a></p>\n",
+        parse_to_html(&format!("{definitions}[a]\n"))
+    );
+}
