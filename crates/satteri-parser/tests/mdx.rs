@@ -1817,3 +1817,25 @@ fn many_inline_tags_on_one_line_stay_linear() {
     );
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn lazy_line_inside_flow_attribute_expression_is_an_error() {
+    let lazy_expression = "Unexpected lazy line in expression in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
+    let lazy_tag = "Unexpected lazy line in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
+    let unclosed = "Expected a closing tag for `<a>` (1:2) before the end of `paragraph`";
+    let cases: [(&str, &[(usize, &str)]); 5] = [
+        ("><a b={\n}>", &[(1, unclosed), (8, lazy_expression)]),
+        ("> <a b={1\n}/>", &[(10, lazy_expression)]),
+        ("> - <a b={\n> }/>", &[(13, lazy_expression)]),
+        ("> <a/>{\n}", &[(8, lazy_expression)]),
+        ("> <a b=\"\n\"/>", &[(9, lazy_tag)]),
+    ];
+    for (input, expected) in cases {
+        let errors = mdx_errors(input);
+        let errors: Vec<_> = errors
+            .iter()
+            .map(|(at, message)| (*at, message.as_str()))
+            .collect();
+        assert_eq!(errors, expected, "{input:?}");
+    }
+}

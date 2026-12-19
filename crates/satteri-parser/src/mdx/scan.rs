@@ -666,10 +666,7 @@ fn scan_mdx_jsx_tag_end_inner(
 
     let is_closing = ix < bytes.len() && bytes[ix] == b'/';
     if is_closing {
-        ix += 1;
-        while ix < bytes.len() && is_mdx_unicode_whitespace(bytes, ix) {
-            ix += char_len_utf8(bytes[ix]);
-        }
+        ix = skip_tag_whitespace(bytes, ix + 1, &container_check)?;
     }
 
     if ix < bytes.len() && bytes[ix] == b'>' {
@@ -688,9 +685,7 @@ fn scan_mdx_jsx_tag_end_inner(
             ix += char_len_utf8(bytes[ix]);
         }
         let save = ix;
-        while ix < bytes.len() && is_mdx_unicode_whitespace(bytes, ix) {
-            ix += char_len_utf8(bytes[ix]);
-        }
+        ix = skip_tag_whitespace(bytes, ix, &container_check)?;
         if ix >= bytes.len() {
             ix = save;
             break;
@@ -717,9 +712,7 @@ fn scan_mdx_jsx_tag_end_inner(
                 break;
             }
         }
-        while ix < bytes.len() && is_mdx_unicode_whitespace(bytes, ix) {
-            ix += char_len_utf8(bytes[ix]);
-        }
+        ix = skip_tag_whitespace(bytes, ix, &container_check)?;
         if ix >= bytes.len() || !is_jsx_name_start(bytes, ix) {
             return None;
         }
@@ -858,25 +851,8 @@ fn scan_mdx_jsx_tag_end_inner(
                         return None;
                     }
                     match bytes[ix] {
-                        b'"' => {
-                            ix += 1;
-                            while ix < bytes.len() && bytes[ix] != b'"' {
-                                ix += 1;
-                            }
-                            if ix >= bytes.len() {
-                                return None;
-                            }
-                            ix += 1;
-                        }
-                        b'\'' => {
-                            ix += 1;
-                            while ix < bytes.len() && bytes[ix] != b'\'' {
-                                ix += 1;
-                            }
-                            if ix >= bytes.len() {
-                                return None;
-                            }
-                            ix += 1;
+                        quote @ (b'"' | b'\'') => {
+                            ix = quoted_value_end(bytes, ix + 1, quote, &container_check)?;
                         }
                         b'{' => {
                             let expr_len = scan_mdx_expression_end_inner(
@@ -897,6 +873,46 @@ fn scan_mdx_jsx_tag_end_inner(
             _ => return None,
         }
     }
+}
+
+#[inline(always)]
+fn skip_tag_whitespace(
+    bytes: &[u8],
+    mut ix: usize,
+    container_check: &Option<ContainerLineCheck<'_>>,
+) -> Option<usize> {
+    while ix < bytes.len() && is_mdx_unicode_whitespace(bytes, ix) {
+        let b = bytes[ix];
+        ix += char_len_utf8(b);
+        if b == b'\n' || (b == b'\r' && bytes.get(ix) != Some(&b'\n')) {
+            check_container_after_newline(bytes, &mut ix, container_check)?;
+        }
+    }
+    Some(ix)
+}
+
+#[inline(always)]
+fn quoted_value_end(
+    bytes: &[u8],
+    mut ix: usize,
+    quote: u8,
+    container_check: &Option<ContainerLineCheck<'_>>,
+) -> Option<usize> {
+    // Most tags sit outside containers, where one compare per byte is enough.
+    if container_check.is_none() {
+        while ix < bytes.len() && bytes[ix] != quote {
+            ix += 1;
+        }
+    } else {
+        while ix < bytes.len() && bytes[ix] != quote {
+            let b = bytes[ix];
+            ix += 1;
+            if b == b'\n' || (b == b'\r' && bytes.get(ix) != Some(&b'\n')) {
+                check_container_after_newline(bytes, &mut ix, container_check)?;
+            }
+        }
+    }
+    (ix < bytes.len()).then_some(ix + 1)
 }
 
 fn looks_like_spread(bytes: &[u8]) -> bool {
@@ -1111,13 +1127,11 @@ pub(crate) fn scan_mdx_jsx_block(
     }
 
     let is_closing = bytes[1] == b'/';
-    let mut name_start = if is_closing { 2 } else { 1 };
-
-    if is_closing {
-        while name_start < bytes.len() && is_mdx_unicode_whitespace(bytes, name_start) {
-            name_start += char_len_utf8(bytes[name_start]);
-        }
-    }
+    let name_start = if is_closing {
+        skip_tag_whitespace(bytes, 2, &container_check)?
+    } else {
+        1
+    };
 
     if name_start >= bytes.len() {
         return None;
