@@ -1,5 +1,17 @@
 # satteri-ast
 
+## 0.6.4 — 2026-12-19
+
+### Patch changes
+
+- [cdb5d35](https://github.com/bruits/satteri/commit/cdb5d3559d9182ff72e3c50b74ecbad17c5e7e88) Fixed processing slowing to a crawl or running out of memory on some unusual inputs, such as long runs of mismatched emphasis markers, MDX documents with many JSX tags, very wide tables, or thousands of properties on one element. — Thanks @Saeris!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Changed patch errors to name the nodes involved with a `NodeLabel`, adding `ChildrenOnLeaf`, `NodePlacedTwice`, `NodeInsideItself` and `AncestorPlacedInside`, and removing `WrapOnRemovedNode` and `ChildPatchOnRemovedNode`. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed the footnote back-reference landing outside the paragraph when a footnote ends with a nested footnote definition. — Thanks @Princesseuh!
+- [21cff91](https://github.com/bruits/satteri/commit/21cff9140d6dddec98568db4b48013c2ef8a1e36) Fixed paragraphs in list items and definition descriptions losing the element set by their `hName`. — Thanks @tonycoder-hub for your first contribution 🎉!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Changed patches to apply one at a time in the order given, through the new `PatchApplier`, with a ref moving its target instead of copying it, `KEEP_CHILDREN_NODE_TYPE` replacing `Patch::Replace`'s `keep_children`, and `REF_KIND_SLOT` removed. — Thanks @Princesseuh!
+- [cd91279](https://github.com/bruits/satteri/commit/cd9127925e765246823df815fb0ba40d4977cfc6) Fixed `<template>` contents being put in `children` instead of `content` in HAST trees, dropped by `hastToHtml`, and counted by `ctx.textContent()`. — Thanks @Princesseuh!
+- Updated dependencies: satteri-arena (Cargo)@0.4.4
+
 ## 0.6.3 — 2026-11-06
 
 ### Patch changes
