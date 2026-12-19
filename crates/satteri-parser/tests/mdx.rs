@@ -1765,3 +1765,23 @@ fn many_unclosed_attribute_expressions_stay_linear() {
         .collect();
     assert_eq!(errors, expected);
 }
+
+#[test]
+fn many_unclosed_inline_expressions_stay_linear() {
+    let input = "{a".repeat(60_000);
+    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
+    assert_eq!(
+        satteri_ast::mdast_to_html(&arena),
+        format!("<p>{input}</p>\n")
+    );
+    let brace =
+        "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
+    let expected: Vec<_> = std::iter::once((0, brace))
+        .chain((0..60_000).map(|i| (2 * i, brace)))
+        .collect();
+    let errors: Vec<_> = errors
+        .iter()
+        .map(|error| (error.offset, error.message.as_str()))
+        .collect();
+    assert_eq!(errors, expected);
+}

@@ -12,6 +12,7 @@ struct Known {
     outcomes: FxHashMap<u64, u32>,
     open_braces: Vec<u32>,
     children_points: Vec<u32>,
+    comment: Option<CommentScan>,
 }
 
 #[derive(Clone, Copy)]
@@ -19,6 +20,16 @@ enum Scan {
     Element,
     Expression,
     Children,
+    InlineExpression,
+}
+
+/// A block comment body scanned from `from` stopped at `stop`, so one starting anywhere between stops there too.
+#[derive(Clone, Copy)]
+struct CommentScan {
+    from: u32,
+    stop: u32,
+    inline: bool,
+    end: Option<u32>,
 }
 
 const FAILED: u32 = u32::MAX;
@@ -325,7 +336,7 @@ fn scan_mdx_expression_end_inner(
         return None;
     }
     // Container and lazy line checks belong to one caller, so only scans without them share outcomes.
-    if container_check.is_some() || lazy_mode || inline {
+    if container_check.is_some() || lazy_mode {
         return expression_end(
             bytes,
             inline,
@@ -337,26 +348,36 @@ fn scan_mdx_expression_end_inner(
             scans,
         );
     }
+    let memo = if inline {
+        Scan::InlineExpression
+    } else {
+        Scan::Expression
+    };
     if !scans.active() {
-        let end = expression_end(bytes, false, None, false, true, nesting_depth, None, scans);
+        let end = expression_end(bytes, inline, None, false, true, nesting_depth, None, scans);
         if end.is_some() {
             return end;
         }
-    } else if let Some(known) = scans.get(Scan::Expression, bytes.len(), nesting_depth) {
+    } else if let Some(known) = scans.get(memo, bytes.len(), nesting_depth) {
         return ended(known);
     }
-    tracked_expression_end(bytes, nesting_depth, scans)
+    tracked_expression_end(bytes, inline, memo, nesting_depth, scans)
 }
 
 /// Scans again noting the inner braces, which a failure fails too: each scans on exactly as this one did.
 #[cold]
 #[inline(never)]
-fn tracked_expression_end(bytes: &[u8], nesting_depth: u32, scans: &mut Scans) -> Option<usize> {
-    let memo = Scan::Expression;
+fn tracked_expression_end(
+    bytes: &[u8],
+    inline: bool,
+    memo: Scan,
+    nesting_depth: u32,
+    scans: &mut Scans,
+) -> Option<usize> {
     let base = scans.known().open_braces.len();
     let end = expression_end(
         bytes,
-        false,
+        inline,
         None,
         false,
         true,
@@ -534,20 +555,7 @@ fn expression_end(
             }
             b'/' if ix + 1 < bytes.len() && bytes[ix + 1] == b'*' => {
                 reject_if_lazy!();
-                ix += 2;
-                while ix + 1 < bytes.len() {
-                    if bytes[ix] == b'*' && bytes[ix + 1] == b'/' {
-                        ix += 2;
-                        break;
-                    }
-                    if inline
-                        && (bytes[ix] == b'\n' || bytes[ix] == b'\r')
-                        && is_blank_line_next(bytes, ix)
-                    {
-                        return None;
-                    }
-                    ix += 1;
-                }
+                ix = comment_end(bytes, ix + 2, inline, scans)?;
             }
             b'/' if slash_is_regex_after(bytes, ix, prev_was_value) => {
                 reject_if_lazy!();
@@ -584,6 +592,39 @@ fn expression_end(
         }
     }
     None
+}
+
+/// Where a block comment whose body starts at `from` ends, or `None` at a blank line in inline text.
+fn comment_end(bytes: &[u8], from: usize, inline: bool, scans: &mut Scans) -> Option<usize> {
+    let len = bytes.len();
+    if let Some(known) = scans.0.as_ref().and_then(|known| known.comment)
+        && known.inline == inline
+        && (known.stop as usize..=known.from as usize).contains(&(len - from))
+    {
+        return known.end.map(|rest| len - rest as usize);
+    }
+    let mut ix = from;
+    let end = loop {
+        if ix + 1 >= len {
+            break Some(ix);
+        }
+        if bytes[ix] == b'*' && bytes[ix + 1] == b'/' {
+            break Some(ix + 2);
+        }
+        if inline && (bytes[ix] == b'\n' || bytes[ix] == b'\r') && is_blank_line_next(bytes, ix) {
+            break None;
+        }
+        ix += 1;
+    };
+    if let Some(known) = scans.0.as_mut() {
+        known.comment = Some(CommentScan {
+            from: (len - from) as u32,
+            stop: (len - ix) as u32,
+            inline,
+            end: end.map(|end| (len - end) as u32),
+        });
+    }
+    end
 }
 
 fn scan_to_line_end(bytes: &[u8], start: usize) -> usize {
