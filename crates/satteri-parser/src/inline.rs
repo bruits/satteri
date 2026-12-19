@@ -272,8 +272,8 @@ pub(crate) struct Inlines {
     segs: Vec<Seg>,
     marks: Vec<Mark>,
     brackets: Vec<Bracket>,
-    /// Each `[[` opener with the `links_closed` count at the time; a link closing after it disables it.
-    wikis: Vec<(Bracket, u32)>,
+    /// Each `[[` opener with the `links_closed` count at the time and, on the top entry, the earliest opening of a link closed since; a link closing after it disables it.
+    wikis: Vec<(Bracket, u32, u32)>,
     links_closed: u32,
     /// Links closed in the current bracket scope; a directive label is a scope of its own.
     scope_links_closed: u32,
@@ -1125,6 +1125,9 @@ impl Inlines {
     }
 
     fn finish_link(&mut self, bracket: Bracket, end: usize, link: u32) {
+        if let Some(wiki) = self.wikis.last_mut() {
+            wiki.2 = wiki.2.min(bracket.pos);
+        }
         let m = &mut self.marks[bracket.mark as usize];
         m.kind = K::Link;
         m.end = end as u32;

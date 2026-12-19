@@ -602,3 +602,18 @@ fn attribute_blocks_with_many_keys_stay_linear() {
         data(&format!("*a*{blocks}{{k0=v}}"), 2)
     );
 }
+
+#[test]
+fn wikilinks_never_cross_the_links_and_images_around_or_inside_them() {
+    let opts = Options::ENABLE_WIKILINKS | Options::ENABLE_ATTRIBUTES;
+    for (input, expected) in [
+        ("[![[]o]b]()]]", "<p><a href=\"\">![[]o]b</a>]]</p>\n"),
+        (
+            "![x [[]o]b](u)]]",
+            "<p><img src=\"u\" alt=\"x [[]o]b\">]]</p>\n",
+        ),
+        ("[[]|a]![b[]]]()", "<p><a href=\"%5D\">a]![b[</a>]()</p>\n"),
+    ] {
+        assert_eq!(parse_to_html_ext(input, opts), expected, "{input:?}");
+    }
+}
