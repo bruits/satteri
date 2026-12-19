@@ -461,10 +461,179 @@ fn an_inert_tilde_run_does_not_open_emphasis_under_subscript() {
 }
 
 #[test]
+fn links_after_many_unclosed_brackets_stay_linear() {
+    let n = 50_000;
+    assert_eq!(
+        format!(
+            "<p>{}{}</p>\n",
+            "[".repeat(n),
+            "<a href=\"b\">a</a>".repeat(n)
+        ),
+        parse_to_html(&format!("{}{}", "[".repeat(n), "[a](b)".repeat(n)))
+    );
+    assert_eq!(
+        format!("<p>{}</p>\n", "![<a href=\"\"></a>".repeat(n)),
+        parse_to_html(&"![[]()".repeat(n))
+    );
+}
+
+#[test]
+fn wikilinks_after_many_unclosed_brackets_stay_linear() {
+    let n = 50_000;
+    assert_eq!(
+        format!(
+            "<p>{}{}</p>\n",
+            "[".repeat(n),
+            "<a href=\"a\">b</a>".repeat(n)
+        ),
+        parse_to_html_ext(
+            &format!("{}{}", "[".repeat(n), "[[a|b]]".repeat(n)),
+            Options::ENABLE_WIKILINKS
+        )
+    );
+}
+
+#[test]
+fn underscore_closers_over_asterisk_openers_stay_linear() {
+    let run = "*a_ ".repeat(40_000);
+    assert_eq!(format!("<p>{}</p>\n", run.trim_end()), parse_to_html(&run));
+}
+
+#[test]
+fn tilde_and_caret_closers_of_another_run_length_stay_linear() {
+    let n = 30_000;
+    for (c, options) in [
+        ('~', Options::ENABLE_STRIKETHROUGH),
+        ('~', Options::ENABLE_SUBSCRIPT),
+        ('^', Options::ENABLE_SUPERSCRIPT),
+    ] {
+        let input = format!("{c}a ").repeat(n) + &format!("a{c}{c} ").repeat(n);
+        assert_eq!(
+            format!("<p>{}</p>\n", input.trim_end()),
+            parse_to_html_ext(&input, options)
+        );
+    }
+}
+
+#[test]
+fn backtick_runs_of_distinct_lengths_stay_linear() {
+    let input: String = (1..1100).map(|n| format!("e{}", "`".repeat(n))).collect();
+    assert_eq!(format!("<p>{input}</p>\n"), parse_to_html(&input));
+}
+
+#[test]
+fn dollar_runs_of_distinct_lengths_stay_linear() {
+    let input: String = (1..1100).map(|n| format!("e{}", "$".repeat(n))).collect();
+    assert_eq!(
+        format!("<p>{input}</p>\n"),
+        parse_to_html_ext(&input, Options::ENABLE_MATH)
+    );
+}
+
+#[test]
 fn many_unclosed_parenthesized_titles_stay_linear() {
     let unclosed = "[a](x (".repeat(4000);
     assert_eq!(
         format!("<p>{unclosed}</p>\n<p><a href=\"y\" title=\"t\">b</a></p>\n"),
         parse_to_html(&format!("{unclosed}\n\n[b](y (t))\n"))
+    );
+}
+
+#[test]
+fn many_consecutive_reference_definitions_stay_linear() {
+    let definitions = "[a]: u\n".repeat(100_000);
+    assert_eq!(
+        "<p><a href=\"u\">a</a></p>\n",
+        parse_to_html(&format!("{definitions}[a]\n"))
+    );
+}
+
+#[test]
+fn list_markers_nested_on_one_line_stay_linear() {
+    let depth = 40_000;
+    let expected = format!(
+        "{}<ul>\n<li>a</li>\n</ul>\n{}",
+        "<ul>\n<li>\n".repeat(depth - 1),
+        "</li>\n</ul>\n".repeat(depth - 1)
+    );
+    for marker in ["- ", "-\t"] {
+        assert_eq!(
+            expected,
+            parse_to_html(&format!("{}a", marker.repeat(depth))),
+            "{marker:?}"
+        );
+    }
+}
+
+#[test]
+fn long_attribute_chains_stay_linear() {
+    let blocks = 10_000;
+    assert_eq!(
+        format!("<p class=\"a\">a{}</p>\n", "{.a}".repeat(blocks - 1)),
+        parse_to_html_ext(
+            &format!("a{}", "{.a}".repeat(blocks)),
+            Options::ENABLE_ATTRIBUTES
+        )
+    );
+}
+
+#[test]
+fn attribute_blocks_with_many_keys_stay_linear() {
+    let keys = 30_000;
+    let names: String = (0..keys).map(|i| format!(" k{i}")).collect();
+    let properties: String = (1..keys).map(|i| format!(",\"k{i}\":\"\"")).collect();
+    let data = |input: &str, depth: usize| {
+        let (arena, _) = satteri_parser::parse(input, Options::ENABLE_ATTRIBUTES);
+        let mut node = 0;
+        for _ in 0..depth {
+            node = arena.get_children(node)[0];
+        }
+        String::from_utf8(arena.get_node_data(node).unwrap().to_vec()).unwrap()
+    };
+    assert_eq!(
+        format!(
+            "{{\"hProperties\":{{\"id\":\"y\",\"className\":[\"c\",\"d\"],\"k0\":\"v\"{properties}}}}}"
+        ),
+        data(&format!("a {{#x .c{names} k0=v #y .d}}"), 1)
+    );
+    let blocks: String = (0..keys).map(|i| format!("{{k{i}}}")).collect();
+    assert_eq!(
+        format!("{{\"hProperties\":{{\"k0\":\"v\"{properties}}}}}"),
+        data(&format!("*a*{blocks}{{k0=v}}"), 2)
+    );
+}
+
+#[test]
+fn wikilinks_never_cross_the_links_and_images_around_or_inside_them() {
+    let opts = Options::ENABLE_WIKILINKS | Options::ENABLE_ATTRIBUTES;
+    for (input, expected) in [
+        ("[![[]o]b]()]]", "<p><a href=\"\">![[]o]b</a>]]</p>\n"),
+        (
+            "![x [[]o]b](u)]]",
+            "<p><img src=\"u\" alt=\"x [[]o]b\">]]</p>\n",
+        ),
+        ("[[]|a]![b[]]]()", "<p><a href=\"%5D\">a]![b[</a>]()</p>\n"),
+    ] {
+        assert_eq!(parse_to_html_ext(input, opts), expected, "{input:?}");
+    }
+}
+
+#[test]
+fn table_rows_with_many_attribute_blocks_stay_linear() {
+    let n = 10_000;
+    let source = format!(
+        "|{}\n|{}\n|{}\n",
+        " h |".repeat(n),
+        "-|".repeat(n),
+        " :d a{.c} |".repeat(n)
+    );
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_ATTRIBUTES | Options::ENABLE_TEXT_DIRECTIVE;
+    assert_eq!(
+        parse_to_html_ext(&source, opts),
+        format!(
+            "<table>\n<thead>\n<tr>\n{}</tr>\n</thead>\n<tbody>\n<tr>\n{}</tr>\n</tbody>\n</table>\n",
+            "<th>h</th>\n".repeat(n),
+            "<td class=\"c\"> a</td>\n".repeat(n)
+        )
     );
 }

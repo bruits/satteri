@@ -166,7 +166,8 @@ struct Bracket {
     mark: u32,
     pos: u32,
     image: bool,
-    active: bool,
+    /// `Inlines::scope_links_closed` when pushed; a link closing since then disables a link opener.
+    scope_links_closed: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -217,9 +218,8 @@ impl DelimStack {
         self.max_bound = self.max_bound.max(bound);
         let m = (count % 3) as usize;
         if c == b'_' {
-            if both {
-                self.lower_bounds[Self::UNDERSCORE_BASE + m] = bound;
-            } else {
+            self.lower_bounds[Self::UNDERSCORE_BASE + m] = bound;
+            if !both {
                 self.lower_bounds[Self::UNDERSCORE_NOT_BOTH] = bound;
             }
         } else {
@@ -227,6 +227,36 @@ impl DelimStack {
             if !both {
                 self.lower_bounds[Self::ASTERISK_NOT_BOTH] = bound;
             }
+        }
+    }
+}
+
+/// Empty until a closer search fails, then the last start of each run length from there to the end.
+#[derive(Default)]
+struct LastRuns(Vec<u32>);
+
+impl LastRuns {
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn has_no_closer(&self, run: usize, pos: usize) -> bool {
+        !self.0.is_empty() && self.0.get(run).is_none_or(|&last| last as usize <= pos)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record(&mut self, bytes: &[u8], mut i: usize, c: u8) {
+        self.0.clear();
+        self.0.push(0);
+        while let Some(off) = scan::find1(&bytes[i..], c) {
+            let q = i + off;
+            let len = scan::scan_while(&bytes[q..], |b| b == c);
+            if len >= self.0.len() {
+                self.0.resize(len + 1, 0);
+            }
+            self.0[len] = q as u32;
+            i = q + len;
         }
     }
 }
@@ -242,11 +272,15 @@ pub(crate) struct Inlines {
     segs: Vec<Seg>,
     marks: Vec<Mark>,
     brackets: Vec<Bracket>,
-    /// Each `[[` opener with the `links_closed` count at the time; a link closing after it disables it.
-    wikis: Vec<(Bracket, u32)>,
+    /// Each `[[` opener with the `links_closed` count at the time and, on the top entry, the earliest opening of a link closed since; a link closing after it disables it.
+    wikis: Vec<(Bracket, u32, u32)>,
     links_closed: u32,
+    /// Links closed in the current bracket scope; a directive label is a scope of its own.
+    scope_links_closed: u32,
     delims: DelimStack,
     tildes: Vec<InlineEl>,
+    /// Open `tildes` per `tilde_key`, so a closer with none of its run skips the stack search.
+    tilde_openers: Vec<u32>,
     links: Vec<LinkInfo>,
     synth: String,
     alt: String,
@@ -258,8 +292,8 @@ pub(crate) struct Inlines {
     tail: u32,
     delim_marks: u32,
     tilde_marks: u32,
-    code_failed: u64,
-    math_failed: u64,
+    code_runs: LastRuns,
+    math_runs: LastRuns,
     /// A `(` title opening after this offset has no closing `)` either.
     paren_title_failed: u32,
     /// The last atext run scanned for a following `@`, as (first offset scanned from, end).
@@ -403,8 +437,8 @@ impl Inlines {
         self.tail = NONE;
         self.delim_marks = 0;
         self.tilde_marks = 0;
-        self.code_failed = 0;
-        self.math_failed = 0;
+        self.code_runs.clear();
+        self.math_runs.clear();
         self.paren_title_failed = u32::MAX;
         self.atext_run = (0, 0);
         self.email_failed_at = u32::MAX;
@@ -566,7 +600,7 @@ impl Inlines {
                         mark: ix,
                         pos: pos as u32,
                         image: false,
-                        active: true,
+                        scope_links_closed: self.scope_links_closed,
                     });
                     if wikilinks {
                         self.wiki_open(bytes, pos + 1);
@@ -582,7 +616,7 @@ impl Inlines {
                             mark: ix,
                             pos: pos as u32,
                             image: true,
-                            active: true,
+                            scope_links_closed: self.scope_links_closed,
                         });
                         if wikilinks {
                             self.wiki_open(bytes, pos + 2);
@@ -782,8 +816,7 @@ impl Inlines {
 
     fn code_span(&mut self, bytes: &[u8], pos: usize) -> usize {
         let run = scan::scan_while(&bytes[pos..], |c| c == b'`');
-        let bit = if run < 64 { 1u64 << run } else { 0 };
-        if self.code_failed & bit != 0 {
+        if self.code_runs.has_no_closer(run, pos) {
             return pos + run;
         }
         let mut i = pos + run;
@@ -826,7 +859,7 @@ impl Inlines {
             }
             i = q + len;
         }
-        self.code_failed |= bit;
+        self.code_runs.record(bytes, pos + run, b'`');
         pos + run
     }
 
@@ -991,7 +1024,7 @@ impl Inlines {
         let Some(bracket) = self.brackets.pop() else {
             return pos + 1;
         };
-        if !bracket.active {
+        if !bracket.image && bracket.scope_links_closed != self.scope_links_closed {
             return pos + 1;
         }
         let bytes = text.as_bytes();
@@ -1092,6 +1125,9 @@ impl Inlines {
     }
 
     fn finish_link(&mut self, bracket: Bracket, end: usize, link: u32) {
+        if let Some(wiki) = self.wikis.last_mut() {
+            wiki.2 = wiki.2.min(bracket.pos);
+        }
         let m = &mut self.marks[bracket.mark as usize];
         m.kind = K::Link;
         m.end = end as u32;
@@ -1100,13 +1136,13 @@ impl Inlines {
         self.floor = end as u32;
         self.first_marker_wrapped |= self.first_marker != NONE && bracket.pos <= self.first_marker;
         if !bracket.image {
-            for b in &mut self.brackets {
-                if !b.image {
-                    b.active = false;
-                }
-            }
-            self.links_closed = self.links_closed.wrapping_add(1);
+            self.disable_link_openers();
         }
+    }
+
+    fn disable_link_openers(&mut self) {
+        self.links_closed = self.links_closed.wrapping_add(1);
+        self.scope_links_closed = self.scope_links_closed.wrapping_add(1);
     }
 
     fn scan_inline_link(&mut self, text: &str, open: usize) -> Option<(usize, Val, Val)> {
@@ -1421,18 +1457,25 @@ impl Inlines {
     ) {
         let mut stack = std::mem::take(&mut self.tildes);
         stack.clear();
+        let mut openers = std::mem::take(&mut self.tilde_openers);
+        openers.clear();
         let mut cur = start;
         let mut prev = NONE;
         while cur != NONE {
             let m = self.marks[cur as usize];
             if m.kind == K::Delim && m.c == b'~' {
+                let c = if SCRIPTS { run_char(&m) } else { b'~' };
+                let key = tilde_key(m.count, c);
                 if m.flags & CLOSE != 0
-                    && let Some(mi) = stack.iter().rposition(|el| {
-                        el.run_length == m.count && (!SCRIPTS || el.c == run_char(&m))
-                    })
+                    && openers.get(key).is_some_and(|&n| n > 0)
+                    && let Some(mi) = stack
+                        .iter()
+                        .rposition(|el| el.run_length == m.count && el.c == c)
                 {
                     let opener = stack[mi].start;
+                    openers[key] -= 1;
                     for above in &stack[mi + 1..] {
+                        openers[tilde_key(above.run_length, above.c)] -= 1;
                         self.marks[above.start as usize].kind = K::Text;
                     }
                     stack.truncate(mi);
@@ -1464,9 +1507,13 @@ impl Inlines {
                         start: cur,
                         count: m.count,
                         run_length: m.count,
-                        c: if SCRIPTS { run_char(&m) } else { b'~' },
+                        c,
                         both: false,
                     });
+                    if key >= openers.len() {
+                        openers.resize(key + 1, 0);
+                    }
+                    openers[key] += 1;
                 } else {
                     self.marks[cur as usize].kind = K::Text;
                 }
@@ -1478,6 +1525,7 @@ impl Inlines {
             self.marks[el.start as usize].kind = K::Text;
         }
         self.tildes = stack;
+        self.tilde_openers = openers;
     }
 
     #[expect(clippy::too_many_lines, reason = "the hot loop over marks")]
@@ -2340,6 +2388,10 @@ fn scan_link_title(text: &str, start: usize) -> Option<(usize, Cow<'_, str>)> {
         i += 1;
     }
     None
+}
+
+fn tilde_key(run_length: u32, c: u8) -> usize {
+    (run_length as usize) << 1 | usize::from(c == b'^')
 }
 
 fn eol_len(bytes: &[u8], at: usize) -> usize {

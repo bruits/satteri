@@ -231,6 +231,8 @@ struct Parser<'a, 'd, const MDX: bool> {
     partial_tab: bool,
     first_nonspace: usize,
     first_nonspace_column: u32,
+    /// Offsets a thematic break can't start at, from the last scan for one that failed.
+    no_thematic_break: std::ops::Range<usize>,
     indent: u32,
     blank: bool,
     line_number: u32,
@@ -313,6 +315,7 @@ fn parse_blocks_with<const MDX: bool>(
         partial_tab: false,
         first_nonspace: 0,
         first_nonspace_column: 0,
+        no_thematic_break: 0..0,
         indent: 0,
         blank: false,
         line_number: 0,
@@ -1990,15 +1993,24 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         true
     }
 
-    fn thematic_break(&self) -> bool {
-        let c = self.src[self.first_nonspace];
+    fn thematic_break(&mut self) -> bool {
+        let start = self.first_nonspace;
+        let c = self.src[start];
+        // Markers nested on one line would each rescan it, and the byte that failed the first scan fails the rest.
+        if self.no_thematic_break.contains(&start) {
+            return false;
+        }
         let mut count = 0;
-        for &b in &self.src[self.first_nonspace..self.line_end] {
+        for (i, &b) in self.src[start..self.line_end].iter().enumerate() {
             if b == c {
                 count += 1;
             } else if !is_space_or_tab(b) {
+                self.no_thematic_break = start..start + i;
                 return false;
             }
+        }
+        if count < 3 {
+            self.no_thematic_break = start..self.line_end;
         }
         count >= 3
     }

@@ -185,6 +185,9 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             }
             return false;
         };
+        if self.mdx_lazy_expression(at, start + len) {
+            return false;
+        }
         if lazy_context && let Some(line) = self.mdx_lazy_line(all, start + len) {
             let message = if c == b'<' { LAZY_TAG } else { LAZY_EXPRESSION };
             self.out.mdx_errors.push((line, message.to_string()));
@@ -203,6 +206,30 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                 format!("Could not parse expression with oxc: {detail}"),
             ));
         }
+    }
+
+    // Only expression bodies skip the scanners' container check, so a lazy line here is inside one.
+    fn mdx_lazy_expression(&mut self, depth: usize, end: usize) -> bool {
+        let prefixed = self.open[..depth].iter().any(|c| {
+            matches!(
+                c.kind,
+                Kind::Blockquote | Kind::ListItem | Kind::FootnoteDefinition
+            )
+        });
+        if !prefixed {
+            return false;
+        }
+        let Some(line) = self.mdx_lazy_line(depth, end) else {
+            return false;
+        };
+        let after_prefixes = (0..depth)
+            .rev()
+            .find_map(|kept| self.mdx_prefix(kept, line));
+        self.out.mdx_errors.push((
+            line + after_prefixes.unwrap_or(0),
+            LAZY_EXPRESSION.to_string(),
+        ));
+        true
     }
 
     fn mdx_lazy_line(&self, depth: usize, end: usize) -> Option<usize> {
@@ -284,7 +311,6 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     fn mdx_prefix(&self, depth: usize, line: usize) -> Option<usize> {
         let src = self.src;
         let line_end = memchr::memchr2(b'\n', b'\r', &src[line..]).map_or(src.len(), |i| line + i);
-        let blank = src[line..line_end].iter().all(|&b| is_space_or_tab(b));
         let mut at = line;
         let mut col = 0u32;
         for c in &self.open[..depth] {
@@ -314,8 +340,9 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                     }
                 }
                 Kind::ListItem | Kind::FootnoteDefinition => {
-                    if blank {
-                        return Some(line_end - line);
+                    if src[at..line_end].iter().all(|&b| is_space_or_tab(b)) {
+                        at = line_end;
+                        continue;
                     }
                     let want = if c.kind == Kind::ListItem {
                         c.content_indent

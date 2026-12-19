@@ -45,8 +45,9 @@ impl Inlines {
             // The label's text ends early, so what fails in it may not fail in the whole text.
             let attribute_failures = std::mem::take(&mut self.attribute_failures);
             let saved = (
-                self.code_failed,
-                self.math_failed,
+                self.scope_links_closed,
+                std::mem::take(&mut self.code_runs),
+                std::mem::take(&mut self.math_runs),
                 self.paren_title_failed,
                 self.atext_run,
                 self.email_failed_at,
@@ -59,8 +60,9 @@ impl Inlines {
             self.source_continues = true;
             self.scan(&text[..end], start, options, definitions);
             (
-                self.code_failed,
-                self.math_failed,
+                self.scope_links_closed,
+                self.code_runs,
+                self.math_runs,
                 self.paren_title_failed,
                 self.atext_run,
                 self.email_failed_at,

@@ -204,14 +204,13 @@ fn take_definitions_from(
         let Some(end) = parse_definition(&buf, p + indent, base, definitions, out) else {
             break;
         };
-        let Some(line) = definitions
-            .line_ends
+        let Some(line) = definitions.line_ends[consumed..]
             .iter()
             .position(|&le| le as usize >= end)
         else {
             break;
         };
-        consumed = line + 1;
+        consumed += line + 1;
         if consumed < lines.len() {
             p = definitions.segs[consumed].0 as usize;
         }

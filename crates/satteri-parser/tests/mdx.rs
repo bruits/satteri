@@ -1744,3 +1744,98 @@ fn unclosed_jsx_error_columns_count_utf16_code_units() {
         "astral char is two UTF-16 units: {errors:?}"
     );
 }
+
+#[test]
+fn many_mismatched_closing_tags_stay_linear() {
+    let input = "<a></b>".repeat(10_000);
+    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
+    assert_eq!(satteri_ast::mdast_to_html(&arena), "\n".repeat(9_999));
+    let expected: Vec<_> = (0..10_000)
+        .map(|i| {
+            let message = format!(
+                "Unexpected closing tag `</b>`, expected corresponding closing tag for `<a>` (1:{})",
+                7 * i + 1
+            );
+            (7 * i + 3, message)
+        })
+        .collect();
+    let errors: Vec<_> = errors
+        .into_iter()
+        .map(|error| (error.offset, error.message))
+        .collect();
+    assert_eq!(errors, expected);
+}
+
+#[test]
+fn many_inline_tags_on_one_line_stay_linear() {
+    let input = format!("a{}\n", "\t<b/>".repeat(40_000));
+    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
+    assert_eq!(
+        satteri_ast::mdast_to_html(&arena),
+        format!("<p>a{}</p>\n", "\t".repeat(40_000))
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn lazy_line_inside_flow_attribute_expression_is_an_error() {
+    let lazy_expression = "Unexpected lazy line in expression in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
+    let lazy_tag = "Unexpected lazy line in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
+    let unclosed = "Expected a closing tag for `<a>` (1:2) before the end of `paragraph`";
+    let cases: [(&str, &[(usize, &str)]); 5] = [
+        ("><a b={\n}>", &[(1, unclosed), (8, lazy_expression)]),
+        ("> <a b={1\n}/>", &[(10, lazy_expression)]),
+        ("> - <a b={\n> }/>", &[(13, lazy_expression)]),
+        ("> <a/>{\n}", &[(8, lazy_expression)]),
+        ("> <a b=\"\n\"/>", &[(9, lazy_tag)]),
+    ];
+    for (input, expected) in cases {
+        let errors = mdx_errors(input);
+        let errors: Vec<_> = errors
+            .iter()
+            .map(|(at, message)| (*at, message.as_str()))
+            .collect();
+        assert_eq!(errors, expected, "{input:?}");
+    }
+}
+
+#[test]
+fn blank_line_ends_a_quote_inside_a_list_item_but_not_the_item() {
+    let lazy_expression = "Unexpected lazy line in expression in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
+    let errors = mdx_errors("- ><a b={\n\n  >/}/}>");
+    assert!(
+        errors.contains(&(10, lazy_expression.to_string())),
+        "{errors:?}"
+    );
+
+    let quoted_list = "> - <a\n>\n>   b/>";
+    assert_eq!(mdx_errors(quoted_list), []);
+    let flow_elements = count(&mdx_events(quoted_list), |event| {
+        matches!(event, Event::Start(Tag::MdxJsxFlowElement(_)))
+    });
+    assert_eq!(flow_elements, 1);
+}
+
+#[test]
+fn unravelling_many_paragraphs_keeps_the_arena_linear() {
+    let input = "<a>b</a> {c}\n\n".repeat(2_000);
+    let (document, _) =
+        satteri_parser::parse_document(&input, Options::ENABLE_MDX, Positions::Skip, None);
+    let kinds: Vec<u8> = document
+        .get_children(0)
+        .iter()
+        .map(|&id| document.get_node(id).node_type)
+        .collect();
+    let unravelled = [
+        MdastNodeType::MdxJsxFlowElement as u8,
+        MdastNodeType::MdxFlowExpression as u8,
+    ];
+    assert_eq!(kinds.len(), 4_000);
+    assert!(kinds.chunks(2).all(|pair| pair == unravelled));
+    let arena = document.to_raw_buffer().len();
+    assert!(
+        arena < 64 * input.len(),
+        "{arena} arena bytes for {} input bytes",
+        input.len()
+    );
+}

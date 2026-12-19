@@ -355,3 +355,15 @@ fn deeply_nested_lists_do_not_overflow_the_stack() {
     let out = html(&source);
     assert_eq!(out.matches("<ul>").count(), 1500);
 }
+
+#[test]
+fn many_attributes_on_one_element_stay_linear() {
+    let keys: Vec<String> = (0..50_000).map(|i| format!("k{i}")).collect();
+    let source = format!("[a](u 't'){{{} title=w}}", keys.join(" "));
+    let out = html_with(&source, satteri_parser::Options::ENABLE_ATTRIBUTES);
+    let attributes: String = keys.iter().map(|k| format!(" {k}=\"\"")).collect();
+    assert_eq!(
+        out,
+        format!("<p><a href=\"u\" title=\"w\"{attributes}>a</a></p>\n")
+    );
+}

@@ -151,13 +151,18 @@ fn merged_h_props(
         .iter()
         .map(|(n, k, v)| ((*n).to_string(), *k, *v))
         .collect();
+    let mut defaults_left = defaults.len();
     if let Some(overrides) = overrides {
         for (name, value) in overrides {
-            let idx = entries.iter().position(|(n, _, _)| n == name);
+            // Override names are unique, so only a default can share one.
+            let idx = entries[..defaults_left]
+                .iter()
+                .position(|(n, _, _)| n == name);
             let entry = json_value_to_prop(builder, value);
             match (entry, idx) {
                 (None, Some(i)) => {
                     entries.remove(i);
+                    defaults_left -= 1;
                 }
                 (None, None) => {}
                 (Some((kind, val)), Some(i)) => entries[i] = (name.clone(), kind, val),

@@ -1,3 +1,6 @@
+use std::collections::hash_map;
+
+use rustc_hash::FxHashMap;
 use satteri_arena::{DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::MdastNodeType;
 
@@ -13,12 +16,33 @@ use crate::inline::scan::{scan_entity, unescape};
 #[derive(Default)]
 pub(crate) struct Attributes<'a> {
     entries: Vec<Entry<'a>>,
+    /// Where each key's entry sits, once there are too many entries to search one by one.
+    index: Option<Box<FxHashMap<Key<'a>, usize>>>,
 }
+
+const SEARCHED_ENTRIES: usize = 8;
 
 enum Entry<'a> {
     Id(&'a str),
     Classes(Vec<&'a str>),
     Other(&'a str, Option<&'a str>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key<'a> {
+    Id,
+    Classes,
+    Other(&'a str),
+}
+
+impl<'a> Entry<'a> {
+    fn key(&self) -> Key<'a> {
+        match *self {
+            Entry::Id(_) => Key::Id,
+            Entry::Classes(_) => Key::Classes,
+            Entry::Other(key, _) => Key::Other(key),
+        }
+    }
 }
 
 impl<'a> Attributes<'a> {
@@ -72,6 +96,9 @@ impl<'a> Attributes<'a> {
     }
 
     fn set_id(&mut self, value: &'a str) {
+        if self.entries.len() >= SEARCHED_ENTRIES {
+            return self.set_indexed(Entry::Id(value));
+        }
         for entry in &mut self.entries {
             if let Entry::Id(id) = entry {
                 *id = value;
@@ -82,6 +109,9 @@ impl<'a> Attributes<'a> {
     }
 
     fn add_class(&mut self, value: &'a str) {
+        if self.entries.len() >= SEARCHED_ENTRIES {
+            return self.set_indexed(Entry::Classes(vec![value]));
+        }
         for entry in &mut self.entries {
             if let Entry::Classes(classes) = entry {
                 classes.push(value);
@@ -92,6 +122,9 @@ impl<'a> Attributes<'a> {
     }
 
     fn set_other(&mut self, key: &'a str, value: Option<&'a str>) {
+        if self.entries.len() >= SEARCHED_ENTRIES {
+            return self.set_indexed(Entry::Other(key, value));
+        }
         for entry in &mut self.entries {
             if let Entry::Other(existing, existing_value) = entry
                 && *existing == key
@@ -101,6 +134,31 @@ impl<'a> Attributes<'a> {
             }
         }
         self.entries.push(Entry::Other(key, value));
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_indexed(&mut self, entry: Entry<'a>) {
+        let entries = &self.entries;
+        let index = self.index.get_or_insert_with(|| {
+            Box::new(
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (e.key(), i))
+                    .collect(),
+            )
+        });
+        match index.entry(entry.key()) {
+            hash_map::Entry::Occupied(at) => match (&mut self.entries[*at.get()], entry) {
+                (Entry::Classes(classes), Entry::Classes(later)) => classes.extend(later),
+                (earlier, entry) => *earlier = entry,
+            },
+            hash_map::Entry::Vacant(at) => {
+                at.insert(self.entries.len());
+                self.entries.push(entry);
+            }
+        }
     }
 
     pub(crate) fn merge(&mut self, later: Self) {
@@ -237,14 +295,22 @@ pub(crate) fn block_open(src: &[u8], from: usize, end: usize) -> Option<usize> {
 /// Of blocks written back to back (`{.a}{.b}`), an element before the first reads them all.
 pub(crate) fn chain_start(text: &str, open: usize) -> usize {
     let src = text.as_bytes();
+    if open == 0 || src[open - 1] != b'}' {
+        return open;
+    }
+    let line_start = memchr::memrchr2(b'\n', b'\r', &src[..open]).map_or(0, |i| i + 1);
+    // What `block_open` from the line start gives for each end, found in one pass rather than one per block.
+    let mut first_open: FxHashMap<usize, usize> = FxHashMap::default();
+    for i in memchr::memchr_iter(b'{', &src[line_start..open]) {
+        let at = line_start + i;
+        if let Some(len) = block_len(&src[at..]) {
+            first_open.entry(at + len).or_insert(at);
+        }
+    }
     let mut start = open;
     while start > 0
         && src[start - 1] == b'}'
-        && let Some(earlier) = block_open(
-            src,
-            memchr::memrchr2(b'\n', b'\r', &src[..start]).map_or(0, |i| i + 1),
-            start,
-        )
+        && let Some(&earlier) = first_open.get(&start)
         && Attributes::parse(&text[earlier + 1..start - 1]).is_some()
     {
         start = earlier;
@@ -403,8 +469,14 @@ fn code_attributes(
     }
     classes.push(&class);
     entries.insert(0, Entry::Classes(classes));
-    b.arena_mut()
-        .set_node_data(node, Attributes { entries }.encode());
+    b.arena_mut().set_node_data(
+        node,
+        Attributes {
+            entries,
+            index: None,
+        }
+        .encode(),
+    );
 }
 
 #[cold]

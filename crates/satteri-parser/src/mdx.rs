@@ -3,6 +3,7 @@ mod scan;
 mod tag;
 
 use oxc_allocator::Allocator;
+use rustc_hash::FxHashMap;
 use satteri_arena::{
     Document, DocumentBuilder, LineIndex, Mdast, NodePosition, StringRef, decode_string_ref_data,
 };
@@ -17,9 +18,10 @@ use crate::block::{Block, Blocks};
 
 pub(crate) use js::{Esm, try_parse_esm, try_parse_expression_body, validate_expression_body};
 pub(crate) use scan::{
-    ContainerLineCheck, column_at, is_jsx_name_start, scan_mdx_esm, scan_mdx_expression_block,
-    scan_mdx_expression_end, scan_mdx_inline_expression, scan_mdx_inline_expression_in_container,
-    scan_mdx_inline_jsx, scan_mdx_jsx_block, scan_mdx_jsx_tag_end, scan_mdx_jsx_tag_end_in,
+    Columns, ContainerLineCheck, column_at, is_jsx_name_start, scan_mdx_esm,
+    scan_mdx_expression_block, scan_mdx_expression_end, scan_mdx_inline_expression,
+    scan_mdx_inline_expression_in_container, scan_mdx_inline_jsx, scan_mdx_jsx_block,
+    scan_mdx_jsx_tag_end, scan_mdx_jsx_tag_end_in,
 };
 pub(crate) use tag::{
     JsxAttr, JsxTag, dedent_expression_continuation, parse_jsx_tag, validate_jsx_expressions,
@@ -32,11 +34,22 @@ pub(crate) struct Mdx {
     pub(crate) errors: Vec<(usize, String)>,
     /// Tag pairing errors in document order, innermost first, ahead of parse errors at the same offset.
     pairing: Vec<(usize, String)>,
+    /// Where pairing errors name a source position, filled in from one `LineIndex` once the document is done.
+    locations: Vec<Location>,
     open: Vec<OpenTag>,
     names: String,
     pub(crate) allocator: Allocator,
+    /// Inline tags come in source order, so each one's column counts on from the previous one's.
+    pub(crate) columns: Columns,
     text: String,
     map: Vec<(u32, u32, u32)>,
+}
+
+/// A pairing error names `offset` as `line:col` at byte `at` of its message.
+struct Location {
+    error: u32,
+    at: u32,
+    offset: u32,
 }
 
 struct OpenTag {
@@ -53,8 +66,10 @@ impl Mdx {
     pub(crate) fn reset(&mut self) {
         self.errors.clear();
         self.pairing.clear();
+        self.locations.clear();
         self.open.clear();
         self.names.clear();
+        self.columns = Columns::default();
     }
 
     pub(crate) fn has_open(&self) -> bool {
@@ -156,7 +171,7 @@ impl Mdx {
                     &mut self.errors,
                 );
                 let at = position(resolve(pos), resolve(pos + len));
-                self.tag(source, b, &tag, at, true);
+                self.tag(b, &tag, at, true);
                 pos += len;
             } else if rest[0] == b'{' {
                 let len = scan_mdx_expression_end(rest, false)
@@ -192,14 +207,13 @@ impl Mdx {
 
     pub(crate) fn tag(
         &mut self,
-        source: &str,
         b: &mut DocumentBuilder<'_, Mdast>,
         tag: &JsxTag<'_>,
         at: NodePosition,
         flow: bool,
     ) {
         if tag.closing {
-            self.close(source, b, &tag.name, at);
+            self.close(b, &tag.name, at);
             return;
         }
         let ty = if flow {
@@ -225,13 +239,31 @@ impl Mdx {
         }
     }
 
-    fn close(
-        &mut self,
-        source: &str,
-        b: &mut DocumentBuilder<'_, Mdast>,
-        name: &str,
-        at: NodePosition,
-    ) {
+    fn push_located(&mut self, start: usize, mut message: String, offset: u32, after: &str) {
+        self.locations.push(Location {
+            error: self.pairing.len() as u32,
+            at: message.len() as u32,
+            offset,
+        });
+        message.push_str(after);
+        self.pairing.push((start, message));
+    }
+
+    #[inline(never)]
+    fn locate(&mut self, source: &str) {
+        let index = LineIndex::from_source(source);
+        let mut cursor = index.cursor();
+        // The cursor walks forward through the lines, so ascending offsets keep it one pass.
+        self.locations.sort_by_key(|location| location.offset);
+        for location in self.locations.drain(..) {
+            let (line, col) = cursor.offset_to_line_col(location.offset.min(source.len() as u32));
+            self.pairing[location.error as usize]
+                .1
+                .insert_str(location.at as usize, &format!("{line}:{col}"));
+        }
+    }
+
+    fn close(&mut self, b: &mut DocumentBuilder<'_, Mdast>, name: &str, at: NodePosition) {
         let start = at.start_offset as usize;
         let Some(top) = self.open.last() else {
             self.orphan_close(start, name);
@@ -239,23 +271,18 @@ impl Mdx {
         };
         let open_name = &self.names[top.name as usize..];
         let current = top.depth as usize == b.stack_depth();
+        let offset = top.offset;
         if open_name != name {
-            let loc = line_col(source, top.offset as usize);
-            self.pairing.push((
-                start,
-                format!(
-                    "Unexpected closing tag `</{name}>`, expected corresponding closing tag for `<{open_name}>` ({loc})"
-                ),
-            ));
+            let message = format!(
+                "Unexpected closing tag `</{name}>`, expected corresponding closing tag for `<{open_name}>` ("
+            );
+            self.push_located(start, message, offset, ")");
         } else if !current {
-            let loc = line_col(source, top.offset as usize);
             let kind = construct_name(b, b.stack_depth());
-            self.pairing.push((
-                start,
-                format!(
-                    "Expected the closing tag `</{name}>` either after the end of `{kind}` or another opening tag after the start of `{kind}` (`<{open_name}>` opened at {loc})"
-                ),
-            ));
+            let message = format!(
+                "Expected the closing tag `</{name}>` either after the end of `{kind}` or another opening tag after the start of `{kind}` (`<{open_name}>` opened at "
+            );
+            self.push_located(start, message, offset, ")");
         }
         if !current && let Some(top) = self.open.last_mut() {
             top.reported = true;
@@ -286,7 +313,7 @@ impl Mdx {
     }
 
     #[inline(never)]
-    pub(crate) fn drain(&mut self, source: &str, b: &mut DocumentBuilder<'_, Mdast>) {
+    pub(crate) fn drain(&mut self, b: &mut DocumentBuilder<'_, Mdast>) {
         let mut depth = b.stack_depth();
         for open in self.open.iter().rev() {
             if open.depth as usize != depth {
@@ -299,14 +326,15 @@ impl Mdx {
             && top.depth as usize > depth
         {
             if !top.reported {
-                let loc = line_col(source, top.offset as usize);
+                let offset = top.offset;
                 let name = &self.names[top.name as usize..];
-                self.pairing.push((
-                    top.offset as usize,
-                    format!(
-                        "Expected a closing tag for `<{name}>` ({loc}) before the end of `{kind}`"
-                    ),
-                ));
+                let message = format!("Expected a closing tag for `<{name}>` (");
+                self.push_located(
+                    offset as usize,
+                    message,
+                    offset,
+                    &format!(") before the end of `{kind}`"),
+                );
             }
             self.pop();
             b.close_node();
@@ -316,18 +344,19 @@ impl Mdx {
     #[inline(never)]
     pub(crate) fn finish(&mut self, source: &str, b: &mut DocumentBuilder<'_, Mdast>) {
         while let Some(top) = self.open.last() {
+            let (offset, depth) = (top.offset, top.depth as usize);
             if !top.reported {
-                let loc = line_col(source, top.offset as usize);
                 let name = &self.names[top.name as usize..];
-                self.pairing.push((
-                    top.offset as usize,
-                    format!("Expected a closing tag for `<{name}>` ({loc})"),
-                ));
+                let message = format!("Expected a closing tag for `<{name}>` (");
+                self.push_located(offset as usize, message, offset, ")");
             }
-            if top.depth as usize == b.stack_depth() {
+            if depth == b.stack_depth() {
                 b.close_node();
             }
             self.pop();
+        }
+        if !self.locations.is_empty() {
+            self.locate(source);
         }
     }
 }
@@ -338,14 +367,6 @@ fn position(start: u32, end: u32) -> NodePosition {
         end_offset: end,
         ..NodePosition::default()
     }
-}
-
-fn line_col(source: &str, offset: usize) -> String {
-    let index = LineIndex::from_source(source);
-    let (line, col) = index
-        .cursor()
-        .offset_to_line_col(offset.min(source.len()) as u32);
-    format!("{line}:{col}")
 }
 
 /// mdx-js names constructs by their micromark token type.
@@ -432,6 +453,8 @@ pub(crate) fn mark_and_unravel(arena: &mut Document<'_, Mdast>, soft_break_is_ha
                 .chars()
                 .all(|c| c.is_ascii_whitespace())
     };
+    let mut promotions: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    let mut parents = Vec::new();
     for id in 0..len {
         if arena.get_node(id).node_type != MdastNodeType::Paragraph as u8 {
             continue;
@@ -479,6 +502,20 @@ pub(crate) fn mark_and_unravel(arena: &mut Document<'_, Mdast>, soft_break_is_ha
                 _ => promoted.push(child),
             }
         }
-        arena.replace_node_with_children(id, &promoted);
+        parents.push(arena.get_node(id).parent);
+        promotions.insert(id, promoted);
+    }
+    parents.sort_unstable();
+    parents.dedup();
+    let mut unravelled = Vec::new();
+    for parent in parents {
+        unravelled.clear();
+        for &child in arena.get_children(parent) {
+            match promotions.get(&child) {
+                Some(promoted) => unravelled.extend_from_slice(promoted),
+                None => unravelled.push(child),
+            }
+        }
+        arena.set_children(parent, &unravelled);
     }
 }

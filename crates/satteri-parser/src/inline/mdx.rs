@@ -68,7 +68,10 @@ impl Inlines {
         at: NodePosition,
     ) {
         let raw = &ctx.text[m.pos as usize..m.end as usize];
-        let col = column_at(ctx.source.as_bytes(), at.start_offset as usize);
+        let col = self
+            .mdx
+            .columns
+            .column_at(ctx.source.as_bytes(), at.start_offset as usize);
         let tag = parse_jsx_tag(raw, col, 0);
         let segs = &self.segs;
         validate_jsx_expressions(
@@ -78,7 +81,7 @@ impl Inlines {
             &mut self.mdx.allocator,
             &mut self.mdx.errors,
         );
-        self.mdx.tag(ctx.source, b, &tag, at, false);
+        self.mdx.tag(b, &tag, at, false);
     }
 
     #[inline(never)]
@@ -144,9 +147,9 @@ impl Inlines {
     }
 
     #[inline(always)]
-    pub(super) fn mdx_drain(&mut self, ctx: &Ctx<'_>, b: &mut DocumentBuilder<'_, Mdast>) {
+    pub(super) fn mdx_drain(&mut self, _: &Ctx<'_>, b: &mut DocumentBuilder<'_, Mdast>) {
         if self.mdx.has_open() {
-            self.mdx.drain(ctx.source, b);
+            self.mdx.drain(b);
         }
     }
 }

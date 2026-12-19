@@ -10,15 +10,21 @@ impl Inlines {
         if bytes.get(inner) == Some(&b'[')
             && let Some(&bracket) = self.brackets.last()
         {
-            self.wikis.push((bracket, self.links_closed));
+            self.wikis.push((bracket, self.links_closed, u32::MAX));
         }
     }
 
     /// The target ends at the first raw pipe; escapes and code spans do not hide it.
     #[inline(never)]
     pub(super) fn wikilink(&mut self, text: &str, close: usize) -> Option<usize> {
-        let (open, closed) = self.wikis.pop()?;
+        let (open, closed, link_opened) = self.wikis.pop()?;
+        // The links counted on the top entry also closed after the openers below it.
+        if let Some(below) = self.wikis.last_mut() {
+            below.2 = below.2.min(link_opened);
+        }
+        // A link around this opener that closed first would cross the wikilink.
         if !open.image && closed != self.links_closed
+            || link_opened < open.pos
             || self.marks[open.mark as usize].kind != K::Bracket
         {
             return None;
@@ -32,20 +38,17 @@ impl Inlines {
             return None;
         }
         // The wikilink's own brackets go, so a later `]` can still close a bracket around it.
-        match self.brackets.iter().rposition(|b| b.mark == open.mark) {
-            Some(i) => self.brackets.truncate(i),
-            None => {
-                self.brackets.pop();
-            }
+        if let Some(i) = self.brackets.iter().rposition(|b| b.mark == open.mark) {
+            self.brackets.truncate(i);
+        } else {
+            self.brackets.pop();
+            // A bracket opened inside the wikilink would close outside it.
+            let inside = self.brackets.partition_point(|b| b.pos < open.pos);
+            self.brackets.truncate(inside);
         }
         // An embed is an image, so like any image it leaves the brackets around it able to form a link.
         if !open.image {
-            for b in &mut self.brackets {
-                if !b.image {
-                    b.active = false;
-                }
-            }
-            self.links_closed = self.links_closed.wrapping_add(1);
+            self.disable_link_openers();
         }
         let ix = self.links.len() as u32;
         self.links.push(LinkInfo {

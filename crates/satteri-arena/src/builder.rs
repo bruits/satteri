@@ -1,4 +1,4 @@
-use crate::line_index::scan_lines;
+use crate::line_index::{Utf16Blocks, scan_lines};
 use crate::{ArenaKind, ArenaNode, Document, NodePosition, StringRef, TypeDataWriter};
 
 /// Builder for an owned arena. Borrowed documents use the same builder and node layout.
@@ -15,6 +15,7 @@ pub struct DocumentBuilder<'a, K: ArenaKind> {
     line_is_ascii: Vec<bool>,
     /// Where the last non-ASCII lookup landed; plugins hand positions back in document order.
     column_cursor: ColumnCursor,
+    utf16_blocks: Option<Utf16Blocks>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -23,6 +24,9 @@ struct ColumnCursor {
     units: u32,
     offset: u32,
 }
+
+const FAR: u32 = 256;
+
 // Each open node owns a suffix of pending_children. Closing it moves that
 // suffix into the arena and appends its ID to its parent's pending children.
 struct OpenNode {
@@ -55,6 +59,7 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
             line_starts: Vec::new(),
             line_is_ascii: Vec::new(),
             column_cursor: ColumnCursor::default(),
+            utf16_blocks: None,
         }
     }
 
@@ -196,6 +201,10 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
         } else {
             (0, start)
         };
+        // Counting from the line start or a distant cursor each time is quadratic on a long line.
+        if target - units > FAR {
+            return self.far_source_offset(line, target, start, end);
+        }
         for (index, ch) in source[from as usize..end as usize].char_indices() {
             if units == target {
                 let offset = from + index as u32;
@@ -209,6 +218,39 @@ impl<'a, K: ArenaKind> DocumentBuilder<'a, K> {
             units += ch.len_utf16() as u32;
         }
         (units == target).then_some(end)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn far_source_offset(&mut self, line: u32, target: u32, start: u32, end: u32) -> Option<u32> {
+        let text = self.arena.source();
+        let source = text.as_bytes();
+        let blocks = self
+            .utf16_blocks
+            .get_or_insert_with(|| Utf16Blocks::new(source));
+        let goal = blocks.utf16_offset(source, start).checked_add(target)?;
+        let (mut low, mut high) = (start, end);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if blocks.utf16_offset(source, mid) < goal {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let mut offset = low;
+        while !text.is_char_boundary(offset as usize) {
+            offset += 1;
+        }
+        if blocks.utf16_offset(source, offset) != goal {
+            return None;
+        }
+        self.column_cursor = ColumnCursor {
+            line,
+            units: target,
+            offset,
+        };
+        Some(offset)
     }
 
     fn index_lines(&mut self) {
@@ -395,5 +437,62 @@ mod tests {
         assert_eq!(builder.source_offset_at(1, 3), None); // inside the surrogate pair
         assert_eq!(builder.source_offset_at(2, 3), None); // past the end of the line
         assert_eq!(builder.source_offset_at(3, 1), None); // past the last line
+    }
+
+    #[test]
+    fn source_offset_at_agrees_with_counting_from_the_line_start_in_any_order() {
+        let source = format!(
+            "a😀\r\n{}\r{}\n\n{}é",
+            "é*あ😀x".repeat(120),
+            "b".repeat(300),
+            "\u{10ffff}ὐ ".repeat(150)
+        );
+        let mut starts = vec![0];
+        let bytes = source.as_bytes();
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'\n' || b == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
+                starts.push(i + 1);
+            }
+        }
+        let expected = |line: usize, column: u32| {
+            let start = *starts.get(line.checked_sub(1)?)?;
+            let end = starts.get(line).map_or(source.len(), |&next| next);
+            let mut units = 0;
+            for (i, ch) in source[start..end].char_indices() {
+                if units + 1 == column {
+                    return Some((start + i) as u32);
+                }
+                units += ch.len_utf16() as u32;
+            }
+            (units + 1 == column).then_some(end as u32)
+        };
+        let mut queries = Vec::new();
+        for line in 0..=starts.len() + 1 {
+            for column in 0..1200 {
+                queries.push((line, column));
+            }
+        }
+        let mut builder: ArenaBuilder<Mdast> = ArenaBuilder::new(source.clone());
+        let len = queries.len();
+        for i in 0..len {
+            let (line, column) = queries[i * 7919 % len];
+            assert_eq!(
+                builder.source_offset_at(line as u32, column),
+                expected(line, column),
+                "line {line} column {column}"
+            );
+        }
+    }
+
+    #[test]
+    fn lookups_in_tree_order_on_a_long_line_stay_linear() {
+        let n = 20_000;
+        let mut builder: ArenaBuilder<Mdast> = ArenaBuilder::new("*é*".repeat(n as usize));
+        for i in 0..n {
+            for column in [3 * i + 1, 3 * i + 4, 3 * i + 2, 3 * i + 3] {
+                let byte = 4 * i + [0, 1, 3, 4][(column - 3 * i - 1) as usize];
+                assert_eq!(builder.source_offset_at(1, column), Some(byte));
+            }
+        }
     }
 }
