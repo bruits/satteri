@@ -494,3 +494,15 @@ fn list_markers_nested_on_one_line_stay_linear() {
         );
     }
 }
+
+#[test]
+fn long_attribute_chains_stay_linear() {
+    let blocks = 10_000;
+    assert_eq!(
+        format!("<p class=\"a\">a{}</p>\n", "{.a}".repeat(blocks - 1)),
+        parse_to_html_ext(
+            &format!("a{}", "{.a}".repeat(blocks)),
+            Options::ENABLE_ATTRIBUTES
+        )
+    );
+}
