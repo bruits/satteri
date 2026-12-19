@@ -345,7 +345,6 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     fn mdx_prefix(&self, depth: usize, line: usize) -> Option<usize> {
         let src = self.src;
         let line_end = memchr::memchr2(b'\n', b'\r', &src[line..]).map_or(src.len(), |i| line + i);
-        let blank = src[line..line_end].iter().all(|&b| is_space_or_tab(b));
         let mut at = line;
         let mut col = 0u32;
         for c in &self.open[..depth] {
@@ -375,8 +374,9 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                     }
                 }
                 Kind::ListItem | Kind::FootnoteDefinition => {
-                    if blank {
-                        return Some(line_end - line);
+                    if src[at..line_end].iter().all(|&b| is_space_or_tab(b)) {
+                        at = line_end;
+                        continue;
                     }
                     let want = if c.kind == Kind::ListItem {
                         c.content_indent

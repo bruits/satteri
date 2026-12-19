@@ -1841,6 +1841,23 @@ fn lazy_line_inside_flow_attribute_expression_is_an_error() {
 }
 
 #[test]
+fn blank_line_ends_a_quote_inside_a_list_item_but_not_the_item() {
+    let lazy_expression = "Unexpected lazy line in expression in container, expected line to be prefixed with `>` when in a block quote, whitespace when in a list, etc";
+    let errors = mdx_errors("- ><a b={\n\n  >/}/}>");
+    assert!(
+        errors.contains(&(10, lazy_expression.to_string())),
+        "{errors:?}"
+    );
+
+    let quoted_list = "> - <a\n>\n>   b/>";
+    assert_eq!(mdx_errors(quoted_list), []);
+    let flow_elements = count(&mdx_events(quoted_list), |event| {
+        matches!(event, Event::Start(Tag::MdxJsxFlowElement(_)))
+    });
+    assert_eq!(flow_elements, 1);
+}
+
+#[test]
 fn unravelling_many_paragraphs_keeps_the_arena_linear() {
     let input = "<a>b</a> {c}\n\n".repeat(2_000);
     let (document, _) =
