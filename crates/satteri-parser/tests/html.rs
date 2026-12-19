@@ -506,3 +506,29 @@ fn long_attribute_chains_stay_linear() {
         )
     );
 }
+
+#[test]
+fn attribute_blocks_with_many_keys_stay_linear() {
+    let keys = 30_000;
+    let names: String = (0..keys).map(|i| format!(" k{i}")).collect();
+    let properties: String = (1..keys).map(|i| format!(",\"k{i}\":\"\"")).collect();
+    let data = |input: &str, depth: usize| {
+        let (arena, _) = satteri_parser::parse(input, Options::ENABLE_ATTRIBUTES);
+        let mut node = 0;
+        for _ in 0..depth {
+            node = arena.get_children(node)[0];
+        }
+        String::from_utf8(arena.get_node_data(node).unwrap().to_vec()).unwrap()
+    };
+    assert_eq!(
+        format!(
+            "{{\"hProperties\":{{\"id\":\"y\",\"className\":[\"c\",\"d\"],\"k0\":\"v\"{properties}}}}}"
+        ),
+        data(&format!("a {{#x .c{names} k0=v #y .d}}"), 1)
+    );
+    let blocks: String = (0..keys).map(|i| format!("{{k{i}}}")).collect();
+    assert_eq!(
+        format!("{{\"hProperties\":{{\"k0\":\"v\"{properties}}}}}"),
+        data(&format!("*a*{blocks}{{k0=v}}"), 2)
+    );
+}
