@@ -15,8 +15,7 @@ impl Inlines {
             } else {
                 Options::ENABLE_MATH_MULTI_DOLLAR
             };
-        let bit = if run < 64 { 1u64 << run } else { 0 };
-        if enabled.is_empty() || self.math_failed & bit != 0 {
+        if enabled.is_empty() || self.math_runs.has_no_closer(run, pos) {
             return pos + run;
         }
         let mut i = pos + run;
@@ -59,7 +58,7 @@ impl Inlines {
             }
             i = q + len;
         }
-        self.math_failed |= bit;
+        self.math_runs.record(bytes, pos + run, b'$');
         pos + run
     }
 

@@ -293,7 +293,7 @@ pub(crate) struct Inlines {
     delim_marks: u32,
     tilde_marks: u32,
     code_runs: LastRuns,
-    math_failed: u64,
+    math_runs: LastRuns,
     /// A `(` title opening after this offset has no closing `)` either.
     paren_title_failed: u32,
     /// The last atext run scanned for a following `@`, as (first offset scanned from, end).
@@ -438,7 +438,7 @@ impl Inlines {
         self.delim_marks = 0;
         self.tilde_marks = 0;
         self.code_runs.clear();
-        self.math_failed = 0;
+        self.math_runs.clear();
         self.paren_title_failed = u32::MAX;
         self.atext_run = (0, 0);
         self.email_failed_at = u32::MAX;

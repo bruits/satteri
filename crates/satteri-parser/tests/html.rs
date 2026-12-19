@@ -522,6 +522,15 @@ fn backtick_runs_of_distinct_lengths_stay_linear() {
 }
 
 #[test]
+fn dollar_runs_of_distinct_lengths_stay_linear() {
+    let input: String = (1..1100).map(|n| format!("e{}", "$".repeat(n))).collect();
+    assert_eq!(
+        format!("<p>{input}</p>\n"),
+        parse_to_html_ext(&input, Options::ENABLE_MATH)
+    );
+}
+
+#[test]
 fn many_unclosed_parenthesized_titles_stay_linear() {
     let unclosed = "[a](x (".repeat(4000);
     assert_eq!(

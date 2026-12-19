@@ -47,7 +47,7 @@ impl Inlines {
             let saved = (
                 self.scope_links_closed,
                 std::mem::take(&mut self.code_runs),
-                self.math_failed,
+                std::mem::take(&mut self.math_runs),
                 self.paren_title_failed,
                 self.atext_run,
                 self.email_failed_at,
@@ -62,7 +62,7 @@ impl Inlines {
             (
                 self.scope_links_closed,
                 self.code_runs,
-                self.math_failed,
+                self.math_runs,
                 self.paren_title_failed,
                 self.atext_run,
                 self.email_failed_at,
