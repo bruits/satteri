@@ -18,7 +18,7 @@ use crate::block::{Block, Blocks};
 
 pub(crate) use js::{Esm, try_parse_esm, try_parse_expression_body, validate_expression_body};
 pub(crate) use scan::{
-    Columns, ContainerLineCheck, Scans, column_at, is_jsx_name_start, scan_mdx_esm,
+    Columns, ContainerLineCheck, Containers, Scans, column_at, is_jsx_name_start, scan_mdx_esm,
     scan_mdx_expression_block, scan_mdx_expression_end, scan_mdx_inline_expression,
     scan_mdx_inline_expression_in_container, scan_mdx_inline_jsx, scan_mdx_jsx_block,
     scan_mdx_jsx_tag_end, scan_mdx_jsx_tag_end_in,

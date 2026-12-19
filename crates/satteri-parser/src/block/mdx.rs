@@ -1,9 +1,9 @@
 use super::{Kind, Leaf, LeafKind, MDX_HOLD, Parser, TAB_STOP, is_space_or_tab};
 use crate::inline::mdx::{BANG, NOT_A_TAG};
 use crate::mdx::{
-    ContainerLineCheck, Esm, Scans, is_jsx_name_start, scan_mdx_esm, scan_mdx_expression_block,
-    scan_mdx_inline_expression, scan_mdx_inline_expression_in_container, scan_mdx_jsx_block,
-    scan_mdx_jsx_tag_end_in, try_parse_esm, validate_expression_body,
+    ContainerLineCheck, Containers, Esm, Scans, is_jsx_name_start, scan_mdx_esm,
+    scan_mdx_expression_block, scan_mdx_inline_expression, scan_mdx_inline_expression_in_container,
+    scan_mdx_jsx_block, scan_mdx_jsx_tag_end_in, try_parse_esm, validate_expression_body,
 };
 
 pub(crate) const ESM: u8 = b'e';
@@ -102,16 +102,25 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         flow
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the flow scans and the diagnostics of their failures share the line checks"
+    )]
     fn mdx_flow_with(&mut self, depth: &mut usize, c: u8, scans: &mut Scans) -> bool {
         let start = self.first_nonspace;
         let at = *depth;
         let rest = &self.src[start..];
         let check = |rest: &[u8]| self.mdx_prefix(at, self.src.len() - rest.len());
-        let check: Option<ContainerLineCheck<'_>> = if at == 0 { None } else { Some(&check) };
+        let shape = |shape: &mut Vec<u32>| self.mdx_shape(at, shape);
+        let containers = (at > 0).then_some(Containers {
+            check: &check,
+            shape: &shape,
+        });
+        let check: Option<ContainerLineCheck<'_>> = containers.map(|containers| containers.check);
         let len = if c == b'<' {
             scan_mdx_jsx_block(rest, check, scans)
         } else {
-            scan_mdx_expression_block(rest, check, scans)
+            scan_mdx_expression_block(rest, containers, scans)
         };
         // A paragraph's lazy line keeps every container open, so the construct's next lines are lazy too.
         let lazy_context = at < self.open.len()
@@ -124,17 +133,22 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             );
         let all = if lazy_context { self.open.len() } else { at };
         let check_all = |rest: &[u8]| self.mdx_prefix(all, self.src.len() - rest.len());
+        let shape_all = |shape: &mut Vec<u32>| self.mdx_shape(all, shape);
+        let all_containers = Containers {
+            check: &check_all,
+            shape: &shape_all,
+        };
         let Some(len) = len else {
             let mut error = None;
             let mut hold = 0;
             if c == b'{' {
                 // A flow expression cannot continue on a lazy line, which micromark rejects outright.
                 let lazy = all > 0
-                    && scan_mdx_inline_expression_in_container(rest, &check_all, false, scans)
+                    && scan_mdx_inline_expression_in_container(rest, all_containers, false, scans)
                         .is_none();
-                let inline = match check {
-                    Some(check) => {
-                        scan_mdx_inline_expression_in_container(rest, check, true, scans)
+                let inline = match containers {
+                    Some(containers) => {
+                        scan_mdx_inline_expression_in_container(rest, containers, true, scans)
                     }
                     None => scan_mdx_inline_expression(rest, scans),
                 };
@@ -315,6 +329,16 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             self.close_leaf();
         }
         true
+    }
+
+    /// What `mdx_prefix` reads of the first `depth` containers, so containers of equal shapes prefix every line alike.
+    fn mdx_shape(&self, depth: usize, shape: &mut Vec<u32>) {
+        shape.extend(self.open[..depth].iter().filter_map(|c| match c.kind {
+            Kind::Blockquote => Some(0),
+            Kind::ListItem => Some(c.content_indent + 1),
+            Kind::FootnoteDefinition => Some(TAB_STOP + 1),
+            _ => None,
+        }));
     }
 
     /// `None` when the line does not continue the first `depth` containers.

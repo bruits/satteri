@@ -11,17 +11,32 @@ pub(crate) struct Scans(Option<Box<Known>>);
 struct Known {
     outcomes: FxHashMap<u64, u32>,
     open_braces: Vec<u32>,
+    template_braces: Vec<u32>,
     children_points: Vec<u32>,
     comment: Option<CommentScan>,
+    shapes: FxHashMap<u64, u32>,
 }
 
 #[derive(Clone, Copy)]
 enum Scan {
     Element,
-    Expression,
     Children,
-    InlineExpression,
+    /// Numbered by the line check the scan ran under, 0 for none.
+    Expression(u32),
+    InlineExpression(u32),
+    /// Where a brace inside a template literal closes depends only on where it is, not on the count before it.
+    TemplateBrace,
+    InlineTemplateBrace,
 }
+
+/// The line check of the containers a scan runs in, with their shape: checks of equal shapes treat every line alike.
+#[derive(Clone, Copy)]
+pub(crate) struct Containers<'a> {
+    pub(crate) check: ContainerLineCheck<'a>,
+    pub(crate) shape: &'a dyn Fn(&mut Vec<u32>),
+}
+
+const MAX_CHECK: u32 = (1 << 23) - 1;
 
 /// A block comment body scanned from `from` stopped at `stop`, so one starting anywhere between stops there too.
 #[derive(Clone, Copy)]
@@ -39,7 +54,37 @@ fn ended(outcome: u32) -> Option<usize> {
 }
 
 fn key(scan: Scan, rest: usize, depth: u32) -> u64 {
-    ((rest as u64) << 8) | (u64::from(depth) << 2) | scan as u64
+    let (kind, check) = match scan {
+        Scan::Element => (0, 0),
+        Scan::Children => (1, 0),
+        Scan::Expression(check) => (2, check),
+        Scan::InlineExpression(check) => (3, check),
+        Scan::TemplateBrace => (4, 0),
+        Scan::InlineTemplateBrace => (5, 0),
+    };
+    (u64::from(check) << 41) | ((rest as u64) << 9) | (u64::from(depth) << 3) | kind
+}
+
+impl Known {
+    fn number_check(
+        &mut self,
+        shape: &dyn Fn(&mut Vec<u32>),
+        lazy_mode: bool,
+        allow_lazy_body: bool,
+    ) -> Option<u32> {
+        let mut codes = Vec::new();
+        shape(&mut codes);
+        let mut id = 1;
+        for code in codes {
+            let next = u32::try_from(self.shapes.len() + 2).ok()?;
+            id = *self
+                .shapes
+                .entry((u64::from(id) << 32) | u64::from(code))
+                .or_insert(next);
+        }
+        let check = id.checked_mul(4)? | (u32::from(lazy_mode) << 1) | u32::from(allow_lazy_body);
+        (check <= MAX_CHECK).then_some(check)
+    }
 }
 
 impl Scans {
@@ -323,7 +368,7 @@ pub(crate) fn scan_mdx_expression_end(bytes: &[u8], inline: bool) -> Option<usiz
 fn scan_mdx_expression_end_inner(
     bytes: &[u8],
     inline: bool,
-    container_check: Option<ContainerLineCheck<'_>>,
+    containers: Option<Containers<'_>>,
     lazy_mode: bool,
     allow_lazy_body: bool,
     nesting_depth: u32,
@@ -335,33 +380,31 @@ fn scan_mdx_expression_end_inner(
     if bytes.is_empty() || bytes[0] != b'{' {
         return None;
     }
-    // Container and lazy line checks belong to one caller, so only scans without them share outcomes.
-    if container_check.is_some() || lazy_mode {
-        return expression_end(
+    if !scans.active() {
+        let check = containers.map(|containers| containers.check);
+        let end = expression_end(
             bytes,
             inline,
-            container_check,
+            check,
             lazy_mode,
             allow_lazy_body,
             nesting_depth,
             None,
             scans,
         );
-    }
-    let memo = if inline {
-        Scan::InlineExpression
-    } else {
-        Scan::Expression
-    };
-    if !scans.active() {
-        let end = expression_end(bytes, inline, None, false, true, nesting_depth, None, scans);
         if end.is_some() {
             return end;
         }
-    } else if let Some(known) = scans.get(memo, bytes.len(), nesting_depth) {
-        return ended(known);
     }
-    tracked_expression_end(bytes, inline, memo, nesting_depth, scans)
+    tracked_expression_end(
+        bytes,
+        inline,
+        containers,
+        lazy_mode,
+        allow_lazy_body,
+        nesting_depth,
+        scans,
+    )
 }
 
 /// Scans again noting the inner braces, which a failure fails too: each scans on exactly as this one did.
@@ -370,17 +413,48 @@ fn scan_mdx_expression_end_inner(
 fn tracked_expression_end(
     bytes: &[u8],
     inline: bool,
-    memo: Scan,
+    containers: Option<Containers<'_>>,
+    lazy_mode: bool,
+    allow_lazy_body: bool,
     nesting_depth: u32,
     scans: &mut Scans,
 ) -> Option<usize> {
+    let check = containers.map(|containers| containers.check);
+    let number = match containers {
+        None => Some(0),
+        Some(containers) => {
+            scans
+                .known()
+                .number_check(containers.shape, lazy_mode, allow_lazy_body)
+        }
+    };
+    let Some(number) = number else {
+        return expression_end(
+            bytes,
+            inline,
+            check,
+            lazy_mode,
+            allow_lazy_body,
+            nesting_depth,
+            None,
+            scans,
+        );
+    };
+    let memo = if inline {
+        Scan::InlineExpression(number)
+    } else {
+        Scan::Expression(number)
+    };
+    if let Some(known) = scans.get(memo, bytes.len(), nesting_depth) {
+        return ended(known);
+    }
     let base = scans.known().open_braces.len();
     let end = expression_end(
         bytes,
         inline,
-        None,
-        false,
-        true,
+        check,
+        lazy_mode,
+        allow_lazy_body,
         nesting_depth,
         Some(memo),
         scans,
@@ -521,32 +595,7 @@ fn expression_end(
             }
             b'`' => {
                 reject_if_lazy!();
-                ix += 1;
-                let mut template_depth: usize = 0;
-                while ix < bytes.len() {
-                    match bytes[ix] {
-                        b'`' if template_depth == 0 => {
-                            ix += 1;
-                            break;
-                        }
-                        b'\\' => {
-                            ix += 2;
-                            continue;
-                        }
-                        b'$' if ix + 1 < bytes.len() && bytes[ix + 1] == b'{' => {
-                            template_depth += 1;
-                            ix += 2;
-                            continue;
-                        }
-                        b'{' if template_depth > 0 => template_depth += 1,
-                        b'}' if template_depth > 0 => template_depth -= 1,
-                        b'\n' | b'\r' if inline && is_blank_line_next(bytes, ix) => {
-                            return None;
-                        }
-                        _ => {}
-                    }
-                    ix += 1;
-                }
+                ix = template_end(bytes, ix + 1, inline, memo.is_some(), scans)?;
                 mark_value!();
             }
             b'/' if ix + 1 < bytes.len() && bytes[ix + 1] == b'/' => {
@@ -592,6 +641,80 @@ fn expression_end(
         }
     }
     None
+}
+
+/// Where the template literal whose body starts at `from` ends, `None` when the expression it is in cannot end.
+fn template_end(
+    bytes: &[u8],
+    from: usize,
+    inline: bool,
+    track: bool,
+    scans: &mut Scans,
+) -> Option<usize> {
+    let memo = if inline {
+        Scan::InlineTemplateBrace
+    } else {
+        Scan::TemplateBrace
+    };
+    let base = if track {
+        scans.known().template_braces.len()
+    } else {
+        0
+    };
+    let mut ix = from;
+    let mut template_depth: usize = 0;
+    let end = loop {
+        if ix >= bytes.len() {
+            break None;
+        }
+        let opens = match bytes[ix] {
+            b'`' if template_depth == 0 => break Some(ix + 1),
+            b'\\' => {
+                ix += 2;
+                continue;
+            }
+            b'$' if bytes.get(ix + 1) == Some(&b'{') => {
+                ix += 1;
+                true
+            }
+            b'{' => template_depth > 0,
+            b'}' if template_depth > 0 => {
+                template_depth -= 1;
+                if track && let Some(rest) = scans.known().template_braces.pop() {
+                    let len = rest as usize - (bytes.len() - ix - 1);
+                    scans.record(memo, rest as usize, 0, Some(len));
+                }
+                false
+            }
+            b'\n' | b'\r' if inline && is_blank_line_next(bytes, ix) => break None,
+            _ => false,
+        };
+        if opens {
+            if track {
+                let rest = bytes.len() - ix;
+                match scans.get(memo, rest, 0) {
+                    Some(FAILED) => break None,
+                    Some(len) => {
+                        ix += len as usize;
+                        continue;
+                    }
+                    None => scans.known().template_braces.push(rest as u32),
+                }
+            }
+            template_depth += 1;
+        }
+        ix += 1;
+    };
+    if track {
+        let known = scans.known();
+        if end.is_none() {
+            for &rest in &known.template_braces[base..] {
+                known.outcomes.insert(key(memo, rest as usize, 0), FAILED);
+            }
+        }
+        known.template_braces.truncate(base);
+    }
+    end
 }
 
 /// Where a block comment whose body starts at `from` ends, or `None` at a blank line in inline text.
@@ -1180,11 +1303,11 @@ pub(crate) fn scan_mdx_jsx_block(
 
 pub(crate) fn scan_mdx_expression_block(
     bytes: &[u8],
-    container_check: Option<ContainerLineCheck<'_>>,
+    containers: Option<Containers<'_>>,
     scans: &mut Scans,
 ) -> Option<usize> {
-    let mut ix =
-        scan_mdx_expression_end_inner(bytes, false, container_check, false, true, 0, scans)?;
+    let mut ix = scan_mdx_expression_end_inner(bytes, false, containers, false, true, 0, scans)?;
+    let container_check = containers.map(|containers| containers.check);
     let mut last_was_jsx = false;
 
     loop {
@@ -1238,14 +1361,14 @@ pub(crate) fn scan_mdx_inline_expression(
 
 pub(crate) fn scan_mdx_inline_expression_in_container(
     bytes: &[u8],
-    container_check: ContainerLineCheck<'_>,
+    containers: Containers<'_>,
     allow_lazy_body: bool,
     scans: &mut Scans,
 ) -> Option<(usize, usize, usize)> {
     let total = scan_mdx_expression_end_inner(
         bytes,
         true,
-        Some(container_check),
+        Some(containers),
         true,
         allow_lazy_body,
         0,
