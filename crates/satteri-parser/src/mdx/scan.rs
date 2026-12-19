@@ -1498,17 +1498,41 @@ fn scan_mdx_inline_jsx_inner(
 }
 
 pub(crate) fn column_at(bytes: &[u8], pos: usize) -> usize {
-    const TAB_WIDTH: usize = 4;
     let line_start = memchr::memrchr2(b'\n', b'\r', &bytes[..pos]).map_or(0, |nl| nl + 1);
-    let mut col: usize = 1;
-    let mut i = line_start;
-    while i < pos {
-        if bytes[i] == b'\t' {
+    column_after(bytes, line_start, 1, pos)
+}
+
+/// The column at `pos`, counting on from column `col` at `from` on the same line.
+fn column_after(bytes: &[u8], from: usize, mut col: usize, pos: usize) -> usize {
+    const TAB_WIDTH: usize = 4;
+    for &b in &bytes[from..pos] {
+        if b == b'\t' {
             col += TAB_WIDTH - ((col - 1) % TAB_WIDTH);
         } else {
             col += 1;
         }
-        i += 1;
     }
     col
+}
+
+/// The last column found, which a later position on its line counts on from instead of from the line start.
+#[derive(Default)]
+pub(crate) struct Columns {
+    pos: usize,
+    col: usize,
+}
+
+impl Columns {
+    pub(crate) fn column_at(&mut self, bytes: &[u8], pos: usize) -> usize {
+        let col = if self.col > 0
+            && self.pos <= pos
+            && memchr::memchr2(b'\n', b'\r', &bytes[self.pos..pos]).is_none()
+        {
+            column_after(bytes, self.pos, self.col, pos)
+        } else {
+            column_at(bytes, pos)
+        };
+        *self = Columns { pos, col };
+        col
+    }
 }

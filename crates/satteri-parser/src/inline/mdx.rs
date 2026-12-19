@@ -68,7 +68,10 @@ impl Inlines {
         at: NodePosition,
     ) {
         let raw = &ctx.text[m.pos as usize..m.end as usize];
-        let col = column_at(ctx.source.as_bytes(), at.start_offset as usize);
+        let col = self
+            .mdx
+            .columns
+            .column_at(ctx.source.as_bytes(), at.start_offset as usize);
         let tag = parse_jsx_tag(raw, col, 0);
         let segs = &self.segs;
         validate_jsx_expressions(

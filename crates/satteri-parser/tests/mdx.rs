@@ -1806,3 +1806,14 @@ fn many_mismatched_closing_tags_stay_linear() {
         .collect();
     assert_eq!(errors, expected);
 }
+
+#[test]
+fn many_inline_tags_on_one_line_stay_linear() {
+    let input = format!("a{}\n", "\t<b/>".repeat(40_000));
+    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
+    assert_eq!(
+        satteri_ast::mdast_to_html(&arena),
+        format!("<p>a{}</p>\n", "\t".repeat(40_000))
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+}

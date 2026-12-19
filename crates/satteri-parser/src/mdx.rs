@@ -17,7 +17,7 @@ use crate::block::{Block, Blocks};
 
 pub(crate) use js::{Esm, try_parse_esm, try_parse_expression_body, validate_expression_body};
 pub(crate) use scan::{
-    ContainerLineCheck, Scans, column_at, is_jsx_name_start, scan_mdx_esm,
+    Columns, ContainerLineCheck, Scans, column_at, is_jsx_name_start, scan_mdx_esm,
     scan_mdx_expression_block, scan_mdx_expression_end, scan_mdx_inline_expression,
     scan_mdx_inline_expression_in_container, scan_mdx_inline_jsx, scan_mdx_jsx_block,
     scan_mdx_jsx_tag_end, scan_mdx_jsx_tag_end_in,
@@ -40,6 +40,8 @@ pub(crate) struct Mdx {
     pub(crate) allocator: Allocator,
     /// Outcomes of the scans over the inline text being parsed.
     pub(crate) scans: Scans,
+    /// Inline tags come in source order, so each one's column counts on from the previous one's.
+    pub(crate) columns: Columns,
     text: String,
     map: Vec<(u32, u32, u32)>,
 }
@@ -68,6 +70,7 @@ impl Mdx {
         self.locations.clear();
         self.open.clear();
         self.names.clear();
+        self.columns = Columns::default();
     }
 
     pub(crate) fn has_open(&self) -> bool {
