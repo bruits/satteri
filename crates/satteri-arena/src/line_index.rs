@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use fearless_simd::{Level, Simd, dispatch, mask8x16, prelude::*, u8x16};
 
 /// Per-line UTF-16 offset and ASCII flag, folded into one record so a lookup
@@ -26,6 +28,8 @@ pub struct LineIndex<'a> {
     /// `line_offsets`. Empty when `all_ascii` is true (the byte offset is the
     /// UTF-16 offset everywhere, so no lookup needs it).
     line_meta: Vec<LineMeta>,
+    /// [`utf16_blocks`] of the source, built on the first column lookup far from the previous one.
+    blocks: OnceLock<Vec<(u32, u32)>>,
     /// True when the entire source is ASCII — every lookup short-circuits
     /// without consulting `line_meta`.
     all_ascii: bool,
@@ -42,6 +46,7 @@ impl<'a> LineIndex<'a> {
             source: source.as_bytes(),
             line_offsets: Vec::new(),
             line_meta: Vec::new(),
+            blocks: OnceLock::new(),
             all_ascii: true,
             disabled: true,
         }
@@ -55,6 +60,7 @@ impl<'a> LineIndex<'a> {
             line_offsets,
             all_ascii: line_meta.is_empty(),
             line_meta,
+            blocks: OnceLock::new(),
             disabled: false,
         }
     }
@@ -89,6 +95,24 @@ impl<'a> LineIndex<'a> {
             // No per-line meta means byte offsets equal UTF-16 offsets.
             None => self.line_offsets.get(idx).copied().unwrap_or(0) + (col - 1),
         }
+    }
+
+    /// UTF-16 offset of any byte offset, counted on from the last block before it that holds a multi-byte character.
+    fn utf16_offset_of(&self, offset: u32) -> u32 {
+        let blocks = self.blocks.get_or_init(|| utf16_blocks(self.source));
+        let i = blocks.partition_point(|&(start, _)| start <= offset);
+        let Some(&(start, shrink_after)) = i.checked_sub(1).map(|i| &blocks[i]) else {
+            return offset;
+        };
+        if offset - start >= 64 {
+            return offset.wrapping_sub(shrink_after);
+        }
+        let shrink_before = i.checked_sub(2).map_or(0, |i| blocks[i].1);
+        start
+            .wrapping_sub(shrink_before)
+            .wrapping_add(utf16_len_bytes(
+                &self.source[start as usize..offset as usize],
+            ))
     }
 }
 
@@ -197,15 +221,63 @@ impl LineIndexCursor<'_, '_> {
 
     /// 0-based UTF-16 column of `offset` inside the current (non-ASCII) line.
     fn utf16_col(&mut self, offset: u32) -> u32 {
-        if offset < self.col_byte {
-            self.col_byte = self.line_start;
-            self.col_units = 0;
+        // Counting on from the last lookup or the line start would rescan a long line looked up out of order.
+        if offset.wrapping_sub(self.col_byte) > FAR {
+            if offset < self.col_byte && offset - self.line_start <= FAR {
+                self.col_byte = self.line_start;
+                self.col_units = 0;
+            } else {
+                self.col_units = far_utf16_col(self.index, self.line_idx, offset);
+                self.col_byte = offset;
+            }
         }
         self.col_units +=
             utf16_len_bytes(&self.index.source[self.col_byte as usize..offset as usize]);
         self.col_byte = offset;
         self.col_units
     }
+}
+
+/// Bytes a column lookup counts on from the previous one before it starts from the nearest block instead.
+const FAR: u32 = 128;
+
+#[cold]
+#[inline(never)]
+fn far_utf16_col(index: &LineIndex<'_>, line: usize, offset: u32) -> u32 {
+    index
+        .utf16_offset_of(offset)
+        .wrapping_sub(index.line_meta[line].utf16_offset)
+}
+
+/// Start of each 64-byte block holding a continuation or 4-byte lead byte, with [`LineScan::shrink`] after it.
+fn utf16_blocks(bytes: &[u8]) -> Vec<(u32, u32)> {
+    let mut blocks = Vec::new();
+    let mut shrink = 0u32;
+    let mut add = |base: usize, block: &[u8; 64]| {
+        if block.is_ascii() {
+            return;
+        }
+        let (continuation, astral_lead) = utf16_masks(block);
+        if continuation | astral_lead != 0 {
+            shrink = shrink
+                .wrapping_add(continuation.count_ones())
+                .wrapping_sub(astral_lead.count_ones());
+            blocks.push((base as u32, shrink));
+        }
+    };
+    let mut chunks = bytes.chunks_exact(64);
+    let mut base = 0;
+    for block in &mut chunks {
+        add(base, block.try_into().unwrap());
+        base += 64;
+    }
+    let rest = chunks.remainder();
+    if !rest.is_empty() {
+        let mut padded = [0u8; 64];
+        padded[..rest.len()].copy_from_slice(rest);
+        add(base, &padded);
+    }
+    blocks
 }
 
 /// Byte index of the last byte of every line ending in `bytes`. CommonMark
@@ -718,6 +790,42 @@ mod tests {
                 );
                 utf16_count += utf16_len_bytes(line);
             }
+        }
+    }
+
+    #[test]
+    fn lookups_in_any_order_count_columns_from_the_line_start() {
+        let source = format!(
+            "a😀\r\n{}\n{}ð\r{}",
+            "é*あ😀x".repeat(200),
+            "b".repeat(300),
+            "\u{10ffff}ὐ".repeat(90)
+        );
+        let idx = LineIndex::from_source(&source);
+        let mut c = idx.cursor();
+        let len = source.len() as u32;
+        for offset in (0..=len).map(|i| i * 7919 % (len + 1)) {
+            let (line, col) = c.offset_to_line_col(offset);
+            let line_start = idx.line_offsets[line as usize - 1] as usize;
+            let expected = utf16_len_bytes(&source.as_bytes()[line_start..offset as usize]);
+            assert_eq!(col, expected + 1, "offset {offset}");
+            assert_eq!(
+                c.byte_to_utf16_offset(offset),
+                utf16_len_bytes(&source.as_bytes()[..offset as usize]),
+                "offset {offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn alternating_lookups_on_a_long_line_stay_linear() {
+        let n = 40_000;
+        let source = "é".repeat(n as usize);
+        let idx = LineIndex::from_source(&source);
+        let mut c = idx.cursor();
+        for i in 0..n {
+            assert_eq!(c.offset_to_line_col(2 * i), (1, i + 1));
+            assert_eq!(c.offset_to_line_col(2 * (n - i)), (1, n - i + 1));
         }
     }
 }

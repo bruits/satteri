@@ -28,3 +28,37 @@ fn math_position_excludes_a_trailing_line_ending() {
         (15, 2, 11)
     );
 }
+
+#[test]
+fn long_non_ascii_lines_with_many_inline_nodes_stay_linear() {
+    let source = "*é*é".repeat(30_000);
+    let mut columns = vec![0; source.len() + 1];
+    let mut units = 0;
+    for (offset, c) in source.char_indices() {
+        columns[offset] = units + 1;
+        units += c.len_utf16() as u32;
+    }
+    columns[source.len()] = units + 1;
+    let (arena, _) = parse(&source, Options::empty());
+    let emphasis = arena
+        .nodes
+        .iter()
+        .filter(|node| node.node_type == MdastNodeType::Emphasis as u8)
+        .count();
+    assert_eq!(emphasis, 30_000);
+    for (node, &(utf16_start, utf16_end)) in arena.nodes.iter().zip(&arena.utf16_offsets) {
+        let start = columns[node.start_offset as usize];
+        let end = columns[node.end_offset as usize];
+        assert_eq!(
+            (
+                node.start_line,
+                node.start_column,
+                node.end_line,
+                node.end_column
+            ),
+            (1, start, 1, end)
+        );
+        assert_eq!((utf16_start, utf16_end), (start - 1, end - 1));
+    }
+    assert_eq!(arena.utf16_offsets.len(), arena.nodes.len());
+}
