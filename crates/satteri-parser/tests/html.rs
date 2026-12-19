@@ -516,6 +516,12 @@ fn tilde_and_caret_closers_of_another_run_length_stay_linear() {
 }
 
 #[test]
+fn backtick_runs_of_distinct_lengths_stay_linear() {
+    let input: String = (1..1100).map(|n| format!("e{}", "`".repeat(n))).collect();
+    assert_eq!(format!("<p>{input}</p>\n"), parse_to_html(&input));
+}
+
+#[test]
 fn many_unclosed_parenthesized_titles_stay_linear() {
     let unclosed = "[a](x (".repeat(4000);
     assert_eq!(

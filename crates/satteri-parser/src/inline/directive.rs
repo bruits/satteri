@@ -46,7 +46,7 @@ impl Inlines {
             let attribute_failures = std::mem::take(&mut self.attribute_failures);
             let saved = (
                 self.scope_links_closed,
-                self.code_failed,
+                std::mem::take(&mut self.code_runs),
                 self.math_failed,
                 self.paren_title_failed,
                 self.atext_run,
@@ -61,7 +61,7 @@ impl Inlines {
             self.scan(&text[..end], start, options, definitions);
             (
                 self.scope_links_closed,
-                self.code_failed,
+                self.code_runs,
                 self.math_failed,
                 self.paren_title_failed,
                 self.atext_run,

@@ -231,6 +231,36 @@ impl DelimStack {
     }
 }
 
+/// Empty until a closer search fails, then the last start of each run length from there to the end.
+#[derive(Default)]
+struct LastRuns(Vec<u32>);
+
+impl LastRuns {
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn has_no_closer(&self, run: usize, pos: usize) -> bool {
+        !self.0.is_empty() && self.0.get(run).is_none_or(|&last| last as usize <= pos)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record(&mut self, bytes: &[u8], mut i: usize, c: u8) {
+        self.0.clear();
+        self.0.push(0);
+        while let Some(off) = scan::find1(&bytes[i..], c) {
+            let q = i + off;
+            let len = scan::scan_while(&bytes[q..], |b| b == c);
+            if len >= self.0.len() {
+                self.0.resize(len + 1, 0);
+            }
+            self.0[len] = q as u32;
+            i = q + len;
+        }
+    }
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent parser state flags, each read on its own"
@@ -262,7 +292,7 @@ pub(crate) struct Inlines {
     tail: u32,
     delim_marks: u32,
     tilde_marks: u32,
-    code_failed: u64,
+    code_runs: LastRuns,
     math_failed: u64,
     /// A `(` title opening after this offset has no closing `)` either.
     paren_title_failed: u32,
@@ -407,7 +437,7 @@ impl Inlines {
         self.tail = NONE;
         self.delim_marks = 0;
         self.tilde_marks = 0;
-        self.code_failed = 0;
+        self.code_runs.clear();
         self.math_failed = 0;
         self.paren_title_failed = u32::MAX;
         self.atext_run = (0, 0);
@@ -786,8 +816,7 @@ impl Inlines {
 
     fn code_span(&mut self, bytes: &[u8], pos: usize) -> usize {
         let run = scan::scan_while(&bytes[pos..], |c| c == b'`');
-        let bit = if run < 64 { 1u64 << run } else { 0 };
-        if self.code_failed & bit != 0 {
+        if self.code_runs.has_no_closer(run, pos) {
             return pos + run;
         }
         let mut i = pos + run;
@@ -830,7 +859,7 @@ impl Inlines {
             }
             i = q + len;
         }
-        self.code_failed |= bit;
+        self.code_runs.record(bytes, pos + run, b'`');
         pos + run
     }
 
