@@ -168,7 +168,6 @@ enum Lead {
 
 struct TrailingBlock {
     open: usize,
-    chain_start: usize,
     inner: Span,
     lead: Lead,
 }
@@ -271,7 +270,13 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         // A backtick in the block may close a code span opened earlier in the paragraph.
         let code_span = memchr::memchr(b'`', &self.src[open..end]).is_some()
             && memchr::memchr(b'`', &self.src[first.min(open)..open]).is_some();
-        if code_span || !self.plain_text(open, end) {
+        // A cell is parsed on its own, so no directive in the cells before it can reach its block.
+        let line_start = if b.kind == Kind::TableCell {
+            last.start as usize
+        } else {
+            memchr::memrchr2(b'\n', b'\r', &self.src[..open]).map_or(0, |i| i + 1)
+        };
+        if code_span || !self.plain_text(line_start, open, end) {
             return None;
         }
         let lead = if self.src[last.start as usize..open]
@@ -285,21 +290,15 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
         } else {
             Lead::LineBreak
         };
-        Some(TrailingBlock {
-            open,
-            chain_start: chain_start(self.text, open),
-            inner,
-            lead,
-        })
+        Some(TrailingBlock { open, inner, lead })
     }
 
     /// A block can only be read from text the inline parser leaves as text, outside any directive.
-    fn plain_text(&self, open: usize, end: usize) -> bool {
+    fn plain_text(&self, line_start: usize, open: usize, end: usize) -> bool {
         let math = self
             .options
             .intersects(Options::ENABLE_MATH_SINGLE_DOLLAR | Options::ENABLE_MATH_MULTI_DOLLAR);
         let directives = self.options.contains(Options::ENABLE_TEXT_DIRECTIVE);
-        let line_start = memchr::memrchr2(b'\n', b'\r', &self.src[..open]).map_or(0, |i| i + 1);
         let escaped = self.src[..open]
             .iter()
             .rev()
@@ -418,7 +417,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
     fn deferred_heading(&mut self, record: usize) {
         if let Some(block) = self.trailing_block(record)
             && block.lead == Lead::Text
-            && may_end_inline_element(self.src, block.chain_start)
+            && may_end_inline_element(self.src, chain_start(self.text, block.open))
         {
             self.defer(record, None, &block);
         }

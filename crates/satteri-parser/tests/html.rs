@@ -617,3 +617,23 @@ fn wikilinks_never_cross_the_links_and_images_around_or_inside_them() {
         assert_eq!(parse_to_html_ext(input, opts), expected, "{input:?}");
     }
 }
+
+#[test]
+fn table_rows_with_many_attribute_blocks_stay_linear() {
+    let n = 10_000;
+    let source = format!(
+        "|{}\n|{}\n|{}\n",
+        " h |".repeat(n),
+        "-|".repeat(n),
+        " :d a{.c} |".repeat(n)
+    );
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_ATTRIBUTES | Options::ENABLE_TEXT_DIRECTIVE;
+    assert_eq!(
+        parse_to_html_ext(&source, opts),
+        format!(
+            "<table>\n<thead>\n<tr>\n{}</tr>\n</thead>\n<tbody>\n<tr>\n{}</tr>\n</tbody>\n</table>\n",
+            "<th>h</th>\n".repeat(n),
+            "<td class=\"c\"> a</td>\n".repeat(n)
+        )
+    );
+}
