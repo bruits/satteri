@@ -252,9 +252,6 @@ struct Parser<'a, 'd, const MDX: bool> {
     /// The paragraph continues through the lines that start before this offset, without opening containers.
     #[cfg_attr(not(feature = "mdx"), allow(dead_code))]
     mdx_hold: usize,
-    /// Outcomes of the flow scans so far, which all end where the source does.
-    #[cfg(feature = "mdx")]
-    mdx_scans: crate::mdx::Scans,
     /// One past the index of the last fenced line that only the fence indent emptied.
     indent_only_line: u32,
 }
@@ -334,8 +331,6 @@ fn parse_blocks_with<const MDX: bool>(
         after_prefixes: 0,
         closed_description_list: None,
         mdx_hold: 0,
-        #[cfg(feature = "mdx")]
-        mdx_scans: crate::mdx::Scans::default(),
         indent_only_line: 0,
     };
     p.out.items.reserve(source.len() / 40 + 4);

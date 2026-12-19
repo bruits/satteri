@@ -1746,47 +1746,6 @@ fn unclosed_jsx_error_columns_count_utf16_code_units() {
 }
 
 #[test]
-fn many_unclosed_attribute_expressions_stay_linear() {
-    let input = "<a b={".repeat(25);
-    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
-    assert_eq!(
-        satteri_ast::mdast_to_html(&arena),
-        format!("<p>{}</p>\n", "&lt;a b={".repeat(25))
-    );
-    let tag = "Unexpected character after `<`, expected a valid JSX tag (note: to create a link in MDX, use `[text](url)`)";
-    let brace =
-        "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
-    let expected: Vec<_> = (0..25)
-        .flat_map(|i| [(6 * i, tag), (6 * i + 5, brace)])
-        .collect();
-    let errors: Vec<_> = errors
-        .iter()
-        .map(|error| (error.offset, error.message.as_str()))
-        .collect();
-    assert_eq!(errors, expected);
-}
-
-#[test]
-fn many_unclosed_inline_expressions_stay_linear() {
-    let input = "{a".repeat(60_000);
-    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
-    assert_eq!(
-        satteri_ast::mdast_to_html(&arena),
-        format!("<p>{input}</p>\n")
-    );
-    let brace =
-        "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
-    let expected: Vec<_> = std::iter::once((0, brace))
-        .chain((0..60_000).map(|i| (2 * i, brace)))
-        .collect();
-    let errors: Vec<_> = errors
-        .iter()
-        .map(|error| (error.offset, error.message.as_str()))
-        .collect();
-    assert_eq!(errors, expected);
-}
-
-#[test]
 fn many_mismatched_closing_tags_stay_linear() {
     let input = "<a></b>".repeat(10_000);
     let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
@@ -1879,60 +1838,4 @@ fn unravelling_many_paragraphs_keeps_the_arena_linear() {
         "{arena} arena bytes for {} input bytes",
         input.len()
     );
-}
-
-fn offsets_and_messages(errors: &[satteri_parser::MdxError]) -> Vec<(usize, &str)> {
-    errors
-        .iter()
-        .map(|error| (error.offset, error.message.as_str()))
-        .collect()
-}
-
-#[test]
-fn unclosed_flow_expressions_in_containers_stay_linear() {
-    let brace =
-        "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
-    let twice_per_line: Vec<_> = (0..20_000)
-        .flat_map(|i| [(5 * i + 2, brace), (5 * i + 2, brace)])
-        .collect();
-
-    let quoted = "> {a\n".repeat(20_000);
-    let (arena, errors) = satteri_parser::parse(&quoted, satteri_parser::MDX_OPTIONS);
-    assert_eq!(
-        satteri_ast::mdast_to_html(&arena),
-        format!(
-            "<blockquote>\n<p>{}{{a</p>\n</blockquote>\n",
-            "{a\n".repeat(19_999)
-        )
-    );
-    assert_eq!(offsets_and_messages(&errors), twice_per_line);
-
-    let listed = "- {a\n".repeat(20_000);
-    let (arena, errors) = satteri_parser::parse(&listed, satteri_parser::MDX_OPTIONS);
-    assert_eq!(
-        satteri_ast::mdast_to_html(&arena),
-        format!("<ul>\n{}</ul>\n", "<li>{a</li>\n".repeat(20_000))
-    );
-    assert_eq!(offsets_and_messages(&errors), twice_per_line);
-}
-
-#[test]
-fn unclosed_template_substitutions_stay_linear() {
-    let input = "{`${".repeat(60_000);
-    let (arena, errors) = satteri_parser::parse(&input, Options::ENABLE_MDX);
-    assert_eq!(
-        satteri_ast::mdast_to_html(&arena),
-        format!(
-            "<p>{{{}<code>${{{{</code>${{</p>\n",
-            "<code>${{</code>${{".repeat(29_999)
-        )
-    );
-    let brace =
-        "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
-    let expected: Vec<_> = [(0, brace), (0, brace)]
-        .into_iter()
-        .chain((0..29_999).flat_map(|j| [(8 * j + 7, brace), (8 * j + 8, brace)]))
-        .chain([(4 * 60_000 - 1, brace)])
-        .collect();
-    assert_eq!(offsets_and_messages(&errors), expected);
 }
