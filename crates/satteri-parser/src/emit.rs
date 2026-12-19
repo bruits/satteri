@@ -86,6 +86,8 @@ pub(crate) fn emit<'a>(
                     directive::mark_label(&mut b, id);
                 }
                 inlines.keep_first_indent = block.flags & KEEP_FIRST_INDENT != 0;
+                #[cfg(feature = "mdx")]
+                inlines.mdx.scans.clear();
                 inlines.parse(
                     source,
                     options,

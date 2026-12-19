@@ -17,7 +17,7 @@ const AT_END: &str = "";
 impl Inlines {
     #[inline(never)]
     pub(super) fn mdx_tag(&mut self, bytes: &[u8], pos: usize) -> usize {
-        if let Some(len) = scan_mdx_inline_jsx(&bytes[pos..]) {
+        if let Some(len) = scan_mdx_inline_jsx(&bytes[pos..], &mut self.mdx.scans) {
             self.mdx_opened |= bytes[pos + 1] != b'/';
             self.push(Mark::new(K::Jsx, pos, pos + len));
             return pos + len;
@@ -34,7 +34,7 @@ impl Inlines {
 
     #[inline(never)]
     pub(super) fn mdx_expression(&mut self, bytes: &[u8], pos: usize) -> usize {
-        if let Some((_, _, len)) = scan_mdx_inline_expression(&bytes[pos..]) {
+        if let Some((_, _, len)) = scan_mdx_inline_expression(&bytes[pos..], &mut self.mdx.scans) {
             self.push(Mark::new(K::Expr, pos, pos + len));
             pos + len
         } else {

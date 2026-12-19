@@ -1744,3 +1744,24 @@ fn unclosed_jsx_error_columns_count_utf16_code_units() {
         "astral char is two UTF-16 units: {errors:?}"
     );
 }
+
+#[test]
+fn many_unclosed_attribute_expressions_stay_linear() {
+    let input = "<a b={".repeat(25);
+    let (arena, errors) = satteri_parser::parse(&input, satteri_parser::MDX_OPTIONS);
+    assert_eq!(
+        satteri_ast::mdast_to_html(&arena),
+        format!("<p>{}</p>\n", "&lt;a b={".repeat(25))
+    );
+    let tag = "Unexpected character after `<`, expected a valid JSX tag (note: to create a link in MDX, use `[text](url)`)";
+    let brace =
+        "Unexpected end of file in expression, expected a corresponding closing brace for `{`";
+    let expected: Vec<_> = (0..25)
+        .flat_map(|i| [(6 * i, tag), (6 * i + 5, brace)])
+        .collect();
+    let errors: Vec<_> = errors
+        .iter()
+        .map(|error| (error.offset, error.message.as_str()))
+        .collect();
+    assert_eq!(errors, expected);
+}

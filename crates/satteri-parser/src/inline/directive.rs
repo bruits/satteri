@@ -44,6 +44,8 @@ impl Inlines {
             let wikis = std::mem::take(&mut self.wikis);
             // The label's text ends early, so what fails in it may not fail in the whole text.
             let attribute_failures = std::mem::take(&mut self.attribute_failures);
+            #[cfg(feature = "mdx")]
+            let scans = std::mem::take(&mut self.mdx.scans);
             let saved = (
                 self.scope_links_closed,
                 std::mem::take(&mut self.code_runs),
@@ -74,6 +76,10 @@ impl Inlines {
             self.brackets = brackets;
             self.wikis = wikis;
             self.attribute_failures = attribute_failures;
+            #[cfg(feature = "mdx")]
+            {
+                self.mdx.scans = scans;
+            }
             self.wrap(ix);
         }
         self.floor = parts.end as u32;

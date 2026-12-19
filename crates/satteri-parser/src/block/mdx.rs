@@ -1,7 +1,7 @@
 use super::{Kind, Leaf, LeafKind, MDX_HOLD, Parser, TAB_STOP, is_space_or_tab};
 use crate::inline::mdx::{BANG, NOT_A_TAG};
 use crate::mdx::{
-    ContainerLineCheck, Esm, is_jsx_name_start, scan_mdx_esm, scan_mdx_expression_block,
+    ContainerLineCheck, Esm, Scans, is_jsx_name_start, scan_mdx_esm, scan_mdx_expression_block,
     scan_mdx_inline_expression, scan_mdx_inline_expression_in_container, scan_mdx_jsx_block,
     scan_mdx_jsx_tag_end_in, try_parse_esm, validate_expression_body,
 };
@@ -96,15 +96,22 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
 
     #[inline(never)]
     pub(super) fn mdx_flow(&mut self, depth: &mut usize, c: u8) -> bool {
+        let mut scans = std::mem::take(&mut self.mdx_scans);
+        let flow = self.mdx_flow_with(depth, c, &mut scans);
+        self.mdx_scans = scans;
+        flow
+    }
+
+    fn mdx_flow_with(&mut self, depth: &mut usize, c: u8, scans: &mut Scans) -> bool {
         let start = self.first_nonspace;
         let at = *depth;
         let rest = &self.src[start..];
         let check = |rest: &[u8]| self.mdx_prefix(at, self.src.len() - rest.len());
         let check: Option<ContainerLineCheck<'_>> = if at == 0 { None } else { Some(&check) };
         let len = if c == b'<' {
-            scan_mdx_jsx_block(rest, check)
+            scan_mdx_jsx_block(rest, check, scans)
         } else {
-            scan_mdx_expression_block(rest, check)
+            scan_mdx_expression_block(rest, check, scans)
         };
         // A paragraph's lazy line keeps every container open, so the construct's next lines are lazy too.
         let lazy_context = at < self.open.len()
@@ -123,10 +130,13 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
             if c == b'{' {
                 // A flow expression cannot continue on a lazy line, which micromark rejects outright.
                 let lazy = all > 0
-                    && scan_mdx_inline_expression_in_container(rest, &check_all, false).is_none();
+                    && scan_mdx_inline_expression_in_container(rest, &check_all, false, scans)
+                        .is_none();
                 let inline = match check {
-                    Some(check) => scan_mdx_inline_expression_in_container(rest, check, true),
-                    None => scan_mdx_inline_expression(rest),
+                    Some(check) => {
+                        scan_mdx_inline_expression_in_container(rest, check, true, scans)
+                    }
+                    None => scan_mdx_inline_expression(rest, scans),
                 };
                 match inline {
                     Some((_, _, len)) if !lazy => {
@@ -148,7 +158,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                     Some(_) => error = Some(NOT_A_TAG),
                 }
                 // Lines inside a tag that failed as flow never start containers, as in micromark.
-                if let Some(tag) = scan_mdx_jsx_tag_end_in(rest, check)
+                if let Some(tag) = scan_mdx_jsx_tag_end_in(rest, check, scans)
                     && start + tag > self.line_end
                 {
                     hold = start + tag;
@@ -164,7 +174,7 @@ impl<const MDX: bool> Parser<'_, '_, MDX> {
                             0
                         }))
                     };
-                    if scan_mdx_jsx_tag_end_in(rest, Some(&lenient)).is_some()
+                    if scan_mdx_jsx_tag_end_in(rest, Some(&lenient), scans).is_some()
                         && let Some(line) = lazy.get()
                     {
                         error = Some(LAZY_TAG);

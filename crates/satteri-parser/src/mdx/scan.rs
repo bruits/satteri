@@ -1,4 +1,77 @@
+use rustc_hash::FxHashMap;
+
 const MAX_MDX_NESTING: u32 = 32;
+
+/// Outcomes of scans over one text, keyed by the bytes left after their start since every slice ends with the text.
+#[derive(Default)]
+pub(crate) struct Scans(Option<Box<Known>>);
+
+/// Only a failed scan makes callers retry, so a text pays for this once one fails.
+#[derive(Default)]
+struct Known {
+    outcomes: FxHashMap<u64, u32>,
+    open_braces: Vec<u32>,
+    children_points: Vec<u32>,
+}
+
+#[derive(Clone, Copy)]
+enum Scan {
+    Element,
+    Expression,
+    Children,
+}
+
+const FAILED: u32 = u32::MAX;
+
+fn ended(outcome: u32) -> Option<usize> {
+    (outcome != FAILED).then_some(outcome as usize)
+}
+
+fn key(scan: Scan, rest: usize, depth: u32) -> u64 {
+    ((rest as u64) << 8) | (u64::from(depth) << 2) | scan as u64
+}
+
+impl Scans {
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        if self.0.is_some() {
+            self.drop_known();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn drop_known(&mut self) {
+        self.0 = None;
+    }
+
+    fn active(&self) -> bool {
+        self.0.is_some()
+    }
+
+    fn known(&mut self) -> &mut Known {
+        self.0.get_or_insert_with(Box::default)
+    }
+
+    /// The recorded outcome of a scan, `FAILED` when it failed.
+    fn get(&self, scan: Scan, rest: usize, depth: u32) -> Option<u32> {
+        self.0
+            .as_ref()?
+            .outcomes
+            .get(&key(scan, rest, depth))
+            .copied()
+    }
+
+    fn record(&mut self, scan: Scan, rest: usize, depth: u32, outcome: Option<usize>) {
+        if outcome.is_some() && !self.active() {
+            return;
+        }
+        self.known().outcomes.insert(
+            key(scan, rest, depth),
+            outcome.map_or(FAILED, |len| len as u32),
+        );
+    }
+}
 
 pub(crate) fn is_mdx_unicode_whitespace(s: &[u8], ix: usize) -> bool {
     let b = s[ix];
@@ -232,13 +305,10 @@ fn check_container_after_newline_lazy(
 }
 
 pub(crate) fn scan_mdx_expression_end(bytes: &[u8], inline: bool) -> Option<usize> {
-    scan_mdx_expression_end_inner(bytes, inline, None, false, true, 0)
+    scan_mdx_expression_end_inner(bytes, inline, None, false, true, 0, &mut Scans::default())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one byte state machine whose states share the scan's locals"
-)]
+#[inline]
 fn scan_mdx_expression_end_inner(
     bytes: &[u8],
     inline: bool,
@@ -246,6 +316,7 @@ fn scan_mdx_expression_end_inner(
     lazy_mode: bool,
     allow_lazy_body: bool,
     nesting_depth: u32,
+    scans: &mut Scans,
 ) -> Option<usize> {
     if nesting_depth > MAX_MDX_NESTING {
         return None;
@@ -253,7 +324,77 @@ fn scan_mdx_expression_end_inner(
     if bytes.is_empty() || bytes[0] != b'{' {
         return None;
     }
+    // Container and lazy line checks belong to one caller, so only scans without them share outcomes.
+    if container_check.is_some() || lazy_mode || inline {
+        return expression_end(
+            bytes,
+            inline,
+            container_check,
+            lazy_mode,
+            allow_lazy_body,
+            nesting_depth,
+            None,
+            scans,
+        );
+    }
+    if !scans.active() {
+        let end = expression_end(bytes, false, None, false, true, nesting_depth, None, scans);
+        if end.is_some() {
+            return end;
+        }
+    } else if let Some(known) = scans.get(Scan::Expression, bytes.len(), nesting_depth) {
+        return ended(known);
+    }
+    tracked_expression_end(bytes, nesting_depth, scans)
+}
 
+/// Scans again noting the inner braces, which a failure fails too: each scans on exactly as this one did.
+#[cold]
+#[inline(never)]
+fn tracked_expression_end(bytes: &[u8], nesting_depth: u32, scans: &mut Scans) -> Option<usize> {
+    let memo = Scan::Expression;
+    let base = scans.known().open_braces.len();
+    let end = expression_end(
+        bytes,
+        false,
+        None,
+        false,
+        true,
+        nesting_depth,
+        Some(memo),
+        scans,
+    );
+    let known = scans.known();
+    if end.is_none() {
+        for &rest in &known.open_braces[base..] {
+            known
+                .outcomes
+                .insert(key(memo, rest as usize, nesting_depth), FAILED);
+        }
+    }
+    known.open_braces.truncate(base);
+    scans.record(memo, bytes.len(), nesting_depth, end);
+    end
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one byte state machine whose states share the scan's locals"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the scan's modes, plus where it records what it finds"
+)]
+fn expression_end(
+    bytes: &[u8],
+    inline: bool,
+    container_check: Option<ContainerLineCheck<'_>>,
+    lazy_mode: bool,
+    allow_lazy_body: bool,
+    nesting_depth: u32,
+    memo: Option<Scan>,
+    scans: &mut Scans,
+) -> Option<usize> {
     let mut ix = 1;
     let mut depth: usize = 1;
     let mut current_line_lazy = false;
@@ -313,6 +454,18 @@ fn scan_mdx_expression_end_inner(
             }
             b'{' => {
                 reject_if_lazy!();
+                if let Some(memo) = memo {
+                    let rest = bytes.len() - ix;
+                    match scans.get(memo, rest, nesting_depth) {
+                        Some(FAILED) => return None,
+                        Some(len) => {
+                            ix += len as usize;
+                            mark_value!();
+                            continue;
+                        }
+                        None => scans.known().open_braces.push(rest as u32),
+                    }
+                }
                 depth += 1;
                 ix += 1;
                 mark_op!();
@@ -324,6 +477,12 @@ fn scan_mdx_expression_end_inner(
                     return Some(ix + 1);
                 }
                 reject_if_lazy!();
+                if let Some(memo) = memo
+                    && let Some(rest) = scans.known().open_braces.pop()
+                {
+                    let len = rest as usize - (bytes.len() - ix - 1);
+                    scans.record(memo, rest as usize, nesting_depth, Some(len));
+                }
                 ix += 1;
                 mark_value!();
             }
@@ -403,7 +562,8 @@ fn scan_mdx_expression_end_inner(
                     || bytes[ix + 1] == b'>') =>
             {
                 reject_if_lazy!();
-                if let Some(end) = scan_mdx_jsx_element_end(&bytes[ix..], nesting_depth + 1) {
+                if let Some(end) = scan_mdx_jsx_element_end(&bytes[ix..], nesting_depth + 1, scans)
+                {
                     ix += end;
                     mark_value!();
                 } else {
@@ -437,14 +597,15 @@ fn scan_to_line_end(bytes: &[u8], start: usize) -> usize {
 }
 
 pub(crate) fn scan_mdx_jsx_tag_end(bytes: &[u8]) -> Option<usize> {
-    scan_mdx_jsx_tag_end_inner(bytes, None, 0)
+    scan_mdx_jsx_tag_end_inner(bytes, None, 0, &mut Scans::default())
 }
 
 pub(crate) fn scan_mdx_jsx_tag_end_in(
     bytes: &[u8],
     container_check: Option<ContainerLineCheck<'_>>,
+    scans: &mut Scans,
 ) -> Option<usize> {
-    scan_mdx_jsx_tag_end_inner(bytes, container_check, 0)
+    scan_mdx_jsx_tag_end_inner(bytes, container_check, 0, scans)
 }
 
 #[expect(
@@ -455,6 +616,7 @@ fn scan_mdx_jsx_tag_end_inner(
     bytes: &[u8],
     container_check: Option<ContainerLineCheck<'_>>,
     nesting_depth: u32,
+    scans: &mut Scans,
 ) -> Option<usize> {
     if nesting_depth > MAX_MDX_NESTING {
         return None;
@@ -590,6 +752,7 @@ fn scan_mdx_jsx_tag_end_inner(
                     false,
                     true,
                     nesting_depth + 1,
+                    scans,
                 )?;
                 ix += expr_len;
             }
@@ -682,6 +845,7 @@ fn scan_mdx_jsx_tag_end_inner(
                                 false,
                                 true,
                                 nesting_depth + 1,
+                                scans,
                             )?;
                             ix += expr_len;
                         }
@@ -703,18 +867,62 @@ fn looks_like_spread(bytes: &[u8]) -> bool {
     i + 2 < bytes.len() && &bytes[i..i + 3] == b"..."
 }
 
-fn scan_mdx_jsx_element_end(bytes: &[u8], nesting_depth: u32) -> Option<usize> {
+fn scan_mdx_jsx_element_end(bytes: &[u8], nesting_depth: u32, scans: &mut Scans) -> Option<usize> {
     if nesting_depth > MAX_MDX_NESTING {
         return None;
     }
-    let tag_end = scan_mdx_jsx_tag_end_inner(bytes, None, nesting_depth)?;
+    if let Some(known) = scans.get(Scan::Element, bytes.len(), nesting_depth) {
+        return ended(known);
+    }
+    let end = element_end(bytes, nesting_depth, scans);
+    scans.record(Scan::Element, bytes.len(), nesting_depth, end);
+    end
+}
+
+fn element_end(bytes: &[u8], nesting_depth: u32, scans: &mut Scans) -> Option<usize> {
+    let tag_end = scan_mdx_jsx_tag_end_inner(bytes, None, nesting_depth, scans)?;
     let is_closing = bytes.len() > 1 && bytes[1] == b'/';
     let is_self_closing = tag_end >= 2 && bytes[tag_end - 2] == b'/';
     if is_closing || is_self_closing {
         return Some(tag_end);
     }
-    let mut ix = tag_end;
+    if !scans.active() {
+        let end = children_end(bytes, tag_end, nesting_depth, false, scans);
+        if end.is_some() {
+            return end;
+        }
+    }
+    let base = scans.known().children_points.len();
+    let end = children_end(bytes, tag_end, nesting_depth, true, scans);
+    // Children scanned from any of these points on at this depth end where these did.
+    let after = end.map_or(FAILED, |end| (bytes.len() - end) as u32);
+    let known = scans.known();
+    for &rest in &known.children_points[base..] {
+        known
+            .outcomes
+            .insert(key(Scan::Children, rest as usize, nesting_depth), after);
+    }
+    known.children_points.truncate(base);
+    end
+}
+
+fn children_end(
+    bytes: &[u8],
+    mut ix: usize,
+    nesting_depth: u32,
+    track: bool,
+    scans: &mut Scans,
+) -> Option<usize> {
     while ix < bytes.len() {
+        if matches!(bytes[ix], b'{' | b'<') {
+            let rest = bytes.len() - ix;
+            if let Some(known) = scans.get(Scan::Children, rest, nesting_depth) {
+                return ended(known).map(|after| bytes.len() - after);
+            }
+            if track {
+                scans.known().children_points.push(rest as u32);
+            }
+        }
         match bytes[ix] {
             b'{' => {
                 let len = scan_mdx_expression_end_inner(
@@ -724,21 +932,23 @@ fn scan_mdx_jsx_element_end(bytes: &[u8], nesting_depth: u32) -> Option<usize> {
                     false,
                     true,
                     nesting_depth,
+                    scans,
                 )?;
                 ix += len;
             }
             b'<' if ix + 1 < bytes.len() && bytes[ix + 1] == b'/' => {
-                let len = scan_mdx_jsx_tag_end_inner(&bytes[ix..], None, nesting_depth)?;
+                let len = scan_mdx_jsx_tag_end_inner(&bytes[ix..], None, nesting_depth, scans)?;
                 return Some(ix + len);
             }
             b'<' => {
-                if let Some(len) = scan_mdx_jsx_element_end(&bytes[ix..], nesting_depth + 1) {
+                if let Some(len) = scan_mdx_jsx_element_end(&bytes[ix..], nesting_depth + 1, scans)
+                {
                     ix += len;
                 } else {
                     ix += 1;
                 }
             }
-            _ => ix += 1,
+            _ => ix = memchr::memchr2(b'{', b'<', &bytes[ix..])? + ix,
         }
     }
     None
@@ -853,6 +1063,7 @@ pub(crate) fn scan_mdx_esm(bytes: &[u8]) -> Option<usize> {
 pub(crate) fn scan_mdx_jsx_block(
     bytes: &[u8],
     container_check: Option<ContainerLineCheck<'_>>,
+    scans: &mut Scans,
 ) -> Option<usize> {
     if bytes.len() < 2 || bytes[0] != b'<' {
         return None;
@@ -877,7 +1088,7 @@ pub(crate) fn scan_mdx_jsx_block(
         if !is_jsx_name_start(bytes, name_start) {
             return None;
         }
-        scan_mdx_jsx_tag_end_inner(bytes, container_check, 0)?
+        scan_mdx_jsx_tag_end_inner(bytes, container_check, 0, scans)?
     };
 
     let mut last_was_jsx = true;
@@ -889,14 +1100,15 @@ pub(crate) fn scan_mdx_jsx_block(
             break;
         }
         if bytes[pos] == b'<'
-            && let Some(end) = scan_mdx_jsx_tag_end_inner(&bytes[pos..], container_check, 0)
+            && let Some(end) = scan_mdx_jsx_tag_end_inner(&bytes[pos..], container_check, 0, scans)
         {
             pos += end;
             last_was_jsx = true;
             continue;
         }
         if bytes[pos] == b'{'
-            && let Some(len) = scan_mdx_expression_end(&bytes[pos..], false)
+            && let Some(len) =
+                scan_mdx_expression_end_inner(&bytes[pos..], false, None, false, true, 0, scans)
         {
             if !last_was_jsx {
                 return None;
@@ -914,8 +1126,10 @@ pub(crate) fn scan_mdx_jsx_block(
 pub(crate) fn scan_mdx_expression_block(
     bytes: &[u8],
     container_check: Option<ContainerLineCheck<'_>>,
+    scans: &mut Scans,
 ) -> Option<usize> {
-    let mut ix = scan_mdx_expression_end_inner(bytes, false, container_check, false, true, 0)?;
+    let mut ix =
+        scan_mdx_expression_end_inner(bytes, false, container_check, false, true, 0, scans)?;
     let mut last_was_jsx = false;
 
     loop {
@@ -926,7 +1140,7 @@ pub(crate) fn scan_mdx_expression_block(
             break;
         }
         if bytes[ix] == b'<' {
-            if let Some(end) = scan_mdx_jsx_tag_end_inner(&bytes[ix..], container_check, 0) {
+            if let Some(end) = scan_mdx_jsx_tag_end_inner(&bytes[ix..], container_check, 0, scans) {
                 ix += end;
                 last_was_jsx = true;
                 continue;
@@ -943,7 +1157,8 @@ pub(crate) fn scan_mdx_expression_block(
             }
         }
         if bytes[ix] == b'{'
-            && let Some(len) = scan_mdx_expression_end(&bytes[ix..], true)
+            && let Some(len) =
+                scan_mdx_expression_end_inner(&bytes[ix..], true, None, false, true, 0, scans)
         {
             if !last_was_jsx {
                 return None;
@@ -958,8 +1173,11 @@ pub(crate) fn scan_mdx_expression_block(
     Some(scan_to_line_end(bytes, ix))
 }
 
-pub(crate) fn scan_mdx_inline_expression(bytes: &[u8]) -> Option<(usize, usize, usize)> {
-    let total = scan_mdx_expression_end(bytes, true)?;
+pub(crate) fn scan_mdx_inline_expression(
+    bytes: &[u8],
+    scans: &mut Scans,
+) -> Option<(usize, usize, usize)> {
+    let total = scan_mdx_expression_end_inner(bytes, true, None, false, true, 0, scans)?;
     Some((1, total - 1, total))
 }
 
@@ -967,6 +1185,7 @@ pub(crate) fn scan_mdx_inline_expression_in_container(
     bytes: &[u8],
     container_check: ContainerLineCheck<'_>,
     allow_lazy_body: bool,
+    scans: &mut Scans,
 ) -> Option<(usize, usize, usize)> {
     let total = scan_mdx_expression_end_inner(
         bytes,
@@ -975,12 +1194,13 @@ pub(crate) fn scan_mdx_inline_expression_in_container(
         true,
         allow_lazy_body,
         0,
+        scans,
     )?;
     Some((1, total - 1, total))
 }
 
-pub(crate) fn scan_mdx_inline_jsx(bytes: &[u8]) -> Option<usize> {
-    scan_mdx_inline_jsx_inner(bytes, None)
+pub(crate) fn scan_mdx_inline_jsx(bytes: &[u8], scans: &mut Scans) -> Option<usize> {
+    scan_mdx_inline_jsx_inner(bytes, None, scans)
 }
 
 #[expect(
@@ -990,6 +1210,7 @@ pub(crate) fn scan_mdx_inline_jsx(bytes: &[u8]) -> Option<usize> {
 fn scan_mdx_inline_jsx_inner(
     bytes: &[u8],
     container_check: Option<ContainerLineCheck<'_>>,
+    scans: &mut Scans,
 ) -> Option<usize> {
     if bytes.len() < 2 || bytes[0] != b'<' {
         return None;
@@ -1122,7 +1343,15 @@ fn scan_mdx_inline_jsx_inner(
                 if !looks_like_spread(&bytes[ix..]) {
                     return None;
                 }
-                let expr_len = scan_mdx_expression_end(&bytes[ix..], false)?;
+                let expr_len = scan_mdx_expression_end_inner(
+                    &bytes[ix..],
+                    false,
+                    None,
+                    false,
+                    true,
+                    0,
+                    scans,
+                )?;
                 ix += expr_len;
             }
             _ if is_jsx_name_start(bytes, ix) => {
@@ -1207,7 +1436,15 @@ fn scan_mdx_inline_jsx_inner(
                             ix += 1;
                         }
                         b'{' => {
-                            let expr_len = scan_mdx_expression_end(&bytes[ix..], false)?;
+                            let expr_len = scan_mdx_expression_end_inner(
+                                &bytes[ix..],
+                                false,
+                                None,
+                                false,
+                                true,
+                                0,
+                                scans,
+                            )?;
                             ix += expr_len;
                         }
                         _ => return None,
