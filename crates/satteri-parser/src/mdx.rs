@@ -3,6 +3,7 @@ mod scan;
 mod tag;
 
 use oxc_allocator::Allocator;
+use rustc_hash::FxHashMap;
 use satteri_arena::{
     Document, DocumentBuilder, LineIndex, Mdast, NodePosition, StringRef, decode_string_ref_data,
 };
@@ -454,6 +455,8 @@ pub(crate) fn mark_and_unravel(arena: &mut Document<'_, Mdast>, soft_break_is_ha
                 .chars()
                 .all(|c| c.is_ascii_whitespace())
     };
+    let mut promotions: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    let mut parents = Vec::new();
     for id in 0..len {
         if arena.get_node(id).node_type != MdastNodeType::Paragraph as u8 {
             continue;
@@ -501,6 +504,20 @@ pub(crate) fn mark_and_unravel(arena: &mut Document<'_, Mdast>, soft_break_is_ha
                 _ => promoted.push(child),
             }
         }
-        arena.replace_node_with_children(id, &promoted);
+        parents.push(arena.get_node(id).parent);
+        promotions.insert(id, promoted);
+    }
+    parents.sort_unstable();
+    parents.dedup();
+    let mut unravelled = Vec::new();
+    for parent in parents {
+        unravelled.clear();
+        for &child in arena.get_children(parent) {
+            match promotions.get(&child) {
+                Some(promoted) => unravelled.extend_from_slice(promoted),
+                None => unravelled.push(child),
+            }
+        }
+        arena.set_children(parent, &unravelled);
     }
 }

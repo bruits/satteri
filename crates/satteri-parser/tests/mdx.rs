@@ -1839,3 +1839,27 @@ fn lazy_line_inside_flow_attribute_expression_is_an_error() {
         assert_eq!(errors, expected, "{input:?}");
     }
 }
+
+#[test]
+fn unravelling_many_paragraphs_keeps_the_arena_linear() {
+    let input = "<a>b</a> {c}\n\n".repeat(2_000);
+    let (document, _) =
+        satteri_parser::parse_document(&input, Options::ENABLE_MDX, Positions::Skip, None);
+    let kinds: Vec<u8> = document
+        .get_children(0)
+        .iter()
+        .map(|&id| document.get_node(id).node_type)
+        .collect();
+    let unravelled = [
+        MdastNodeType::MdxJsxFlowElement as u8,
+        MdastNodeType::MdxFlowExpression as u8,
+    ];
+    assert_eq!(kinds.len(), 4_000);
+    assert!(kinds.chunks(2).all(|pair| pair == unravelled));
+    let arena = document.to_raw_buffer().len();
+    assert!(
+        arena < 64 * input.len(),
+        "{arena} arena bytes for {} input bytes",
+        input.len()
+    );
+}
