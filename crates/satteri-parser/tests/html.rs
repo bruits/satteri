@@ -477,3 +477,20 @@ fn many_consecutive_reference_definitions_stay_linear() {
         parse_to_html(&format!("{definitions}[a]\n"))
     );
 }
+
+#[test]
+fn list_markers_nested_on_one_line_stay_linear() {
+    let depth = 40_000;
+    let expected = format!(
+        "{}<ul>\n<li>a</li>\n</ul>\n{}",
+        "<ul>\n<li>\n".repeat(depth - 1),
+        "</li>\n</ul>\n".repeat(depth - 1)
+    );
+    for marker in ["- ", "-\t"] {
+        assert_eq!(
+            expected,
+            parse_to_html(&format!("{}a", marker.repeat(depth))),
+            "{marker:?}"
+        );
+    }
+}
