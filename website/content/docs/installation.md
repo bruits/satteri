@@ -16,8 +16,10 @@ Sätteri ships as a regular npm package. The Rust core is precompiled to native 
 Sätteri ships native binaries for:
 
 - macOS (Apple Silicon and Intel)
-- Linux (x86_64, glibc)
-- Windows (x86_64)
+- Linux (x86_64 and arm64, glibc and musl)
+- Windows (x86_64 and arm64)
+- FreeBSD (x86_64)
+- Android (arm64)
 
 Anything else, such as browsers and edge runtimes, uses the [WebAssembly build](#webassembly-build).
 
