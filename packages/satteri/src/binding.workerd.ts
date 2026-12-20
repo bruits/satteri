@@ -28,6 +28,7 @@ export const {
   markdownToJsFast,
   mdastTextContentHandle,
   mdxToJsFast,
+  nodeLabels,
   parseEsm,
   parseExpression,
   parseToHtml,
