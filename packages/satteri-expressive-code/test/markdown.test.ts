@@ -44,14 +44,15 @@ describe("Usage inside satteri", () => {
     expect(html).toContain("ins");
     expect(html).toMatch(/--0:#/);
   });
-  test("Provides access to styleOverrides settings contributed by default plugins", () => {
-    expressiveCode({
+  test("Provides access to styleOverrides settings contributed by default plugins", async () => {
+    const html = await processMarkdown(sampleCodeMarkdown, {
       styleOverrides: {
         frames: {
           editorBackground: "blue",
         },
       },
     });
+    expect(html).toContain(`${getCssVarName("frames.editorBackground")}:blue`);
   });
   describe("Supported inputs of the `themes` option", () => {
     const draculaBg = dracula.colors?.["editor.background"]!.toLowerCase();

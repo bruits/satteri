@@ -1,6 +1,7 @@
 import { describe, test, expect } from "vitest";
 import { remark } from "remark";
 import remarkMdx from "remark-mdx";
+import remarkSmartypants from "remark-smartypants";
 import { toHast } from "mdast-util-to-hast";
 import type { Root as MdastRoot, Nodes as MdastNodes } from "mdast";
 import { pathToFileURL } from "node:url";
@@ -10,6 +11,11 @@ const { remarkMarkAndUnravel } = await import(
   pathToFileURL("node_modules/@mdx-js/mdx/lib/plugin/remark-mark-and-unravel.js").href
 );
 const mdxParser = remark().use(remarkMdx).use(remarkMarkAndUnravel);
+// Oldschool dashes match Sätteri: `--` is an en dash and `---` an em dash.
+const smartMdxParser = remark()
+  .use(remarkMdx)
+  .use(remarkMarkAndUnravel)
+  .use(remarkSmartypants, { dashes: "oldschool" });
 
 const MDX_PASS_THROUGH_NODES: Array<MdastNodes["type"]> = [
   "mdxJsxFlowElement",
@@ -63,8 +69,7 @@ function assertMdastConformance(input: string): void {
 }
 
 function referenceHast(input: string): unknown {
-  // unified's `runSync` is typed to return a bare `Node`; the remark MDX
-  // pipeline always yields a Root here.
+  // `runSync` is typed as a bare `Node`, but this pipeline always yields a Root.
   const mdast = mdxParser.runSync(mdxParser.parse(input)) as MdastRoot;
   return stripPositionsAndEstree(toHast(mdast, REF_TO_HAST_OPTIONS));
 }
@@ -170,6 +175,16 @@ describe("MDX MDAST conformance", () => {
 
   test("list item with JSX", () => {
     assertMdastConformance("- <Foo/>\n");
+  });
+
+  test.each([
+    'x<br/>\n"a" it\'s -- b...',
+    'x <b>y</b> "a" it\'s -- b...',
+    '<b>y</b>\n"a" it\'s -- b...',
+  ])("smart punctuation after inline JSX: %j", (input) => {
+    const sat = mdxToMdast(input, { features: { smartPunctuation: true } });
+    const ref = smartMdxParser.runSync(smartMdxParser.parse(input));
+    expect(stripPositionsAndEstree(sat)).toEqual(stripPositionsAndEstree(ref));
   });
 });
 
