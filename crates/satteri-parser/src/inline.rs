@@ -453,16 +453,17 @@ impl Inlines {
         self.segmented = ctx.segmented;
         self.scan(ctx.text, 0, options, definitions);
         if options.intersects(smart::ANY | Options::ENABLE_MDX) {
+            // Before the smart marks, as `push` would unlink any they put after the tail.
+            if self.mdx_opened {
+                self.mdx_opened = false;
+                let end = ctx.text.len();
+                self.push(Mark::new(K::JsxEnd, end, end));
+            }
             if options.intersects(smart::ANY) {
                 self.smart_marks(ctx.text, options);
             }
             if !self.mdx_pending.is_empty() {
                 self.mdx_flush_errors(ctx);
-            }
-            if self.mdx_opened {
-                self.mdx_opened = false;
-                let end = ctx.text.len();
-                self.push(Mark::new(K::JsxEnd, end, end));
             }
         }
         if self.delim_marks > 0 {

@@ -1136,6 +1136,28 @@ fn esm_then_heading() {
     assert!(has(&ev, |e| matches!(e, Event::Start(Tag::Heading { .. }))));
 }
 
+#[test]
+fn smart_punctuation_applies_after_inline_jsx() {
+    let opts = Options::ENABLE_MDX | Options::ENABLE_SMART_PUNCTUATION;
+    for input in [
+        "x<br/>\n\"a\" it's -- b...",
+        "x <b>y</b> \"a\" it's -- b...",
+        "<b>y</b>\n\"a\" it's -- b...",
+    ] {
+        let text: String = events(input, opts)
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Text(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            text.ends_with("\u{201c}a\u{201d} it\u{2019}s \u{2013} b\u{2026}"),
+            "{input:?} gave {text:?}"
+        );
+    }
+}
+
 // ===========================================================================
 // Balanced tag events: Start + End
 // ===========================================================================
