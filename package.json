@@ -12,7 +12,7 @@
     "codegen:check": "pnpm codegen && git diff --exit-code -- ':(glob)**/generated/*' && test -z \"$(git status --porcelain -- ':(glob)**/generated/*')\""
   },
   "devDependencies": {
-    "@napi-rs/cli": "^3.10.12",
+    "@napi-rs/cli": "^3.12.0",
     "emnapi": "2.0.0-beta.6",
     "knip": "^6.3.0",
     "oxfmt": "^0.43.0",

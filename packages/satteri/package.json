@@ -34,15 +34,10 @@
   },
   "scripts": {
     "build:binary:wasm": "napi build --manifest-path ../../crates/satteri-napi-binding/Cargo.toml --output-dir . --platform --release --esm --strip --target wasm32-wasip1",
-    "postbuild:binary:wasm": "node patch-binding.js",
     "build:binary:native": "napi build --manifest-path ../../crates/satteri-napi-binding/Cargo.toml --output-dir . --platform --release --esm",
-    "postbuild:binary:native": "node patch-binding.js",
     "build:binary:native:lite": "napi build --manifest-path ../../crates/satteri-napi-binding/Cargo.toml --output-dir . --platform --release --esm -- --no-default-features",
-    "postbuild:binary:native:lite": "node patch-binding.js",
     "build:binary:native:cross": "napi build --manifest-path ../../crates/satteri-napi-binding/Cargo.toml --output-dir . --platform --release --esm --cross-compile",
-    "postbuild:binary:native:cross": "node patch-binding.js",
     "build:binary:native:debug": "napi build --manifest-path ../../crates/satteri-napi-binding/Cargo.toml --output-dir . --platform --esm",
-    "postbuild:binary:native:debug": "node patch-binding.js",
     "build:ts": "tsc --project tsconfig.build.json",
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "build": "pnpm build:ts && pnpm build:binary:native",
@@ -100,6 +95,10 @@
   },
   "napi": {
     "binaryName": "satteri_napi",
+    "fallbackBinding": {
+      "specifier": "./webcontainer-fallback.cjs",
+      "processVersion": "webcontainer"
+    },
     "packageName": "@bruits/satteri",
     "targets": [
       "x86_64-unknown-linux-gnu",
