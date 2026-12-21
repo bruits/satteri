@@ -1,5 +1,12 @@
 # satteri-arena
 
+## 0.4.4 — 2026-12-21
+
+### Patch changes
+
+- [cdb5d35](https://github.com/bruits/satteri/commit/cdb5d3559d9182ff72e3c50b74ecbad17c5e7e88) Fixed processing slowing to a crawl or running out of memory on some unusual inputs, such as long runs of mismatched emphasis markers, MDX documents with many JSX tags, very wide tables, or thousands of properties on one element. — Thanks @Saeris!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Made computing line and column positions faster, and fixed lines after one that starts with a vertical tab being numbered one too high. — Thanks @Princesseuh!
+
 ## 0.4.3 — 2026-11-06
 
 ### Patch changes
