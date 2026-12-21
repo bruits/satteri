@@ -1,17 +1,10 @@
-//! MDX extension tests — ported from markdown-rs test cases.
-//!
-//! Tests are organized by construct: ESM, expression flow, expression text,
-//! JSX flow, JSX text. Edge cases from markdown-rs's mdx_*.rs test files are
-//! included.
-//!
-//! The whole file is MDX-only; it compiles out of the lite (non-mdx) build.
+//! MDX tests, many ported from markdown-rs's mdx_*.rs tests.
 #![cfg(feature = "mdx")]
 
 use satteri_arena::{Document, Mdast};
 use satteri_ast::mdast::{MdastNodeType, decode_string_ref_data};
 use satteri_parser::{Options, Positions};
 
-/// The tree in document order, flattened so assertions can scan for constructs.
 #[allow(dead_code, reason = "payloads only show up in failure output")]
 #[derive(Debug)]
 enum Event {
@@ -153,10 +146,6 @@ fn count(events: &[Event], pred: impl Fn(&Event) -> bool) -> usize {
     events.iter().filter(|e| pred(e)).count()
 }
 
-// ===========================================================================
-// ESM
-// ===========================================================================
-
 #[test]
 fn esm_import() {
     let ev = mdx_events("import a from 'b'\n\nc");
@@ -230,7 +219,6 @@ fn esm_not_indented() {
 
 #[test]
 fn esm_consecutive_imports() {
-    // Two consecutive import/export lines should both be ESM.
     let ev = mdx_events("import a from 'b'\nexport default c\n\nd");
     let esm_count = count(&ev, |e| matches!(e, Event::MdxEsm(_)));
     // They may be merged into one ESM event or two; either is fine.
@@ -253,7 +241,6 @@ fn esm_between_paragraphs() {
 
 #[test]
 fn esm_import_styles() {
-    // All import forms should be recognized as ESM.
     let cases = [
         "import a from \"b\"\n",
         "import * as a from \"b\"\n",
@@ -297,7 +284,6 @@ fn esm_export_styles() {
 
 #[test]
 fn esm_multiline_export_object() {
-    // Multiline export with nested objects and arrays must be captured as a single ESM block.
     let input = "export const data = {\n  users: [\n    { name: 'Alice', age: 30 },\n    { name: 'Bob', age: 25 }\n  ]\n};\n\n# Hello\n";
     let ev = mdx_events(input);
     assert!(
@@ -308,13 +294,11 @@ fn esm_multiline_export_object() {
         "multiline export object should be a single ESM block: {:?}",
         ev
     );
-    // The heading after the blank line should still be parsed as a heading.
     assert!(has(&ev, |e| matches!(e, Event::Start(Tag::Heading { .. }))));
 }
 
 #[test]
 fn esm_multiline_export_array_ending() {
-    // Line ending with `]` should not break the ESM block if braces are still open.
     let input = "export const x = {\n  items: [1, 2, 3]\n};\n";
     let ev = mdx_events(input);
     assert!(
@@ -326,8 +310,6 @@ fn esm_multiline_export_array_ending() {
 
 #[test]
 fn esm_export_spanning_blank_line() {
-    // An export with a blank line in the middle should still be captured
-    // as a single ESM block (oxc detects the incomplete parse and retries).
     let input = "export const x = {\n  a: 1,\n\n  b: 2\n};\n\n# Hello\n";
     let ev = mdx_events(input);
     assert!(
@@ -343,8 +325,6 @@ fn esm_export_spanning_blank_line() {
 
 #[test]
 fn esm_whitespace_only_line_after_import() {
-    // A "blank" line containing only spaces/tabs must end the ESM block exactly
-    // like an empty line, so the following Markdown is parsed as content.
     let ev = mdx_events("import a from 'b'\n \nHello world.");
     assert!(
         has(&ev, |e| matches!(e, Event::MdxEsm(s)
@@ -361,8 +341,6 @@ fn esm_whitespace_only_line_after_import() {
 
 #[test]
 fn esm_export_spanning_whitespace_only_line() {
-    // An export with a whitespace-only "blank" line in the middle should still
-    // be captured as a single ESM block, like a truly empty line.
     let input = "export const x = {\n  a: 1,\n \n  b: 2\n};\n\n# Hello\n";
     let ev = mdx_events(input);
     assert!(
@@ -378,8 +356,6 @@ fn esm_export_spanning_whitespace_only_line() {
 
 #[test]
 fn esm_export_template_spanning_blank_line() {
-    // A blank line inside a template literal must not end the ESM block (#111):
-    // the scanner stays inside the template instead of truncating it.
     let input = "export const code = `first line\n\nsecond line`;\n\nAfter.\n";
     let ev = mdx_events(input);
     assert!(
@@ -393,8 +369,6 @@ fn esm_export_template_spanning_blank_line() {
 
 #[test]
 fn esm_export_regex_with_backtick() {
-    // A backtick inside a top-level regex literal must not open a phantom
-    // template literal and swallow the following content into the ESM block.
     let input = "export const re = /a`b/;\n\nAfter the regex.\n";
     let ev = mdx_events(input);
     assert!(
@@ -412,8 +386,6 @@ fn esm_export_regex_with_backtick() {
 
 #[test]
 fn esm_export_regex_with_quotes() {
-    // Quotes inside a regex character class must not be read as string
-    // delimiters either.
     let input = "export const re = /[\"']/g;\n\nAfter the regex.\n";
     let ev = mdx_events(input);
     assert!(
@@ -427,8 +399,6 @@ fn esm_export_regex_with_quotes() {
 
 #[test]
 fn esm_export_division_not_regex() {
-    // A `/` that is division (after a value) must not be scanned as a regex
-    // and run on past the end of the block.
     let input = "export const half = total / 2;\n\nAfter.\n";
     let ev = mdx_events(input);
     assert!(
@@ -442,7 +412,6 @@ fn esm_export_division_not_regex() {
 
 #[test]
 fn esm_not_in_paragraph() {
-    // Import/export inside a paragraph (not interrupting) should not be ESM.
     let ev = mdx_events("a\nimport a from 'b'\n");
     assert!(
         !has(&ev, |e| matches!(e, Event::MdxEsm(_))),
@@ -488,10 +457,6 @@ fn esm_not_in_blockquote() {
     );
 }
 
-// ===========================================================================
-// Expression flow
-// ===========================================================================
-
 #[test]
 fn expr_flow_simple() {
     let ev = mdx_events("{a}\n");
@@ -531,7 +496,6 @@ fn expr_flow_multiline() {
 
 #[test]
 fn expr_flow_trailing_whitespace() {
-    // `{ a } \t\n` — expression followed by spaces.
     let ev = mdx_events("{ a } \t\n");
     assert!(
         has(&ev, |e| matches!(e, Event::MdxFlowExpression(_))),
@@ -542,16 +506,13 @@ fn expr_flow_trailing_whitespace() {
 
 #[test]
 fn expr_flow_leading_whitespace() {
-    // `  { a }\n` — expression preceded by spaces.
     let ev = mdx_events("  { a }\n");
-    // This may or may not be a flow expression (depends on indent handling).
-    // In markdown-rs it IS a flow expression. Let's just not crash.
+    // Only checks for a crash; markdown-rs reads this as a flow expression.
     let _ = ev;
 }
 
 #[test]
 fn expr_flow_with_strings() {
-    // Braces inside strings should not count.
     let ev = mdx_events("{\"a { b }\"}\n");
     assert!(
         has(
@@ -575,10 +536,6 @@ fn expr_flow_with_template() {
         ev
     );
 }
-
-// ===========================================================================
-// Expression text (inline)
-// ===========================================================================
 
 #[test]
 fn expr_text_simple() {
@@ -623,7 +580,6 @@ fn expr_text_multiline() {
 
 #[test]
 fn expr_text_closing_brace_as_text() {
-    // A lone `}` should be plain text.
     let ev = mdx_events("a } b");
     assert!(
         !has(&ev, |e| matches!(e, Event::MdxTextExpression(_))),
@@ -635,7 +591,6 @@ fn expr_text_closing_brace_as_text() {
 
 #[test]
 fn expr_text_at_start() {
-    // Expression at the start of inline content.
     let ev = mdx_events("{ a } b");
     assert!(
         has(&ev, |e| matches!(e, Event::MdxTextExpression(_))),
@@ -659,7 +614,6 @@ fn expr_text_with_parens() {
 
 #[test]
 fn expr_text_with_string_braces() {
-    // Braces inside strings don't count.
     let ev = mdx_events("a {\"}\"}  b");
     assert!(
         has(
@@ -708,7 +662,6 @@ fn expr_text_function() {
 
 #[test]
 fn expr_text_comment_with_braces() {
-    // Braces inside block comments should not affect expression boundary.
     let ev = mdx_events("a {/* } */} b");
     assert!(
         has(
@@ -722,7 +675,6 @@ fn expr_text_comment_with_braces() {
 
 #[test]
 fn expr_text_string_with_brace() {
-    // Closing brace inside a string should not end the expression.
     let ev = mdx_events("a {\"}\"}  b");
     assert!(
         has(
@@ -736,7 +688,6 @@ fn expr_text_string_with_brace() {
 
 #[test]
 fn expr_text_template_literal() {
-    // Template literal with nested ${} and braces.
     let ev = mdx_events("a {`${x}`} b");
     assert!(
         has(
@@ -747,10 +698,6 @@ fn expr_text_template_literal() {
         ev
     );
 }
-
-// ===========================================================================
-// JSX flow (block-level)
-// ===========================================================================
 
 #[test]
 fn jsx_flow_self_closing() {
@@ -803,12 +750,6 @@ fn jsx_flow_with_expression_attr() {
 
 #[test]
 fn jsx_flow_expr_attr_quote_in_jsx_text() {
-    // Quotes and apostrophes in the JSX *text* of an element inside an
-    // attribute expression are literal — the expression scan consumes the
-    // element's children as text and must run through to the real closing `}`.
-    // Before the fix the scanner lexed those children as JS, so a quote (after
-    // a close tag `</b>'s`, after a `.` in `Corp.'s`, or a paired `"..."`)
-    // opened a phantom string literal and swallowed the rest of the line.
     for src in [
         "<Foo d={<p>a<b>x</b>'s</p>} />\n",
         "<Foo d={<p>Widget<Icon />'s label</p>} />\n",
@@ -910,7 +851,6 @@ fn jsx_text_uppercase() {
 
 #[test]
 fn jsx_text_namespaced() {
-    // `<a:b />` — namespaced tag name.
     let ev = mdx_events("<a:b />.");
     assert!(
         has(
@@ -924,7 +864,6 @@ fn jsx_text_namespaced() {
 
 #[test]
 fn jsx_text_member() {
-    // `<a.b.c />` — member expression tag name.
     let ev = mdx_events("<a.b.c />.");
     assert!(
         has(
@@ -995,7 +934,6 @@ fn jsx_text_closing_tag() {
 
 #[test]
 fn jsx_text_not_lt_number() {
-    // `a < 3` is NOT JSX — no tag name after `<`.
     let ev = mdx_events("a < 3 b");
     assert!(
         !has(&ev, |e| matches!(
@@ -1009,7 +947,6 @@ fn jsx_text_not_lt_number() {
 
 #[test]
 fn jsx_text_complex_attrs() {
-    // Multiple different attribute types.
     let ev = mdx_events("<a b c:d e=\"\" f={g} {...h} />.");
     assert!(
         has(&ev, |e| matches!(
@@ -1020,10 +957,6 @@ fn jsx_text_complex_attrs() {
         ev
     );
 }
-
-// ===========================================================================
-// Non-MDX mode
-// ===========================================================================
 
 #[test]
 fn no_mdx_without_flag() {
@@ -1039,7 +972,6 @@ fn no_mdx_expressions_without_flag() {
 
 #[test]
 fn no_mdx_jsx_without_flag() {
-    // Without MDX, <em> is regular HTML, not JSX.
     let ev: Vec<_> = events("a <em>b</em> c\n", Options::empty());
     assert!(!has(&ev, |e| matches!(
         e,
@@ -1047,13 +979,8 @@ fn no_mdx_jsx_without_flag() {
     )));
 }
 
-// ===========================================================================
-// Mixed / interleaving
-// ===========================================================================
-
 #[test]
 fn expression_then_jsx_same_line_is_inline() {
-    // `{1}<a/>` on same line → inline (inside a paragraph), not flow.
     let ev = mdx_events("{1}<a/>\n");
     assert!(
         has(&ev, |e| matches!(e, Event::MdxTextExpression(_)))
@@ -1080,8 +1007,7 @@ fn jsx_then_expression_same_line_is_inline() {
 
 #[test]
 fn jsx_opening_with_expr_child_is_flow() {
-    // `<Foo>{x}</Foo>` on one line: body contains only expressions/JSX, so
-    // it's a flow element (matching remark-mdx behavior).
+    // A body of only expressions or JSX makes the element flow, as in remark-mdx.
     let ev = mdx_events("<Foo>{x}</Foo>\n");
     assert!(
         has(
@@ -1095,8 +1021,6 @@ fn jsx_opening_with_expr_child_is_flow() {
 
 #[test]
 fn jsx_balanced_empty_tag_is_flow() {
-    // Regression guard for the fix above — `<a></a>` with no body must still
-    // be recognized as a flow element.
     let ev = mdx_events("<a></a>\n");
     assert!(
         has(
@@ -1158,10 +1082,6 @@ fn smart_punctuation_applies_after_inline_jsx() {
     }
 }
 
-// ===========================================================================
-// Balanced tag events: Start + End
-// ===========================================================================
-
 #[test]
 fn jsx_flow_emits_end() {
     let ev = mdx_events("<a />\n");
@@ -1188,13 +1108,8 @@ fn jsx_text_emits_end() {
     )));
 }
 
-// ===========================================================================
-// Multi-line inline JSX
-// ===========================================================================
-
 #[test]
 fn jsx_text_multiline_tag() {
-    // Tag name + attributes spanning multiple lines.
     let ev = mdx_events("a <b\nc\n d\n/> e.");
     assert!(
         has(&ev, |e| matches!(
@@ -1234,9 +1149,7 @@ fn jsx_text_multiline_expr_attr() {
 
 #[test]
 fn jsx_text_multiline_spread() {
-    // A bare `{c\nd}` in attribute position is invalid JSX (mdx-js rejects
-    // with "Could not parse expression with acorn"). Use a real multi-line
-    // spread instead.
+    // A bare `{c\nd}` is invalid in attribute position, so the input uses a spread.
     let ev = mdx_events("a <b {...\nc} /> e");
     assert!(
         has(&ev, |e| matches!(
@@ -1250,7 +1163,6 @@ fn jsx_text_multiline_spread() {
 
 #[test]
 fn jsx_text_multiline_complex() {
-    // From markdown-rs: `<a\nb \nc\n d\n/>.`
     let ev = mdx_events("<a\nb \nc\n d\n/>.");
     assert!(
         has(
@@ -1261,10 +1173,6 @@ fn jsx_text_multiline_complex() {
         ev
     );
 }
-
-// ===========================================================================
-// Non-ASCII and special characters in tag names
-// ===========================================================================
 
 #[test]
 fn jsx_text_non_ascii_pi() {
@@ -1320,7 +1228,6 @@ fn jsx_flow_dollar() {
 
 #[test]
 fn jsx_text_dash_in_name() {
-    // Custom elements with dashes: `<my-component />`
     let ev = mdx_events("a <my-component /> b.");
     assert!(
         has(
@@ -1334,7 +1241,6 @@ fn jsx_text_dash_in_name() {
 
 #[test]
 fn jsx_text_dashes_in_name() {
-    // `<a-->` — from markdown-rs
     let ev = mdx_events("a <a-->b</a-->.");
     assert!(
         has(&ev, |e| matches!(
@@ -1345,10 +1251,6 @@ fn jsx_text_dashes_in_name() {
         ev
     );
 }
-
-// ===========================================================================
-// Whitespace edge cases
-// ===========================================================================
 
 #[test]
 fn jsx_text_whitespace_after_slash() {
@@ -1402,14 +1304,9 @@ fn less_than_number() {
     );
 }
 
-// ===========================================================================
-// HTML comments suppressed in MDX
-// ===========================================================================
-
 #[test]
 fn html_comment_not_block_in_mdx() {
     let ev = mdx_events("<!-- comment -->\n");
-    // Should NOT be an HTML block — should be a paragraph with text.
     assert!(
         !has(&ev, |e| matches!(e, Event::Start(Tag::HtmlBlock))),
         "<!-- should not be HTML block in MDX: {:?}",
@@ -1420,17 +1317,12 @@ fn html_comment_not_block_in_mdx() {
 #[test]
 fn html_comment_not_inline_in_mdx() {
     let ev = mdx_events("a <!-- b --> c");
-    // Should NOT be inline HTML.
     assert!(
         !has(&ev, |e| matches!(e, Event::InlineHtml(_))),
         "<!-- should not be inline HTML in MDX: {:?}",
         ev
     );
 }
-
-// ===========================================================================
-// JSX in containers (blockquotes)
-// ===========================================================================
 
 #[test]
 fn jsx_text_in_blockquote() {
@@ -1492,13 +1384,8 @@ fn expr_flow_in_blockquote() {
     );
 }
 
-// ===========================================================================
-// JSX with markdown content between tags
-// ===========================================================================
-
 #[test]
 fn jsx_text_markdown_children() {
-    // `a <b>*c*</b> d.` — emphasis inside JSX.
     let ev = mdx_events("a <b>*c*</b> d.");
     assert!(
         has(&ev, |e| matches!(
@@ -1508,7 +1395,6 @@ fn jsx_text_markdown_children() {
         "jsx with markdown children: {:?}",
         ev
     );
-    // The emphasis should still be parsed.
     assert!(
         has(&ev, |e| matches!(e, Event::Start(Tag::Emphasis))),
         "emphasis inside jsx: {:?}",
@@ -1527,7 +1413,6 @@ fn jsx_text_nested_tags() {
 
 #[test]
 fn jsx_flow_with_content() {
-    // `<a>\nb\n</a>` — block JSX with content between open/close.
     let ev = mdx_events("<a>\nb\n</a>\n");
     assert!(
         has(&ev, |e| matches!(
@@ -1538,10 +1423,6 @@ fn jsx_flow_with_content() {
         ev
     );
 }
-
-// ===========================================================================
-// Mismatched / unclosed tags (should not crash)
-// ===========================================================================
 
 #[test]
 fn jsx_text_unclosed_does_not_crash() {
@@ -1559,14 +1440,12 @@ fn jsx_text_unclosed_does_not_crash() {
 #[test]
 fn jsx_text_mismatched_does_not_crash() {
     let ev = mdx_events("a <></b> c");
-    // Should not crash. May or may not pair correctly.
     let _ = ev;
 }
 
 #[test]
 fn jsx_text_closing_without_open_does_not_crash() {
     let ev = mdx_events("a </> c.");
-    // Should not crash.
     let _ = ev;
 }
 
@@ -1584,7 +1463,6 @@ fn jsx_text_closing_with_attr_does_not_crash() {
 
 #[test]
 fn tab_indented_code_fence_in_list() {
-    // Code fence with 2-tab indentation inside a list item should be recognized
     let input = "5. item:\n\n\t\t```ts\n\tcontent {a: 1}\n\t\t```\n";
     let events = mdx_events(input);
     let has_code_block = has(&events, |e| matches!(e, Event::Start(Tag::CodeBlock(_))));
@@ -1593,7 +1471,6 @@ fn tab_indented_code_fence_in_list() {
         "Tab-indented code fence in list not detected: {:?}",
         events
     );
-    // Should NOT have MDX expression (the {a: 1} is inside a code block)
     let has_expr = has(&events, |e| {
         matches!(e, Event::MdxFlowExpression(_) | Event::MdxTextExpression(_))
     });
@@ -1606,7 +1483,6 @@ fn tab_indented_code_fence_in_list() {
 
 #[test]
 fn tab_indented_code_fence_standalone() {
-    // Code fence with 2-tab indentation standalone
     let input = "\t\t```ts\ncontent {a: 1}\n\t\t```\n";
     let events = mdx_events(input);
     let has_code_block = has(&events, |e| matches!(e, Event::Start(Tag::CodeBlock(_))));
@@ -1620,7 +1496,6 @@ fn tab_indented_code_fence_standalone() {
 #[test]
 fn expression_with_double_quote_string() {
     let events = mdx_events(r#"{"hello"}"#);
-    // At the start of a line, this is a flow expression (not text)
     let has_expr = has(&events, |e| matches!(e, Event::MdxFlowExpression(_)));
     assert!(
         has_expr,
@@ -1634,9 +1509,6 @@ fn expression_with_double_quote_string() {
     }
 }
 
-/// An unbalanced `{` inside an inline code span must not bubble up as an MDX
-/// expression error — `@mdx-js/mdx` treats the backticks as authoritative and
-/// the `{` as literal text.
 #[test]
 fn inline_code_with_unbalanced_brace_is_literal() {
     let events = mdx_events("`{`\n");
@@ -1652,8 +1524,6 @@ fn inline_code_with_unbalanced_brace_is_literal() {
     );
 }
 
-/// Balanced `{...}` inside a code span stays literal too — the whole thing is
-/// one `Code` event, no `MdxTextExpression` leaks out.
 #[test]
 fn inline_code_with_balanced_braces_is_literal() {
     let events = mdx_events("`a { b }`\n");
@@ -1669,8 +1539,6 @@ fn inline_code_with_balanced_braces_is_literal() {
     );
 }
 
-/// A code span with unbalanced `{` followed by unrelated blocks (the original
-/// cloudflare-docs bug) must not scan an expression across paragraphs.
 #[test]
 fn inline_code_with_unbalanced_brace_does_not_cross_blocks() {
     let input = "`){`\n\n```\nhttps://x {\n}\n```\n";
@@ -1682,8 +1550,6 @@ fn inline_code_with_unbalanced_brace_does_not_cross_blocks() {
     );
 }
 
-/// Inline text expressions can't cross a paragraph boundary — a blank line
-/// before the closing `}` aborts the scan.
 #[test]
 fn inline_expression_aborts_on_blank_line() {
     let events = mdx_events("text {a\n\n} text\n");
@@ -1694,8 +1560,6 @@ fn inline_expression_aborts_on_blank_line() {
     );
 }
 
-/// Flow (block-level) expressions, by contrast, *can* span blank lines —
-/// `@mdx-js/mdx` accepts `{\n\n}` at block level.
 #[test]
 fn flow_expression_allows_blank_line() {
     let events = mdx_events("{\n\n}\n");
@@ -1706,9 +1570,6 @@ fn flow_expression_allows_blank_line() {
     );
 }
 
-/// A template literal with a blank line inside it is valid at flow level
-/// (mdx-js accepts it). Regression guard for the blank-line check leaking
-/// into the `inline=false` path.
 #[test]
 fn flow_expression_template_literal_allows_blank_line() {
     let events = mdx_events("{`multi\n\nline`}\n");
@@ -1722,9 +1583,7 @@ fn flow_expression_template_literal_allows_blank_line() {
     );
 }
 
-/// In inline context, the blank-line bail also applies inside template
-/// literals — otherwise an accidental backtick (e.g., the close of a code
-/// span) can make the scanner skip past paragraph breaks.
+/// A stray backtick, such as a code span's closer, must not let an inline scan skip paragraphs.
 #[test]
 fn inline_expression_template_literal_aborts_on_blank_line() {
     let events = mdx_events("text {`multi\n\nline`} text\n");
@@ -1735,9 +1594,6 @@ fn inline_expression_template_literal_aborts_on_blank_line() {
     );
 }
 
-// A `<` that is inside a math span (`$<$`) is literal math content, not an
-// open inline JSX tag, so a following `>` line opens a blockquote rather than
-// being swallowed as a lazy paragraph continuation.
 #[test]
 fn blockquote_interrupts_after_lt_inside_math() {
     let with_lt = mdx_events("$<$\n>");
@@ -1746,7 +1602,6 @@ fn blockquote_interrupts_after_lt_inside_math() {
         "`>` after `$<$` must open a blockquote: {:?}",
         with_lt
     );
-    // An open inline tag does not suppress the interrupt either; the tag is left unclosed.
     let open_jsx = mdx_events("a <foo\n>");
     assert!(
         has(&open_jsx, |e| matches!(e, Event::Start(Tag::BlockQuote(_)))),

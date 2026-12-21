@@ -69,8 +69,7 @@ function assertMdastConformance(input: string): void {
 }
 
 function referenceHast(input: string): unknown {
-  // unified's `runSync` is typed to return a bare `Node`; the remark MDX
-  // pipeline always yields a Root here.
+  // `runSync` is typed as a bare `Node`, but this pipeline always yields a Root.
   const mdast = mdxParser.runSync(mdxParser.parse(input)) as MdastRoot;
   return stripPositionsAndEstree(toHast(mdast, REF_TO_HAST_OPTIONS));
 }
