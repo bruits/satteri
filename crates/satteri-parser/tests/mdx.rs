@@ -507,8 +507,14 @@ fn expr_flow_trailing_whitespace() {
 #[test]
 fn expr_flow_leading_whitespace() {
     let ev = mdx_events("  { a }\n");
-    // Only checks for a crash; markdown-rs reads this as a flow expression.
-    let _ = ev;
+    assert!(
+        has(
+            &ev,
+            |e| matches!(e, Event::MdxFlowExpression(s) if s == " a ")
+        ),
+        "leading whitespace: {:?}",
+        ev
+    );
 }
 
 #[test]
@@ -980,29 +986,20 @@ fn no_mdx_jsx_without_flag() {
 }
 
 #[test]
-fn expression_then_jsx_same_line_is_inline() {
-    let ev = mdx_events("{1}<a/>\n");
-    assert!(
-        has(&ev, |e| matches!(e, Event::MdxTextExpression(_)))
-            || has(&ev, |e| matches!(
-                e,
-                Event::Start(Tag::MdxJsxTextElement(_))
-            ))
-            || has(&ev, |e| matches!(e, Event::MdxFlowExpression(_)))
-            || has(&ev, |e| matches!(
-                e,
-                Event::Start(Tag::MdxJsxFlowElement(_))
-            )),
-        "expression+jsx on same line: {:?}",
-        ev
-    );
-}
-
-#[test]
-fn jsx_then_expression_same_line_is_inline() {
-    let ev = mdx_events("<x/>{1}\n");
-    // Should parse without crashing. May be flow or inline.
-    let _ = ev;
+fn jsx_and_expression_on_one_line_are_flow() {
+    for input in ["{1}<a/>\n", "<a/>{1}\n"] {
+        let ev = mdx_events(input);
+        assert!(
+            has(
+                &ev,
+                |e| matches!(e, Event::MdxFlowExpression(s) if s == "1")
+            ) && has(
+                &ev,
+                |e| matches!(e, Event::Start(Tag::MdxJsxFlowElement(s)) if s == "<a/>")
+            ) && !has(&ev, |e| matches!(e, Event::Start(Tag::Paragraph))),
+            "{input:?}: {ev:?}"
+        );
+    }
 }
 
 #[test]
@@ -1438,27 +1435,27 @@ fn jsx_text_unclosed_does_not_crash() {
 }
 
 #[test]
-fn jsx_text_mismatched_does_not_crash() {
-    let ev = mdx_events("a <></b> c");
-    let _ = ev;
+fn jsx_text_mismatched_closing_tag_is_an_error() {
+    let errors = mdx_errors("a <></b> c");
+    assert!(
+        errors.iter().any(|(offset, message)| *offset == 4
+            && message.starts_with(
+                "Unexpected closing tag `</b>`, expected corresponding closing tag for `<>`"
+            )),
+        "{errors:?}"
+    );
 }
 
 #[test]
-fn jsx_text_closing_without_open_does_not_crash() {
-    let ev = mdx_events("a </> c.");
-    let _ = ev;
+fn jsx_text_fragment_closing_without_open_is_an_error() {
+    assert_closing_tag_without_opener("a </> c.");
 }
 
 #[test]
-fn jsx_text_closing_self_closing_does_not_crash() {
-    let ev = mdx_events("a <a>b</a/> c");
-    let _ = ev;
-}
-
-#[test]
-fn jsx_text_closing_with_attr_does_not_crash() {
-    let ev = mdx_events("a <a>b</a c> d");
-    let _ = ev;
+fn jsx_text_malformed_closing_tag_is_an_error() {
+    for input in ["a <a>b</a/> c", "a <a>b</a c> d"] {
+        assert!(!mdx_errors(input).is_empty(), "{input:?}");
+    }
 }
 
 #[test]

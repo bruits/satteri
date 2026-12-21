@@ -2,6 +2,8 @@ use satteri_arena::{Arena, ArenaBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::MdastNodeType;
 use satteri_ast::mdast::codec::*;
 use satteri_plugin_api::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Build a simple arena:
 ///   Root (0)
@@ -131,7 +133,7 @@ impl Plugin for LintHeadingDepth {
 }
 
 struct CountNodes {
-    pub count: usize,
+    count: Arc<AtomicUsize>,
 }
 
 impl Plugin for CountNodes {
@@ -140,7 +142,7 @@ impl Plugin for CountNodes {
     }
 
     fn visit_text(&mut self, _node: &Text, _ctx: &mut PluginContext) -> VisitResult {
-        self.count += 1;
+        self.count.fetch_add(1, Ordering::Relaxed);
         VisitResult::NoChange
     }
 }
@@ -231,15 +233,15 @@ fn lint_heading_depth_warning_for_h1_when_max_is_zero() {
 #[test]
 fn count_nodes_counts_text_nodes() {
     let arena = build_test_arena();
-    let plugin = CountNodes { count: 0 };
+    let count = Arc::new(AtomicUsize::new(0));
+    let plugin = CountNodes {
+        count: Arc::clone(&count),
+    };
     let mut runner = PluginRunner::new(vec![Box::new(plugin)]);
     let mut data_map = DataMap::new();
     let mut typed_data = TypedDataMap::new();
     runner.run(arena, &mut data_map, &mut typed_data);
-    // We can't directly access count after running since it's boxed,
-    // but we verify no errors and the runner completed.
-    // The arena has 2 Text nodes (ids 2 and 4).
-    // We verify via a separate counter tracked via data_map.
+    assert_eq!(count.load(Ordering::Relaxed), 2);
 }
 
 /// 6b. CountNodes via data_map tracking
