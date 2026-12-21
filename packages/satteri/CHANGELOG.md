@@ -1,5 +1,51 @@
 # satteri
 
+## 0.12.0 — 2026-12-21
+
+### Minor changes
+
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Made `markdownToHtml` up to 2.4x faster and `markdownToMdast` and `mdxToJs` up to 1.4x faster, and fixed several parsing bugs, including crashes on some wikilink and heading attribute inputs. — Thanks @Princesseuh!
+
+### Patch changes
+
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed container directives closing on a line such as `::: card`; a closing fence can now only be followed by whitespace, so that line stays content. — Thanks @Princesseuh!
+- [239cd1a](https://github.com/bruits/satteri/commit/239cd1a5f414b60eaa21f4b7a43880ac37e7225c) Added setting an MDX JSX attribute to an expression with `setAttribute(node, name, { type: "mdxJsxAttributeValueExpression", value })`. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed a crash on deeply nested directive labels and very slow parsing of many unclosed directive labels or attributes. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed very slow parsing of long URLs full of punctuation and of long words full of underscores. — Thanks @Princesseuh!
+- [aab9278](https://github.com/bruits/satteri/commit/aab927852de9a80d43d63101cec53c5741d5d003) Added options to enable container, leaf and text directives separately. — Thanks @Princesseuh!
+- [cdb5d35](https://github.com/bruits/satteri/commit/cdb5d3559d9182ff72e3c50b74ecbad17c5e7e88) Fixed processing slowing to a crawl or running out of memory on some unusual inputs, such as long runs of mismatched emphasis markers, MDX documents with many JSX tags, very wide tables, or thousands of properties on one element. — Thanks @Saeris!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed links and images that contain or overlap a wikilink or an `![[embed]]` losing their text, not forming, or swallowing the text after them, with `wikilinks` enabled. — Thanks @Princesseuh!
+- [cd91279](https://github.com/bruits/satteri/commit/cd9127925e765246823df815fb0ba40d4977cfc6) Fixed `ctx.setField` on `properties`, `attributes` or `align` discarding other edits made to the same node in the same plugin pass. — Thanks @Princesseuh!
+- [387efe1](https://github.com/bruits/satteri/commit/387efe1eb47c1973af64c8db0599394e94123aae) Added `warnings` plugin option to allow opting out of warnings about dropped transforms. — Thanks @stephenlrandall!
+- [cd91279](https://github.com/bruits/satteri/commit/cd9127925e765246823df815fb0ba40d4977cfc6) Added `ctx.setField(node, "content", root)` to replace a `<template>` element's content in HAST plugins. — Thanks @Princesseuh!
+- [239cd1a](https://github.com/bruits/satteri/commit/239cd1a5f414b60eaa21f4b7a43880ac37e7225c) Changed attribute, property, `data.hProperties`, `align`, heading `depth` and `tagName` values that do not fit to throw instead of being dropped or stringified, whichever way they are set. — Thanks @Princesseuh!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Changed errors from queued edits to name the plugin and the nodes involved with their line and column, instead of internal node ids. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed how directive labels and attributes are read: invalid blocks such as `{=}` now stay text, attribute values decode character references, and a text directive's label or attributes can span lines. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed text directives right after an escaped colon (`\::name`) staying text, and the positions of leaf directives with trailing spaces and of container directives left open at the end of the document. — Thanks @Princesseuh!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Changed a plugin's edits, its visitors' return values included, to apply in the order they are made, each to the tree the earlier ones left, fixing edits that were lost or failed the compile when the same plugin also replaced, wrapped or returned the node. — Thanks @Princesseuh!
+- [e059665](https://github.com/bruits/satteri/commit/e0596659cbf3ef96db2ed917bd0b5b2d77c1075d) Added a `breaks` feature that turns line endings inside paragraphs and headings into hard breaks (`<br>`). — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed footnote reference labels keeping backslash escapes and character references instead of the text they stand for. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Made computing line and column positions faster, and fixed lines after one that starts with a vertical tab being numbered one too high. — Thanks @Princesseuh!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Changed a node removed with `ctx.removeNode` to stay removed for the rest of the pass, with a warning if the plugin also inserts it or lists it in a replacement. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed a crash on an MDX `import` or `export` line that ends in a backslash. — Thanks @Princesseuh!
+- [378e74d](https://github.com/bruits/satteri/commit/378e74de74ada14a5c073faf936c306753888b25) Changed `insertChildAt` and `removeChildAt` to count a negative index from the end, as arrays do. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed text such as `*_*a` and `**_**a` becoming emphasis: a `*` or `_` next to a `*` run now counts as punctuation. — Thanks @Princesseuh!
+- [21cff91](https://github.com/bruits/satteri/commit/21cff9140d6dddec98568db4b48013c2ef8a1e36) Fixed paragraphs in list items and definition descriptions losing the element set by their `hName`. — Thanks @tonycoder-hub for your first contribution 🎉!
+- [239cd1a](https://github.com/bruits/satteri/commit/239cd1a5f414b60eaa21f4b7a43880ac37e7225c) Fixed TypeScript rejecting `return null` from a HAST visitor. — Thanks @Princesseuh!
+- [239cd1a](https://github.com/bruits/satteri/commit/239cd1a5f414b60eaa21f4b7a43880ac37e7225c) Changed errors from bad arguments and visitor return values, and warnings about dropped edits and removed nodes, to name the plugin and the nodes involved with their line and column. — Thanks @Princesseuh!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Changed adding children to a node that cannot hold any, such as text or a void element, to throw instead of silently dropping them. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed `U+0000` characters being kept in the output instead of being replaced with `U+FFFD`. — Thanks @Princesseuh!
+- [ab9094f](https://github.com/bruits/satteri/commit/ab9094f78bfa2494020eabca8e7a9591d1ec7766) Improved the `cjkFriendlyEmphasis` feature: strikethrough, subscript and superscript now open and close next to CJK punctuation too (`これは~~「削除」~~です`). — Thanks @Saeris!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Added returning an array of nodes from a visitor, which replaces the visited node with them, or removes it when empty. — Thanks @Princesseuh!
+- [cd91279](https://github.com/bruits/satteri/commit/cd9127925e765246823df815fb0ba40d4977cfc6) Fixed `<template>` contents being put in `children` instead of `content` in HAST trees, dropped by `hastToHtml`, and counted by `ctx.textContent()`. — Thanks @Princesseuh!
+- [f35d4bc](https://github.com/bruits/satteri/commit/f35d4bc94ece1871f672bad344edc1554c2bd807) Added Cloudflare Workers support, with the WebAssembly build now installed separately as `@bruits/satteri-wasm32-wasip1` and no longer needing cross-origin isolation headers in browsers. — Thanks @Princesseuh!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed `![^1]` staying text instead of becoming `!` and a footnote reference, and `[^a b]` not linking to a `[^a b]:` definition. — Thanks @Princesseuh!
+- [26cb40c](https://github.com/bruits/satteri/commit/26cb40ce8f4e1bd81e4e8f62611971a5f4ba26ff) Changed inserting an existing node, or listing it in a replacement, to move it instead of copying it, and listing a node twice, inserting it next to or into itself, or passing a node from the tree as a `wrapNode` wrapper to throw; insert `structuredClone(node)` for a copy. — Thanks @Princesseuh!
+- [7d34fc4](https://github.com/bruits/satteri/commit/7d34fc4f3d8d1904625eaf7c6dcc79aeba1ac9e7) Fixed the Windows bindings failing to load on machines without the Visual C++ runtime. — Thanks @Princesseuh!
+- [4f4ee4e](https://github.com/bruits/satteri/commit/4f4ee4e5429dd259f90740483a3ce5ca694f13cb) Added a `cjkFriendlyEmphasis` feature that lets `*` and `_` emphasis open and close next to CJK punctuation, following the [CommonMark CJK-friendly amendments](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md) (`これは**「重要」**です`). — Thanks @Saeris!
+- [cdb5d35](https://github.com/bruits/satteri/commit/cdb5d3559d9182ff72e3c50b74ecbad17c5e7e88) Fixed MDX not reporting an error when a JSX tag or expression in a block quote or list continues onto a line without the `>` or indentation. — Thanks @Saeris!
+- [40e9e94](https://github.com/bruits/satteri/commit/40e9e94aa6baf4fe65977f76548ca78b3a5083f2) Fixed `{...}` attributes not applying when `smartPunctuation` or `directive` is enabled, as in `![x](a.png){style="float:left"}`. — Thanks @Princesseuh!
+
 ## 0.11.7 — 2026-11-06
 
 ### Patch changes
