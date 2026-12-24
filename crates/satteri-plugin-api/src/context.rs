@@ -51,6 +51,7 @@ impl<'a> PluginContext<'a> {
         let node = self.arena.get_node(node_id);
         if node.node_type == MdastNodeType::Text as u8
             || node.node_type == MdastNodeType::InlineCode as u8
+            || node.node_type == MdastNodeType::BraceSpan as u8
         {
             let data = self.arena.get_type_data(node_id);
             if !data.is_empty() {

@@ -64,6 +64,10 @@ bitflags::bitflags! {
         /// `*` and `_` emphasis next to CJK characters, following the
         /// [CommonMark CJK-friendly amendments](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md).
         const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 29;
+        /// A balanced `{...}` in inline text is a `braceSpan` leaf holding the source between the
+        /// outer braces, which is not parsed as Markdown. No effect with [`ENABLE_MDX`](Self::ENABLE_MDX),
+        /// where braces hold expressions.
+        const ENABLE_BRACE_SPANS = 1 << 30;
     }
 }
 

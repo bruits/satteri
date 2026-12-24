@@ -27,7 +27,7 @@ impl Default for TextContentOptions {
 /// Collect concatenated text content from an MDAST arena with default options.
 ///
 /// Mirrors `mdast-util-to-string`: collects `value` from Text, InlineCode,
-/// and InlineMath nodes, `alt` from Image nodes, and recurses into children
+/// BraceSpan and InlineMath nodes, `alt` from Image nodes, and recurses into children
 /// for everything else.
 pub fn text_content(arena: &satteri_arena::Arena<satteri_arena::Mdast>, node_id: u32) -> String {
     text_content_with_options(arena, node_id, &TextContentOptions::default())
@@ -42,7 +42,7 @@ pub fn text_content_with_options(
     let include_image_alt = options.include_image_alt;
     let include_html = options.include_html;
     crate::text_content::text_content(arena, node_id, |nt| match MdastNodeType::from_u8(nt) {
-        Some(MdastNodeType::Text | MdastNodeType::InlineCode) => Some(0),
+        Some(MdastNodeType::Text | MdastNodeType::InlineCode | MdastNodeType::BraceSpan) => Some(0),
         Some(MdastNodeType::InlineMath) => Some(8),
         Some(MdastNodeType::Html) if include_html => Some(0),
         Some(MdastNodeType::Image) if include_image_alt => Some(8),

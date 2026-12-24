@@ -52,6 +52,11 @@ export interface InlineMath extends MdastLiteral {
   type: "inlineMath";
 }
 
+/** A `{...}` read by the `braceSpans` feature; `value` is the source between the outer braces. */
+export interface BraceSpan extends MdastLiteral {
+  type: "braceSpan";
+}
+
 export interface Superscript extends MdastParent {
   type: "superscript";
   children: PhrasingContent[];
@@ -108,6 +113,7 @@ declare module "mdast" {
     toml: Toml;
     math: MathNode;
     inlineMath: InlineMath;
+    braceSpan: BraceSpan;
     superscript: Superscript;
     subscript: Subscript;
     descriptionList: DescriptionList;
@@ -116,6 +122,7 @@ declare module "mdast" {
   }
   interface PhrasingContentMap {
     inlineMath: InlineMath;
+    braceSpan: BraceSpan;
     superscript: Superscript;
     subscript: Subscript;
   }

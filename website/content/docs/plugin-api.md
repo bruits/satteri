@@ -174,6 +174,7 @@ Keys without a feature note are always available. Feature-gated keys only fire w
 | `footnoteReference`  | `gfm`            |
 | `math`               | `math`           |
 | `inlineMath`         | `math`           |
+| `braceSpan`          | `braceSpans`     |
 | `yaml`               | `frontmatter`    |
 | `toml`               | `frontmatter`    |
 | `containerDirective` | `directive`      |

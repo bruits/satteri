@@ -273,3 +273,27 @@ fn count_nodes_via_data_map() {
         "heading node 1 should not be visited"
     );
 }
+
+#[test]
+fn extract_text_includes_a_brace_span_value() {
+    let mut b = ArenaBuilder::<Mdast>::new("# A {b}".to_string());
+    b.open_node(MdastNodeType::Root as u8);
+    b.open_node(MdastNodeType::Heading as u8);
+    b.set_data_current(&encode_heading_data(1));
+    b.open_node(MdastNodeType::Text as u8);
+    b.set_data_current(&encode_string_ref_data(StringRef::new(2, 2)));
+    b.close_node(); // Text
+    b.open_node(MdastNodeType::BraceSpan as u8);
+    b.set_data_current(&encode_string_ref_data(StringRef::new(5, 1)));
+    b.close_node(); // BraceSpan
+    b.close_node(); // Heading
+    b.close_node(); // Root
+
+    let mut runner = PluginRunner::new(vec![Box::new(AddHeadingIds)]);
+    let mut data_map = DataMap::new();
+    let mut typed_data = TypedDataMap::new();
+    runner.run(b.finish(), &mut data_map, &mut typed_data);
+
+    let id = data_map.get(1, "id").expect("id should be present");
+    assert_eq!(id.as_str(), Some("a-b"));
+}

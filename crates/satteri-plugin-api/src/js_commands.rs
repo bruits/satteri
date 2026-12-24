@@ -1752,6 +1752,7 @@ fn is_mdast_leaf(node_type: u8) -> bool {
                 | Definition
                 | Text
                 | InlineCode
+                | BraceSpan
                 | Break
                 | Image
                 | ImageReference

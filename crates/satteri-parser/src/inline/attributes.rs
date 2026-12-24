@@ -9,8 +9,8 @@ impl Inlines {
     pub(crate) fn configure(&mut self, options: Options) {
         self.inline_attributes = options & (Options::ENABLE_ATTRIBUTES | Options::ENABLE_MDX)
             == Options::ENABLE_ATTRIBUTES;
-        self.simd_min = if options.contains(Options::ENABLE_MDX) {
-            super::MDX_SIMD_MIN
+        self.simd_min = if options.intersects(Options::ENABLE_MDX | Options::ENABLE_BRACE_SPANS) {
+            super::BRACE_SIMD_MIN
         } else {
             super::SIMD_MIN
         };
@@ -186,7 +186,8 @@ impl Inlines {
 /// Marks a `{...}` block can hold: smart punctuation and directives read as the characters written.
 fn read_as_written(text: &str, m: &Mark) -> bool {
     match m.kind {
-        K::Text | K::Delim | K::Bracket | K::Directive => true,
+        // A block the block parser accepted wins over the brace span it would otherwise be.
+        K::Text | K::Delim | K::Bracket | K::Directive | K::BraceSpan => true,
         K::Entity => text.as_bytes()[m.pos as usize] != b'&',
         _ => false,
     }

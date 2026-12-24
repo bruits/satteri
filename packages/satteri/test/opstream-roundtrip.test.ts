@@ -168,6 +168,16 @@ test("mdast round-trip: inlineMath and math share the 16-byte MathData layout", 
   });
 });
 
+test("mdast round-trip: braceSpan", () => {
+  expectMdastRoundTrip(
+    {
+      type: "paragraph",
+      children: [{ type: "braceSpan", value: "a {b}" }],
+    } satisfies MdastNode,
+    { features: { braceSpans: true } },
+  );
+});
+
 test("mdast round-trip: containerDirective with attributes", () => {
   expectMdastRoundTrip(
     {

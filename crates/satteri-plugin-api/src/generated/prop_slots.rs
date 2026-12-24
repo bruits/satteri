@@ -36,7 +36,7 @@ pub(crate) fn mdast_prop_slot(node_type: u8, name: &str) -> Option<MdastPropSlot
         (5, "spread") => MdastPropSlot::Bool { offset: 5 },
         (6, "checked") => MdastPropSlot::CheckedTri { offset: 0 },
         (6, "spread") => MdastPropSlot::Bool { offset: 1 },
-        (7 | 10 | 13 | 25 | 26 | 102 | 103 | 104, "value") => MdastPropSlot::Str { offset: 0 },
+        (7 | 10 | 13 | 25 | 26 | 39 | 102 | 103 | 104, "value") => MdastPropSlot::Str { offset: 0 },
         (8, "lang") => MdastPropSlot::Str { offset: 0 },
         (8, "meta") => MdastPropSlot::Str { offset: 8 },
         (8, "value") => MdastPropSlot::Str { offset: 16 },

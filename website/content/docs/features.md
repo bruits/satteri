@@ -23,6 +23,7 @@ markdownToHtml(source, {
     definitionList: false,
     breaks: false,
     cjkFriendlyEmphasis: false,
+    braceSpans: false,
     smartPunctuation: false,
     rawHtml: false,
   },
@@ -371,6 +372,40 @@ Lets `*` and `_` emphasis open and close next to CJK punctuation, following the 
 stays as written; with it, it renders as `<p>これは<strong>「重要」</strong>です</p>`. Text with no CJK character beside a delimiter is unaffected, except that punctuation followed by a variation selector counts as punctuation. Unlike remark-cjk-friendly, a `*` run next to `_` or `~` still opens and closes, as it does in remark without the plugin.
 
 The same rules apply to strikethrough (`これは~~「削除」~~です`), as [remark-cjk-friendly-gfm-strikethrough](https://github.com/tats-u/markdown-cjk-friendly/tree/main/packages/remark-cjk-friendly-gfm-strikethrough) applies them, and to subscript and superscript (`これは~「下付き」~です`, `これは^「上付き」^です`).
+
+## Brace spans
+
+Default: `false`.
+
+```ts
+braceSpans?: boolean
+```
+
+Reads a balanced `{...}` in inline text as one `braceSpan` node whose `value` is the source between the outer braces. Nothing inside it is parsed as Markdown, so it suits type annotations, placeholders and other notations a plugin interprets:
+
+```js
+const types = defineMdastPlugin({
+  name: "types",
+  braceSpan(node) {
+    return { type: "inlineCode", value: node.value };
+  },
+});
+
+markdownToHtml("Returns {Array<string>}.", {
+  mdastPlugins: [types],
+  features: { braceSpans: true },
+});
+// <p>Returns <code>Array&lt;string&gt;</code>.</p>
+```
+
+Without a plugin, a brace span renders as the text it was written as, braces included. Where only text content is wanted (`ctx.textContent()` and image `alt`), it contributes its `value` without the braces, as inline code does.
+
+- Braces nest. A `{` that nothing closes within its paragraph, heading or table cell stays text.
+- `\{` and `\}` neither open nor close a span. The backslash stays in `value`.
+- Whichever of a code span, inline HTML, math or brace span starts first takes what follows.
+- In a table, a `|` still ends the cell unless written as `\|`, which `value` holds as `|`.
+- With [`attributes`](#attributes) or [`headingAttributes`](#heading-attributes), a `{...}` in a position where it reads as attributes does so.
+- MDX reads braces as expressions, so the option has no effect there.
 
 ## Smart punctuation
 

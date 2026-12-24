@@ -635,6 +635,7 @@ pub const MDAST_NODES: &[Node] = &[
         "custom",
         &[s16("name", 0), s32("value", 8)],
     ),
+    n(Mdast, 39, "BraceSpan", "braceSpan", VALUE),
     xts(
         Mdast,
         100,
@@ -711,7 +712,7 @@ pub const HAST_NODES: &[Node] = &[
 /// `definition` (9) and `imageReference` (18) are leaves per the mdast spec
 /// (imageReference carries `alt` as a string, not children).
 pub const MDAST_LEAF_TAGS: &[u8] = &[
-    3, 7, 8, 9, 10, 13, 14, 16, 18, 20, 25, 26, 27, 28, 102, 103, 104,
+    3, 7, 8, 9, 10, 13, 14, 16, 18, 20, 25, 26, 27, 28, 39, 102, 103, 104,
 ];
 pub const MDAST_CONTAINER_TAGS: &[u8] = &[
     0, 1, 2, 4, 5, 6, 11, 12, 15, 17, 19, 21, 22, 23, 24, 30, 31, 32, 33, 34, 35, 36, 37, 100, 101,
@@ -1451,6 +1452,7 @@ pub const PARSE_OPTION_BITS: &[(&str, u32)] = &[
     ("ENABLE_LEAF_DIRECTIVE", 27),
     ("ENABLE_TEXT_DIRECTIVE", 28),
     ("ENABLE_CJK_FRIENDLY_EMPHASIS", 29),
+    ("ENABLE_BRACE_SPANS", 30),
 ];
 
 /// `ArenaNode` `#[repr(C)]` size; pinned to the real struct by the generated

@@ -85,6 +85,7 @@ export type {
   Toml,
   MathNode,
   InlineMath,
+  BraceSpan,
   Superscript,
   Subscript,
   DescriptionList,

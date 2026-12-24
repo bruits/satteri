@@ -19,7 +19,7 @@ pub(crate) fn write_mdast_type_data_inline(
                 1
             });
         }
-        7 | 10 | 13 | 25 | 26 => {
+        7 | 10 | 13 | 25 | 26 | 39 => {
             write_str32(arena, out, type_data, 0);
         }
         8 => {

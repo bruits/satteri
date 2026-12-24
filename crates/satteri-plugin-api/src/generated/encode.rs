@@ -31,7 +31,7 @@ pub(crate) fn encode_mdast_type_data_from_ops(
             buf[0] = c.depth.unwrap_or(1);
             1
         }
-        7 | 10 | 13 | 25 | 26 => {
+        7 | 10 | 13 | 25 | 26 | 39 => {
             let r = alloc_opt_str(builder, c.strs[OF_VALUE as usize]);
             buf[0..8].copy_from_slice(&r.as_bytes());
             8

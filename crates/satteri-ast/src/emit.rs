@@ -462,6 +462,21 @@ fn emit_node_at<S: ConvertSink>(node_id: u32, ctx: &EmitCtx<'_, '_>, sink: &mut 
             sink.close_element("code");
         }
 
+        // Renders as the text it was written as, unless node data asks for an element.
+        Some(MdastNodeType::BraceSpan) => {
+            let value = view.get_str(decode_string_ref_data(view.get_type_data(node_id)));
+            let written = format!("{{{value}}}");
+            if sink.has_no_h_data(node_id) {
+                sink.text(&written, Pos::Node(node_id));
+            } else {
+                sink.open_source_element("span", node_id);
+                if sink.finish_source_attrs() == Children::Recurse {
+                    sink.text(&written, Pos::Node(node_id));
+                }
+                sink.close_element("span");
+            }
+        }
+
         Some(MdastNodeType::Break) => {
             sink.open_source_void("br", node_id);
             sink.finish_source_void();

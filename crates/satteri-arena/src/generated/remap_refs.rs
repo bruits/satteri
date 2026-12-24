@@ -21,7 +21,7 @@ pub(crate) fn remap_mdast_string_refs(
     remap: &mut dyn FnMut(u32) -> u32,
 ) {
     match node_type {
-        7 | 10 | 13 | 25 | 26 => {
+        7 | 10 | 13 | 25 | 26 | 39 => {
             remap_ref(data, 0, remap);
         }
         8 => {

@@ -76,6 +76,7 @@ import type {
   DescriptionList,
   DescriptionTerm,
   InlineMath,
+  BraceSpan,
   MathNode,
   MdastNode,
   SourceFormat,
@@ -627,6 +628,7 @@ export interface MdastPluginInstance {
   toml?: MdastVisitorFn<Toml>;
   math?: MdastVisitorFn<MathNode>;
   inlineMath?: MdastVisitorFn<InlineMath>;
+  braceSpan?: MdastVisitorFn<BraceSpan>;
   containerDirective?: MdastVisitorFn<ContainerDirective>;
   leafDirective?: MdastVisitorFn<LeafDirective>;
   textDirective?: MdastVisitorFn<TextDirective>;
@@ -968,6 +970,7 @@ const MDAST_VALUE_ONLY_TYPES = new Set<string>([
   "yaml",
   "toml",
   "inlineMath",
+  "braceSpan",
 ]);
 
 // Extra fields require full replacement so the value-only fast path cannot discard them.

@@ -25,6 +25,7 @@ const MDAST_LAYOUTS: Readonly<Record<number, readonly LayoutField[]>> = {
   13: [{ js: "value", offset: 0, kind: "str32" }],
   25: [{ js: "value", offset: 0, kind: "str32" }],
   26: [{ js: "value", offset: 0, kind: "str32" }],
+  39: [{ js: "value", offset: 0, kind: "str32" }],
   8: [
     { js: "lang", offset: 0, kind: "str16", nullable: true },
     { js: "meta", offset: 8, kind: "str16", nullable: true },
@@ -86,6 +87,7 @@ export const MDAST_LAYOUT_KEYS: Readonly<Record<number, readonly string[]>> = {
   13: ["value"],
   25: ["value"],
   26: ["value"],
+  39: ["value"],
   8: ["lang", "meta", "value"],
   9: ["url", "title", "identifier", "label"],
   15: ["url", "title"],
@@ -170,7 +172,14 @@ export function decodeMdastTypeData(
   nodeType: number,
   node: Record<string, unknown>,
 ): boolean {
-  if (nodeType === 7 || nodeType === 10 || nodeType === 13 || nodeType === 25 || nodeType === 26) {
+  if (
+    nodeType === 7 ||
+    nodeType === 10 ||
+    nodeType === 13 ||
+    nodeType === 25 ||
+    nodeType === 26 ||
+    nodeType === 39
+  ) {
     const len = ru32(view, start);
     node.value = rstr(buf, start + 4, len);
     return true;

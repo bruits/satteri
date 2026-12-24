@@ -161,6 +161,64 @@ describe("features.superscript / features.subscript", () => {
   });
 });
 
+describe("features.braceSpans", () => {
+  const source = "Returns {Array<string>} or {**a**}.";
+
+  test("braces stay text by default", () => {
+    expect(markdownToHtml("{**a**}").html).toBe("<p>{<strong>a</strong>}</p>\n");
+  });
+
+  test("a span renders as written", () => {
+    const { html } = markdownToHtml(source, { features: { braceSpans: true } });
+    expect(html).toBe("<p>Returns {Array&lt;string&gt;} or {**a**}.</p>\n");
+  });
+
+  test("a plugin visits spans and replaces them", () => {
+    const values: string[] = [];
+    const types = defineMdastPlugin({
+      name: "types",
+      braceSpan(node) {
+        values.push(node.value);
+        return { type: "inlineCode", value: node.value };
+      },
+    });
+    const { html } = markdownToHtml(source, {
+      mdastPlugins: [types],
+      features: { braceSpans: true },
+    });
+    expect(values).toEqual(["Array<string>", "**a**"]);
+    expect(html).toBe("<p>Returns <code>Array&lt;string&gt;</code> or <code>**a**</code>.</p>\n");
+  });
+
+  test("changing only the value keeps the node a span", () => {
+    const upper = defineMdastPlugin({
+      name: "upper",
+      braceSpan(node) {
+        return { type: "braceSpan", value: node.value.toUpperCase() };
+      },
+    });
+    const { html } = markdownToHtml("{a}", {
+      mdastPlugins: [upper],
+      features: { braceSpans: true },
+    });
+    expect(html).toBe("<p>{A}</p>\n");
+  });
+
+  test("data.hProperties puts the span in an element", () => {
+    const mark = defineMdastPlugin({
+      name: "mark",
+      braceSpan(node, ctx) {
+        ctx.setProperty(node, "data", { hProperties: { className: ["type"] } });
+      },
+    });
+    const { html } = markdownToHtml("{a}", {
+      mdastPlugins: [mark],
+      features: { braceSpans: true },
+    });
+    expect(html).toBe('<p><span class="type">{a}</span></p>\n');
+  });
+});
+
 describe("features.headingAttributes", () => {
   test("emits id and class", () => {
     const result = markdownToHtml("## Heading {#explicit .custom}", {

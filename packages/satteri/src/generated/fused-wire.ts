@@ -31,7 +31,8 @@ export function readMdastWireNode(
     case 10:
     case 13:
     case 25:
-    case 26: {
+    case 26:
+    case 39: {
       const dl = u32[w + W_DATA_LEN] ?? 0;
       const db = (wire.typeDataB + (u32[w + W_DATA_OFFSET] ?? 0)) >> 2;
       const o0 = u32[db] ?? 0;

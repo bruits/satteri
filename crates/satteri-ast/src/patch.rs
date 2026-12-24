@@ -135,8 +135,8 @@ fn remap_mdast_string_refs(data: &mut [u8], node_type: u8, base: u32) {
     }
 
     let ref_offsets: &[usize] = match node_type {
-        // Html(7), Text(10), InlineCode(13), Yaml(25), Toml(26): single StringRef at 0
-        7 | 10 | 13 | 25 | 26 => &[0],
+        // Html(7), Text(10), InlineCode(13), Yaml(25), Toml(26), BraceSpan(39): single StringRef at 0
+        7 | 10 | 13 | 25 | 26 | 39 => &[0],
         // Code(8): lang(0), meta(8), value(16)
         8 => &[0, 8, 16],
         // Definition(9): url(0), title(8), identifier(16), label(24)

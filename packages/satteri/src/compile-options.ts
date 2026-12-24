@@ -2,6 +2,7 @@ import type { markdownToHtmlFast } from "#binding";
 import type { Features, MdxOnlyOptions } from "./compile-types.js";
 import {
   ENABLE_ATTRIBUTES,
+  ENABLE_BRACE_SPANS,
   ENABLE_BREAKS,
   ENABLE_CJK_FRIENDLY_EMPHASIS,
   ENABLE_CONTAINER_DIRECTIVE,
@@ -80,6 +81,7 @@ function featuresToParseOptions(features: Features): number {
   if (features.definitionList) options |= ENABLE_DEFINITION_LIST;
   if (features.breaks) options |= ENABLE_BREAKS;
   if (features.cjkFriendlyEmphasis) options |= ENABLE_CJK_FRIENDLY_EMPHASIS;
+  if (features.braceSpans) options |= ENABLE_BRACE_SPANS;
 
   const smartPunctuation = features.smartPunctuation;
   if (typeof smartPunctuation === "object") {

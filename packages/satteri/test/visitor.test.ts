@@ -184,6 +184,21 @@ test("context.textContent includes an inlineMath node's value", () => {
   expect(captured).toBe("Energy E=mc^2");
 });
 
+test("context.textContent includes a braceSpan node's value without its braces", () => {
+  const handle = createMdastHandle("# Returns {Buffer}", { braceSpans: true });
+  const source = getHandleSource(handle);
+  let captured: string | null = null;
+  const plugin = defineMdastPlugin({
+    name: "capture-heading-text",
+    heading(node, ctx) {
+      captured = ctx.textContent(node);
+    },
+  });
+  const subs = resolveMdastSubscriptions(plugin);
+  visitMdastHandle(handle, plugin, subs, source, undefined);
+  expect(captured).toBe("Returns Buffer");
+});
+
 test("context.fileURL exposes a file URL passed as a URL", () => {
   const { handle, source } = setup();
   let captured: URL | undefined;
@@ -406,6 +421,7 @@ test("context.wrapNode() accepts built-in parents and rejects built-in leaves", 
     "toml",
     "math",
     "inlineMath",
+    "braceSpan",
   ];
   visitAndRender("# Hello", {
     heading(node: MdastNode, ctx: MdastVisitorContext) {

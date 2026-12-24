@@ -1,7 +1,7 @@
 use satteri_arena::{DocumentBuilder, Mdast, NodePosition, StringRef};
 use satteri_ast::mdast::{MathData, MdastNodeType};
 
-use super::{CODE_SYNTH, Ctx, Inlines, K, Mark, Val, scan};
+use super::{CODE_SYNTH, Ctx, Inlines, K, Mark, scan};
 use crate::Options;
 
 impl Inlines {
@@ -42,18 +42,7 @@ impl Inlines {
                     from += lead;
                     to = (to - trail).max(from);
                 }
-                let mut m = Mark::new(K::Math, pos, q + run);
-                m.data = from as u32;
-                m.child = to as u32;
-                if self.in_table && bytes[from..to].windows(2).any(|w| w == b"\\|") {
-                    let value = String::from_utf8_lossy(&bytes[from..to]).replace("\\|", "|");
-                    if let Val::Synth(sa, sb) = self.synth_val(&value) {
-                        m.flags = CODE_SYNTH;
-                        m.data = sa;
-                        m.child = sb;
-                    }
-                }
-                self.push(m);
+                self.literal_value(K::Math, bytes, (pos, q + run), (from, to));
                 return q + run;
             }
             i = q + len;

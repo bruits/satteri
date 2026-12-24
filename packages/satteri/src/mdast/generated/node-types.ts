@@ -39,6 +39,7 @@ export const TYPE_NAMES: Readonly<Record<number, string>> = {
   36: "descriptionTerm",
   37: "descriptionDetails",
   38: "custom",
+  39: "braceSpan",
   100: "mdxJsxFlowElement",
   101: "mdxJsxTextElement",
   102: "mdxFlowExpression",
@@ -85,6 +86,7 @@ export const NAME_TO_TYPE: Readonly<Record<string, number>> = {
   descriptionTerm: 36,
   descriptionDetails: 37,
   custom: 38,
+  braceSpan: 39,
   mdxJsxFlowElement: 100,
   mdxJsxTextElement: 101,
   mdxFlowExpression: 102,
@@ -132,6 +134,7 @@ export const NodeType = Object.freeze({
   DescriptionTerm: 36,
   DescriptionDetails: 37,
   Custom: 38,
+  BraceSpan: 39,
   MdxJsxFlowElement: 100,
   MdxJsxTextElement: 101,
   MdxFlowExpression: 102,
@@ -179,6 +182,7 @@ export const NodeTypeName: Readonly<Record<number, string>> = {
   36: "DescriptionTerm",
   37: "DescriptionDetails",
   38: "Custom",
+  39: "BraceSpan",
   100: "MdxJsxFlowElement",
   101: "MdxJsxTextElement",
   102: "MdxFlowExpression",
@@ -224,6 +228,7 @@ export const VISITOR_KEYS: ReadonlySet<string> = new Set([
   "descriptionTerm",
   "descriptionDetails",
   "custom",
+  "braceSpan",
   "mdxJsxFlowElement",
   "mdxJsxTextElement",
   "mdxFlowExpression",
@@ -269,6 +274,7 @@ export const MDAST_OPSTREAM_TYPES: Readonly<Record<string, number>> = {
   descriptionTerm: 36,
   descriptionDetails: 37,
   custom: 38,
+  braceSpan: 39,
   mdxJsxFlowElement: 100,
   mdxJsxTextElement: 101,
   mdxFlowExpression: 102,
@@ -289,5 +295,5 @@ export const MDAST_CUSTOM_TYPES: readonly string[] = [
 ];
 
 export const LEAF_TYPES: ReadonlySet<number> = new Set([
-  3, 7, 8, 9, 10, 13, 14, 16, 18, 20, 25, 26, 27, 28, 102, 103, 104,
+  3, 7, 8, 9, 10, 13, 14, 16, 18, 20, 25, 26, 27, 28, 39, 102, 103, 104,
 ]);

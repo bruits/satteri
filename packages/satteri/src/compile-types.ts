@@ -155,6 +155,12 @@ export interface Features {
   /** Let `*` and `_` emphasis, strikethrough, subscript and superscript open and close beside CJK punctuation, per the CommonMark CJK-friendly amendments. Default: false. */
   cjkFriendlyEmphasis?: boolean;
   /**
+   * Read a balanced `{...}` in inline text as a `braceSpan` node holding the source
+   * between the outer braces, which is not parsed as Markdown. Ignored in MDX,
+   * where braces hold expressions. Default: false.
+   */
+  braceSpans?: boolean;
+  /**
    * Smart punctuation à la SmartyPants. Default: false.
    *
    * Pass `true` to enable all categories, or an options object for granular control:

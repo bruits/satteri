@@ -25,3 +25,4 @@ export const ENABLE_CONTAINER_DIRECTIVE = 1 << 26;
 export const ENABLE_LEAF_DIRECTIVE = 1 << 27;
 export const ENABLE_TEXT_DIRECTIVE = 1 << 28;
 export const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 29;
+export const ENABLE_BRACE_SPANS = 1 << 30;

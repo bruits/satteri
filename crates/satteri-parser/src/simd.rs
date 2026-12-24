@@ -1,7 +1,7 @@
 use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16};
 
 #[inline(always)]
-fn candidate_bits<S: Simd, const MDX: bool>(simd: S, chunk: &[u8]) -> u64 {
+fn candidate_bits<S: Simd, const BRACE: bool>(simd: S, chunk: &[u8]) -> u64 {
     let v = u8x16::from_slice(simd, chunk);
     let eq = |b: u8| v.simd_eq(u8x16::splat(simd, b));
     let bracket_to_backtick = (v - u8x16::splat(simd, b'['))
@@ -20,7 +20,7 @@ fn candidate_bits<S: Simd, const MDX: bool>(simd: S, chunk: &[u8]) -> u64 {
         | eq(b'\n')
         | eq(b'\r')
         | bracket_to_backtick;
-    let found = if MDX { found | eq(b'{') } else { found };
+    let found = if BRACE { found | eq(b'{') } else { found };
     found.to_bitmask()
 }
 
@@ -57,8 +57,8 @@ pub(crate) fn enabled() -> bool {
 }
 
 #[inline(always)]
-pub(crate) fn candidates64<const MDX: bool>(bytes: &[u8], start: usize) -> u64 {
-    dispatch!(Level::baseline(), simd => mask64(simd, bytes, start, candidate_bits::<_, MDX>))
+pub(crate) fn candidates64<const BRACE: bool>(bytes: &[u8], start: usize) -> u64 {
+    dispatch!(Level::baseline(), simd => mask64(simd, bytes, start, candidate_bits::<_, BRACE>))
 }
 
 #[inline(always)]

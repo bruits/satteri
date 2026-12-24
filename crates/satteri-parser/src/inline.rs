@@ -1,5 +1,6 @@
 mod attributes;
 pub(crate) mod autolink;
+mod brace;
 mod cjk;
 mod directive;
 mod entities;
@@ -92,6 +93,7 @@ enum K {
     HardBreak,
     LiteralBackslash,
     Code,
+    BraceSpan,
     Math,
     Html,
     Autolink,
@@ -294,6 +296,10 @@ pub(crate) struct Inlines {
     tilde_marks: u32,
     code_runs: LastRuns,
     math_runs: LastRuns,
+    /// The `{` no `}` closes, filled by a failed search so none of them searches again.
+    unclosed_braces: Vec<u32>,
+    /// The braces still open in the current search.
+    brace_stack: Vec<u32>,
     /// A `(` title opening after this offset has no closing `)` either.
     paren_title_failed: u32,
     /// The last atext run scanned for a following `@`, as (first offset scanned from, end).
@@ -439,6 +445,7 @@ impl Inlines {
         self.tilde_marks = 0;
         self.code_runs.clear();
         self.math_runs.clear();
+        self.unclosed_braces.clear();
         self.paren_title_failed = u32::MAX;
         self.atext_run = (0, 0);
         self.email_failed_at = u32::MAX;
@@ -559,7 +566,8 @@ impl Inlines {
                 b'`' => self.code_span(bytes, pos),
                 b'$' if math => self.math_span(bytes, pos, options),
                 b'<' if options.contains(Options::ENABLE_MDX) => self.mdx_tag(bytes, pos),
-                b'{' => self.mdx_expression(bytes, pos),
+                b'{' if options.contains(Options::ENABLE_MDX) => self.mdx_expression(bytes, pos),
+                b'{' => self.brace_span(bytes, pos),
                 b'<' => {
                     if let Some((close, email)) = scan_autolink(bytes, pos + 1) {
                         let mut m = Mark::new(K::Autolink, pos, close + 1);
@@ -844,24 +852,35 @@ impl Inlines {
                     from += lead;
                     to = (to - trail).max(from);
                 }
-                let mut m = Mark::new(K::Code, pos, q + run);
-                m.data = from as u32;
-                m.child = to as u32;
-                if self.in_table && bytes[from..to].windows(2).any(|w| w == b"\\|") {
-                    let value = String::from_utf8_lossy(&bytes[from..to]).replace("\\|", "|");
-                    if let Val::Synth(sa, sb) = self.synth_val(&value) {
-                        m.flags = CODE_SYNTH;
-                        m.data = sa;
-                        m.child = sb;
-                    }
-                }
-                self.push(m);
+                self.literal_value(K::Code, bytes, (pos, q + run), (from, to));
                 return q + run;
             }
             i = q + len;
         }
         self.code_runs.record(bytes, pos + run, b'`');
         pos + run
+    }
+
+    /// A construct holding `from..to` as written, but for the `\|` a table cell reads as `|`.
+    fn literal_value(
+        &mut self,
+        kind: K,
+        bytes: &[u8],
+        (pos, end): (usize, usize),
+        (from, to): (usize, usize),
+    ) {
+        let mut m = Mark::new(kind, pos, end);
+        m.data = from as u32;
+        m.child = to as u32;
+        if self.in_table && bytes[from..to].windows(2).any(|w| w == b"\\|") {
+            let value = String::from_utf8_lossy(&bytes[from..to]).replace("\\|", "|");
+            if let Val::Synth(sa, sb) = self.synth_val(&value) {
+                m.flags = CODE_SYNTH;
+                m.data = sa;
+                m.child = sb;
+            }
+        }
+        self.push(m);
     }
 
     fn delimiter_run(&mut self, text: &str, pos: usize, c: u8, strikethrough: bool) -> usize {
@@ -1646,13 +1665,18 @@ impl Inlines {
         let text = ctx.text;
         let pos = ctx.position(&self.segs, m.pos, m.end);
         match m.kind {
-            K::Code => {
+            K::Code | K::BraceSpan => {
+                let node_type = if m.kind == K::Code {
+                    MdastNodeType::InlineCode
+                } else {
+                    MdastNodeType::BraceSpan
+                };
                 let value = if m.flags == CODE_SYNTH {
                     b.alloc_string(&self.synth[m.data as usize..m.child as usize])
                 } else {
                     ctx.str_ref(&self.segs, b, m.data, m.child)
                 };
-                b.add_leaf_with_position(MdastNodeType::InlineCode as u8, pos, &value.as_bytes());
+                b.add_leaf_with_position(node_type as u8, pos, &value.as_bytes());
                 None
             }
             K::Math => {
@@ -1920,10 +1944,12 @@ impl Inlines {
                     alt.push_str(&self.synth[m.data as usize..(m.data + m.child) as usize]);
                 }
                 K::LiteralBackslash => alt.push('\\'),
-                K::Code | K::Html if m.flags == CODE_SYNTH => {
+                K::Code | K::BraceSpan | K::Html if m.flags == CODE_SYNTH => {
                     alt.push_str(&self.synth[m.data as usize..m.child as usize]);
                 }
-                K::Code | K::SoftWs => alt.push_str(&text[m.data as usize..m.child as usize]),
+                K::Code | K::BraceSpan | K::SoftWs => {
+                    alt.push_str(&text[m.data as usize..m.child as usize]);
+                }
                 K::Html | K::Literal => alt.push_str(&text[m.pos as usize..m.end as usize]),
                 K::Autolink => alt.push_str(&text[m.pos as usize + 1..m.end as usize - 1]),
                 K::Expr => self.mdx_alt_expression(ctx, &m, alt),
@@ -2404,12 +2430,12 @@ fn eol_len(bytes: &[u8], at: usize) -> usize {
 }
 
 const SIMD_MIN: usize = 16;
-/// One past [`SIMD_MIN`], which marks MDX text so it scans for `{` too.
-const MDX_SIMD_MIN: usize = SIMD_MIN + 1;
+/// One past [`SIMD_MIN`], which marks text where `{` opens a construct, so it scans for it too.
+const BRACE_SIMD_MIN: usize = SIMD_MIN + 1;
 static CANDIDATES: [bool; 256] = candidate_table(false);
-static MDX_CANDIDATES: [bool; 256] = candidate_table(true);
+static BRACE_CANDIDATES: [bool; 256] = candidate_table(true);
 
-const fn candidate_table(mdx: bool) -> [bool; 256] {
+const fn candidate_table(braces: bool) -> [bool; 256] {
     let mut table = [false; 256];
     let bytes = b"\\`*_[]!<&$\n\r~.:@^";
     let mut i = 0;
@@ -2417,7 +2443,7 @@ const fn candidate_table(mdx: bool) -> [bool; 256] {
         table[bytes[i] as usize] = true;
         i += 1;
     }
-    table[b'{' as usize] = mdx;
+    table[b'{' as usize] = braces;
     table
 }
 
@@ -2433,7 +2459,7 @@ fn candidates64(bytes: &[u8], start: usize, simd_min: usize) -> u64 {
     let table = if simd_min == SIMD_MIN {
         &CANDIDATES
     } else {
-        &MDX_CANDIDATES
+        &BRACE_CANDIDATES
     };
     let mut mask = 0u64;
     for (i, &b) in bytes[start..].iter().take(64).enumerate() {
