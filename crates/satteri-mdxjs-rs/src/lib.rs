@@ -22,7 +22,7 @@ use crate::{
     mdx_plugin_recma_jsx_rewrite::{
         Options as RewriteOptions, mdx_plugin_recma_jsx_rewrite as recma_jsx_rewrite,
     },
-    oxc::serialize,
+    oxc::{serialize, whitespace_and_comments},
     oxc_util_build_jsx::{Options as BuildOptions, oxc_util_build_jsx},
     oxc_utils::{
         ExplicitJsxs, create_binding_ident, create_ident_expression, create_ident_name,
@@ -49,21 +49,36 @@ pub use crate::configuration::{
 };
 pub use crate::mdx_plugin_recma_document::JsxRuntime;
 
+/// Create a parser whose output can be serialized to standard `ESTree`, which
+/// has no node for parentheses.
+fn estree_parser<'a>(allocator: &'a Allocator, source: &str) -> Parser<'a> {
+    let options = ParseOptions {
+        preserve_parens: false,
+        ..ParseOptions::default()
+    };
+    Parser::new(
+        allocator,
+        allocator.alloc_str(source),
+        SourceType::mjs().with_jsx(true),
+    )
+    .with_options(options)
+}
+
 /// Parse a JavaScript expression and return its ESTree-compatible JSON representation.
 ///
 /// Wraps the expression in an `ExpressionStatement` inside a `Program` to match
 /// the standard `ESTree` `Program` shape that tools like `estree-util-*` expect.
+/// The `Program` is empty if there are only whitespace and comments.
 ///
 /// Returns `None` if parsing fails (e.g. invalid syntax).
 #[must_use]
 pub fn parse_expression_to_estree_json(source: &str) -> Option<String> {
+    if whitespace_and_comments(0, source).is_ok() {
+        return Some(r#"{"type":"Program","body":[],"sourceType":"module"}"#.into());
+    }
+
     let allocator = Allocator::default();
-    let source_type = SourceType::mjs().with_jsx(true);
-    let src = allocator.alloc_str(source);
-    let expr = Parser::new(&allocator, src, source_type)
-        .with_options(ParseOptions::default())
-        .parse_expression()
-        .ok()?;
+    let expr = estree_parser(&allocator, source).parse_expression().ok()?;
 
     let mut serializer = CompactJSSerializer::new(false);
     expr.serialize(&mut serializer);
@@ -81,11 +96,7 @@ pub fn parse_expression_to_estree_json(source: &str) -> Option<String> {
 #[must_use]
 pub fn parse_esm_to_estree_json(source: &str) -> Option<String> {
     let allocator = Allocator::default();
-    let source_type = SourceType::mjs().with_jsx(true);
-    let src = allocator.alloc_str(source);
-    let ret = Parser::new(&allocator, src, source_type)
-        .with_options(ParseOptions::default())
-        .parse();
+    let ret = estree_parser(&allocator, source).parse();
 
     if !ret.errors.is_empty() {
         return None;

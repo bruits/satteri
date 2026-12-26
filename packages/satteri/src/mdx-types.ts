@@ -1,5 +1,6 @@
 // Local MDX interfaces avoid dependencies on packages needed only for their type definitions.
 
+import type { Program } from "estree-jsx";
 import type {
   Data as HastData,
   ElementContent,
@@ -16,13 +17,18 @@ import type {
 } from "mdast";
 import type { Data, Node } from "unist";
 
+interface EstreeData {
+  /** Only set with the `estree` option. */
+  estree?: Program | undefined;
+}
+
 export interface MdxJsxAttributeValueExpression extends Node {
   type: "mdxJsxAttributeValueExpression";
   value: string;
   data?: MdxJsxAttributeValueExpressionData | undefined;
 }
 
-export interface MdxJsxAttributeValueExpressionData extends Data {}
+export interface MdxJsxAttributeValueExpressionData extends Data, EstreeData {}
 
 export interface MdxJsxExpressionAttribute extends Node {
   type: "mdxJsxExpressionAttribute";
@@ -30,7 +36,7 @@ export interface MdxJsxExpressionAttribute extends Node {
   data?: MdxJsxExpressionAttributeData | undefined;
 }
 
-export interface MdxJsxExpressionAttributeData extends Data {}
+export interface MdxJsxExpressionAttributeData extends Data, EstreeData {}
 
 export interface MdxJsxAttribute extends Node {
   type: "mdxJsxAttribute";
@@ -86,42 +92,42 @@ export interface MdxFlowExpression extends MdastLiteral {
   data?: MdxFlowExpressionData | undefined;
 }
 
-export interface MdxFlowExpressionData extends MdastData {}
+export interface MdxFlowExpressionData extends MdastData, EstreeData {}
 
 export interface MdxTextExpression extends MdastLiteral {
   type: "mdxTextExpression";
   data?: MdxTextExpressionData | undefined;
 }
 
-export interface MdxTextExpressionData extends MdastData {}
+export interface MdxTextExpressionData extends MdastData, EstreeData {}
 
 export interface MdxFlowExpressionHast extends HastLiteral {
   type: "mdxFlowExpression";
   data?: MdxFlowExpressionHastData | undefined;
 }
 
-export interface MdxFlowExpressionHastData extends HastData {}
+export interface MdxFlowExpressionHastData extends HastData, EstreeData {}
 
 export interface MdxTextExpressionHast extends HastLiteral {
   type: "mdxTextExpression";
   data?: MdxTextExpressionHastData | undefined;
 }
 
-export interface MdxTextExpressionHastData extends HastData {}
+export interface MdxTextExpressionHastData extends HastData, EstreeData {}
 
 export interface MdxjsEsm extends MdastLiteral {
   type: "mdxjsEsm";
   data?: MdxjsEsmData | undefined;
 }
 
-export interface MdxjsEsmData extends MdastData {}
+export interface MdxjsEsmData extends MdastData, EstreeData {}
 
 export interface MdxjsEsmHast extends HastLiteral {
   type: "mdxjsEsm";
   data?: MdxjsEsmHastData | undefined;
 }
 
-export interface MdxjsEsmHastData extends HastData {}
+export interface MdxjsEsmHastData extends HastData, EstreeData {}
 
 declare module "mdast" {
   interface BlockContentMap {
