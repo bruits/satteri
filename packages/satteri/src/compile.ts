@@ -12,6 +12,8 @@ import type {
   MarkdownToJsResult,
   MdastTreeOptions,
   MdxCompileOptions,
+  MdxHastTreeOptions,
+  MdxMdastTreeOptions,
   MdxToJsResult,
   ResultFor,
 } from "./compile-types.js";
@@ -45,8 +47,11 @@ export type {
   MathOptions,
   MdastTreeOptions,
   MdxCompileOptions,
+  MdxHastTreeOptions,
+  MdxMdastTreeOptions,
   MdxOnlyOptions,
   MdxToJsResult,
+  MdxTreeOptions,
   OptimizeStaticConfig,
   SmartPunctuationOptions,
   TreeOptions,
@@ -74,6 +79,7 @@ import {
 import { materializeHastTree } from "./hast/hast-materializer.js";
 import { HastReader } from "./hast/hast-reader.js";
 import { materializeMdastTree } from "./mdast/mdast-materializer.js";
+import { withEstree } from "./mdx-estree.js";
 import { MdastReader } from "./mdast/mdast-reader.js";
 import { withPluginErrors } from "./visitor-shared.js";
 import { normalizePlugins } from "./plugin.js";
@@ -647,12 +653,15 @@ export function markdownToMdast(
 
 /** Parse MDX source into a materialized mdast tree. */
 export function mdxToMdast(source: string): Root;
-export function mdxToMdast<O extends MdastTreeOptions>(
+export function mdxToMdast<O extends MdxMdastTreeOptions>(
   source: string,
   options?: O,
 ): ResultFor<O, Root>;
-export function mdxToMdast(source: string, options: MdastTreeOptions = {}): Root | Promise<Root> {
-  return toMdastImpl(source, options, true);
+export function mdxToMdast(
+  source: string,
+  options: MdxMdastTreeOptions = {},
+): Root | Promise<Root> {
+  return withEstree(toMdastImpl(source, options, true), options);
 }
 
 /** Convert Markdown source to a materialized hast tree. */
@@ -670,15 +679,15 @@ export function markdownToHast(
 
 /** Convert MDX source to a materialized hast tree. */
 export function mdxToHast(source: string): HastNode;
-export function mdxToHast<O extends HastTreeOptions>(
+export function mdxToHast<O extends MdxHastTreeOptions>(
   source: string,
   options?: O,
 ): ResultFor<O, HastNode>;
 export function mdxToHast(
   source: string,
-  options: HastTreeOptions = {},
+  options: MdxHastTreeOptions = {},
 ): HastNode | Promise<HastNode> {
-  return toHastImpl(source, options, true);
+  return withEstree(toHastImpl(source, options, true), options);
 }
 
 /**

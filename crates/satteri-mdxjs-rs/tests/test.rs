@@ -2,7 +2,7 @@ extern crate satteri_mdxjs;
 use pretty_assertions::assert_eq;
 use satteri_mdxjs::{
     ElementAttributeNameCase, JsxRuntime, OptimizeStaticConfig, Options, OutputFormat,
-    StylePropertyNameCase, compile,
+    StylePropertyNameCase, compile, parse_esm_to_estree_json, parse_expression_to_estree_json,
 };
 
 const MDX_OPTS: satteri_parser::Options = satteri_parser::MDX_OPTIONS;
@@ -1767,4 +1767,32 @@ fn unclosed_jsx_error_location_agrees_for_every_line_ending() {
             "{eol:?}: place should agree with the embedded 3:1, got {point:?}"
         );
     }
+}
+
+#[test]
+fn estree_leaves_out_parentheses() {
+    for json in [
+        parse_expression_to_estree_json("(a + b) * (c)"),
+        parse_esm_to_estree_json("export const a = (1)"),
+    ] {
+        let json = json.expect("valid JavaScript should parse");
+        assert!(!json.contains("ParenthesizedExpression"), "{json}");
+    }
+}
+
+#[test]
+fn estree_of_an_empty_expression_is_an_empty_program() {
+    for source in ["", " ", "/* a */", "// a\n"] {
+        assert_eq!(
+            parse_expression_to_estree_json(source).as_deref(),
+            Some(r#"{"type":"Program","body":[],"sourceType":"module"}"#),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn estree_of_invalid_javascript_is_none() {
+    assert_eq!(parse_expression_to_estree_json("1 +"), None);
+    assert_eq!(parse_esm_to_estree_json("import a from"), None);
 }

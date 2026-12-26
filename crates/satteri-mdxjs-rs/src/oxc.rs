@@ -250,7 +250,7 @@ fn oxc_error_to_message(
 }
 
 /// Move past JavaScript whitespace and comments.
-fn whitespace_and_comments(mut index: usize, value: &str) -> Result<(), (Span, String)> {
+pub(crate) fn whitespace_and_comments(mut index: usize, value: &str) -> Result<(), (Span, String)> {
     let bytes = value.as_bytes();
     let len = bytes.len();
     let mut in_multiline = false;

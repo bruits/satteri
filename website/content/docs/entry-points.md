@@ -101,10 +101,14 @@ interface TreeOptions {
   position?: boolean;
 }
 
+interface MdxTreeOptions {
+  estree?: boolean;
+}
+
 markdownToMdast(source: string, options?: TreeOptions): MdastNode;
-mdxToMdast(source: string, options?: TreeOptions): MdastNode;
+mdxToMdast(source: string, options?: TreeOptions & MdxTreeOptions): MdastNode;
 markdownToHast(source: string, options?: TreeOptions): HastNode;
-mdxToHast(source: string, options?: TreeOptions): HastNode;
+mdxToHast(source: string, options?: TreeOptions & MdxTreeOptions): HastNode;
 htmlToHast(html: string): HastNode;
 hastToHtml(tree: HastNode | HastNode[]): string;
 ```
@@ -124,6 +128,15 @@ const tree = markdownToMdast(source, { position: false });
 ```
 
 This is useful when you want Sätteri's fast native parsing but another pipeline (e.g. remark plugins and `remark-stringify`) for the rest. The returned tree is plain objects, yours to keep — see [Node lifetime](/docs/plugin-api/#node-lifetime) for why that matters.
+
+Other MDX tooling, such as `rehype-recma`, also needs the JavaScript of expressions, JSX attributes, and ESM. Pass `estree: true` to set it as an ESTree `Program` on `data.estree`, as `remark-mdx` does. The offsets in it are not those of the document.
+
+```js
+import { mdxToMdast } from "satteri";
+
+const tree = mdxToMdast("{1 + 1}", { estree: true });
+tree.children[0].data.estree.body[0].expression.type; // "BinaryExpression"
+```
 
 `htmlToHast` is the exception: it parses an HTML string (not Markdown or MDX) into HAST, with the same spec-compliant parsing a browser does — malformed markup is recovered, implied elements are filled in. The result is a `root` wrapping the implied `<html>` subtree. Use it to bring existing HTML into a HAST plugin pipeline.
 

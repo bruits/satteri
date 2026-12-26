@@ -339,6 +339,22 @@ export interface HastTreeOptions extends MdastTreeOptions {
   hastPlugins?: HastPluginList;
 }
 
+/** Options that only apply to the trees of MDX. */
+export interface MdxTreeOptions {
+  /**
+   * Set `data.estree` on expressions, JSX attributes, and ESM. Default: `false`.
+   *
+   * It holds their JavaScript as an ESTree `Program`, like `remark-mdx` does for
+   * other MDX tooling. Offsets in it don't point into the document. Throws if
+   * the JavaScript is invalid.
+   */
+  estree?: boolean;
+}
+
+export interface MdxMdastTreeOptions extends MdastTreeOptions, MdxTreeOptions {}
+
+export interface MdxHastTreeOptions extends HastTreeOptions, MdxTreeOptions {}
+
 export interface HtmlToHastOptions {
   /**
    * Parse as a fragment, so the returned `root` holds the string's own
